@@ -33,7 +33,7 @@ class MainActivity : Activity() {
                 refreshTargets()
                 HookerAccessibilityService.configureTargetPackages(detectedTargets)
                 if (HookerAccessibilityService.armTreeDump()) {
-                    status.text = "Dump armed. Switch to ChatGPT or Gemini. The next accessibility update from a detected app will be captured once."
+                    status.text = "Dump armed. Switch to ChatGPT or DeepSeek. The next accessibility update from a detected app will be captured once."
                 } else {
                     status.text = "No detected target app or Accessibility Service disconnected. Refresh and enable Hooker in Accessibility settings."
                 }
@@ -72,13 +72,13 @@ class MainActivity : Activity() {
             val activityInfo = info.activityInfo ?: continue
             val label = info.loadLabel(packageManager)?.toString() ?: continue
             if (label.contains("ChatGPT", ignoreCase = true) ||
-                label.contains("Gemini", ignoreCase = true)) {
+                label.contains("DeepSeek", ignoreCase = true)) {
                 found[activityInfo.packageName] = label
             }
         }
         detectedTargets = found.keys
         packages.text = if (found.isEmpty()) {
-            "No launchable apps named ChatGPT or Gemini were detected."
+            "No launchable apps named ChatGPT or DeepSeek were detected."
         } else {
             "Detected target applications:\n" +
                 found.entries.joinToString("\n") { (pkg, label) -> "$label ($pkg)" }
