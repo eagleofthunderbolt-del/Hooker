@@ -8,10 +8,14 @@ import android.view.accessibility.AccessibilityEvent
 class HookerAccessibilityService : AccessibilityService() {
     companion object {
         private const val TAG = "Hooker"
-        const val CHATGPT_PACKAGE = "com.openai.chatgpt"
-        const val GEMINI_PACKAGE = "com.google.android.apps.bard"
 
         @Volatile private var activeService: HookerAccessibilityService? = null
+        @Volatile private var targetPackages: Set<String> = emptySet()
+
+        fun configureTargetPackages(packages: Set<String>) {
+            targetPackages = packages.toSet()
+        }
+
         fun armTreeDump(): Boolean = activeService?.armDump() ?: false
         fun isConnected(): Boolean = activeService != null
     }
@@ -25,15 +29,19 @@ class HookerAccessibilityService : AccessibilityService() {
     }
 
     private fun armDump(): Boolean {
+        if (targetPackages.isEmpty()) {
+            Log.w(TAG, "No installed ChatGPT/Gemini launcher packages detected")
+            return false
+        }
         dumpArmed = true
-        Log.i(TAG, "Tree dump armed. Switch to ChatGPT or Gemini to capture its tree.")
+        Log.i(TAG, "Tree dump armed. Target packages=$targetPackages. Switch to a target app.")
         return true
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
         if (!dumpArmed || event == null) return
         val packageName = event.packageName?.toString() ?: return
-        if (packageName != CHATGPT_PACKAGE && packageName != GEMINI_PACKAGE) return
+        if (packageName !in targetPackages) return
         if (event.eventType != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED &&
             event.eventType != AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED) return
 
