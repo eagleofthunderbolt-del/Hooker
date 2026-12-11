@@ -1,6 +1,7 @@
 package com.hooker
 
 import android.graphics.Rect
+import android.os.SystemClock
 import android.view.accessibility.AccessibilityNodeInfo
 import java.util.Locale
 
@@ -9,7 +10,7 @@ import java.util.Locale
  * focuses, edits, clicks, gestures, or submits controls.
  */
 internal object ChatGptSafetyGate {
-    private const val MAX_NODES = 5_000
+    private const val MAX_NODES = 15_000
     private const val MAX_DEPTH = 50
     private const val MIN_COMPOSER_TOP_FRACTION = 0.60f
     private const val MIN_HORIZONTAL_OVERLAP_FRACTION = 0.50f
@@ -43,6 +44,8 @@ internal object ChatGptSafetyGate {
     private class ScanState {
         var incomplete: Boolean = false
         var visitedNodes: Int = 0
+        var maxDepthReached: Int = 0
+        var exhaustedBy: String = "NONE"
     }
 
     /**
@@ -62,6 +65,7 @@ internal object ChatGptSafetyGate {
         val diagnostics = mutableListOf<String>()
         val budget = intArrayOf(MAX_NODES)
         val state = ScanState()
+        val scanStartedAt = SystemClock.uptimeMillis()
 
         try {
             diagnostics += "activeWindowBounds=${window.flattenToString()}"
@@ -69,7 +73,12 @@ internal object ChatGptSafetyGate {
                 root, 0, window, composers, editTextBounds, indicatorsFound, scrollableNodes,
                 diagnostics, budget, state
             )
-            diagnostics += "traversalComplete=${!state.incomplete};visitedNodes=${state.visitedNodes}"
+            val scanDurationMs = SystemClock.uptimeMillis() - scanStartedAt
+            diagnostics += "traversalComplete=${!state.incomplete}" +
+                ";visitedNodes=${state.visitedNodes}" +
+                ";maxDepthReached=${state.maxDepthReached}" +
+                ";exhaustedBy=${state.exhaustedBy}" +
+                ";scanDurationMs=$scanDurationMs"
 
             // No negative conclusion is valid until the bounded traversal completes.
             if (state.incomplete) {
@@ -223,12 +232,19 @@ internal object ChatGptSafetyGate {
         budget: IntArray,
         state: ScanState
     ) {
-        if (depth > MAX_DEPTH || budget[0] <= 0) {
+        if (depth > MAX_DEPTH) {
             state.incomplete = true
+            if (state.exhaustedBy == "NONE") state.exhaustedBy = "DEPTH"
+            return
+        }
+        if (budget[0] <= 0) {
+            state.incomplete = true
+            if (state.exhaustedBy == "NONE") state.exhaustedBy = "NODES"
             return
         }
         budget[0]--
         state.visitedNodes++
+        state.maxDepthReached = maxOf(state.maxDepthReached, depth)
 
         val className = node.className?.toString().orEmpty()
         val bounds = Rect().also(node::getBoundsInScreen)
@@ -281,18 +297,41 @@ internal object ChatGptSafetyGate {
             }
         }
 
+        // Visit lower-screen branches first so the composer subtree is reached
+        // before large historical message subtrees. This changes ordering only:
+        // all children remain in scope and bounded scans still fail closed.
         val childCount = node.childCount
+        val children = mutableListOf<Pair<AccessibilityNodeInfo, Rect>>()
         for (index in 0 until childCount) {
-            if (budget[0] <= 0) {
-                state.incomplete = true
-                return
-            }
             val child = node.getChild(index)
             if (child == null) {
                 state.incomplete = true
+                if (state.exhaustedBy == "NONE") state.exhaustedBy = "CHILD_UNAVAILABLE"
                 continue
             }
+            val childBounds = Rect().also(child::getBoundsInScreen)
+            children += child to childBounds
+        }
+
+        val lowerRegionTop = window.top +
+            (window.height() * MIN_COMPOSER_TOP_FRACTION).toInt()
+        val orderedChildren = children.sortedWith(
+            compareBy<Pair<AccessibilityNodeInfo, Rect>> {
+                when {
+                    it.second.isEmpty -> 2
+                    it.second.centerY() >= lowerRegionTop -> 0
+                    else -> 1
+                }
+            }.thenByDescending { it.second.centerY() }
+        )
+
+        for ((child, _) in orderedChildren) {
             try {
+                if (budget[0] <= 0) {
+                    state.incomplete = true
+                    if (state.exhaustedBy == "NONE") state.exhaustedBy = "NODES"
+                    return
+                }
                 visit(
                     child, depth + 1, window, composers, editTextBounds, indicatorsFound,
                     scrollableNodes, diagnostics, budget, state
