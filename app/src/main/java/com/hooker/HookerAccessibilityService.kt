@@ -82,6 +82,7 @@ class HookerAccessibilityService : AccessibilityService() {
     private var chatGptCaptureDeadline = 0L
     @Volatile private var safetyGateTestArmed = false
     private var safetyGateTestDeadline = 0L
+    @Volatile private var safetyGateForegroundEventSeen = false
     private var safetyGateWindowId = -1
     private var safetyGateWindowSince = 0L
     private var transferEngine: TransferEngine? = null
@@ -170,16 +171,27 @@ class HookerAccessibilityService : AccessibilityService() {
             return false
         }
 
+        // Resolve the exact package discovered by MainActivity. Do not silently fall
+        // back to a hard-coded ChatGPT package or scan Hooker's own window.
+        val launchIntent = packageManager.getLaunchIntentForPackage(packageName)
+        if (launchIntent == null) {
+            latestChatGptSafetyGateStatus = "FAILED_SAFETY_CHECK:CHATGPT_LAUNCH_INTENT_NOT_FOUND"
+            DiagnosticLogger.e(TAG, "Safety-gate test cannot launch detected ChatGPT package=$packageName")
+            return false
+        }
+
         mainHandler.removeCallbacks(chatGptCapturePoll)
+        mainHandler.removeCallbacks(safetyGatePoll)
         chatGptCaptureMode = null
         dumpArmed = false
         lastMessageDumpArmed = false
         safetyGateTestArmed = true
         safetyGateTestDeadline = SystemClock.elapsedRealtime() + 60_000L
+        safetyGateForegroundEventSeen = false
         safetyGateWindowId = -1
         safetyGateWindowSince = 0L
-        latestChatGptSafetyGateStatus = "ARMED_WAITING_FOR_CHATGPT"
-        DiagnosticLogger.i(TAG, "Read-only ChatGPT safety-gate test armed; no composer actions will be performed")
+        latestChatGptSafetyGateStatus = "LAUNCHING_CHATGPT"
+        DiagnosticLogger.i(TAG, "Read-only safety-gate test launching detected ChatGPT package=$packageName")
 
         if (!mainHandler.post(safetyGatePoll)) {
             safetyGateTestArmed = false
@@ -187,7 +199,19 @@ class HookerAccessibilityService : AccessibilityService() {
             DiagnosticLogger.e(TAG, "ChatGPT safety-gate poll could not be scheduled")
             return false
         }
-        return true
+
+        return try {
+            launchIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            startActivity(launchIntent)
+            DiagnosticLogger.i(TAG, "ChatGPT launch intent dispatched; waiting for TYPE_WINDOW_STATE_CHANGED before scanning")
+            true
+        } catch (error: Exception) {
+            finishSafetyGateTest(
+                "FAILED_SAFETY_CHECK:CHATGPT_LAUNCH_EXCEPTION:" +
+                    (error.message ?: error.javaClass.simpleName)
+            )
+            false
+        }
     }
 
     private fun pollChatGptSafetyGate() {
@@ -198,18 +222,20 @@ class HookerAccessibilityService : AccessibilityService() {
             return
         }
         if (SystemClock.elapsedRealtime() >= safetyGateTestDeadline) {
-            finishSafetyGateTest("FAILED_SAFETY_CHECK:TIMEOUT_WAITING_FOR_CHATGPT")
+            finishSafetyGateTest("FAILED_SAFETY_CHECK:TIMEOUT_WAITING_FOR_CHATGPT_WINDOW_STATE_CHANGED")
             return
         }
 
         val root = rootInActiveWindow
         try {
-            if (root?.packageName?.toString() == packageName) {
+            // A root belonging to ChatGPT is not sufficient by itself: require the
+            // matching TYPE_WINDOW_STATE_CHANGED event observed after this test began.
+            if (safetyGateForegroundEventSeen && root?.packageName?.toString() == packageName) {
                 val now = SystemClock.elapsedRealtime()
                 if (root.windowId != safetyGateWindowId) {
                     safetyGateWindowId = root.windowId
                     safetyGateWindowSince = now
-                    DiagnosticLogger.i(TAG, "Safety-gate test observed ChatGPT windowId=" + root.windowId + "; waiting for stable window")
+                    DiagnosticLogger.i(TAG, "Safety-gate test confirmed ChatGPT foreground windowId=" + root.windowId + "; waiting for stable window")
                 } else if (now - safetyGateWindowSince >= 1_000L) {
                     val result = ChatGptSafetyGate.evaluate(root)
                     finishSafetyGateTest(
@@ -234,6 +260,7 @@ class HookerAccessibilityService : AccessibilityService() {
 
     private fun finishSafetyGateTest(result: String) {
         safetyGateTestArmed = false
+        safetyGateForegroundEventSeen = false
         mainHandler.removeCallbacks(safetyGatePoll)
         latestChatGptSafetyGateStatus = result
         DiagnosticLogger.i(TAG, "ChatGPT safety-gate result=" + result)
@@ -405,6 +432,22 @@ class HookerAccessibilityService : AccessibilityService() {
         if (event == null) return
         val packageName = event.packageName?.toString() ?: return
 
+        // The test scan is gated by a real foreground transition event from the
+        // discovered ChatGPT package, not merely by Hooker's current root window.
+        if (safetyGateTestArmed &&
+            event.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED &&
+            packageName == configuredChatGptPackage
+        ) {
+            safetyGateForegroundEventSeen = true
+            safetyGateWindowId = -1
+            safetyGateWindowSince = 0L
+            DiagnosticLogger.i(
+                TAG,
+                "Safety-gate test received TYPE_WINDOW_STATE_CHANGED from ChatGPT package=$packageName windowId=" +
+                    event.windowId
+            )
+        }
+
         if (packageName == TransferEngine.DEEPSEEK_PACKAGE && transferEngine?.isRunning == true) {
             val root = rootInActiveWindow
             try {
@@ -484,6 +527,7 @@ class HookerAccessibilityService : AccessibilityService() {
     override fun onInterrupt() {
         chatGptCaptureMode = null
         safetyGateTestArmed = false
+        safetyGateForegroundEventSeen = false
         mainHandler.removeCallbacks(safetyGatePoll)
         mainHandler.removeCallbacks(chatGptCapturePoll)
         transferEngine?.cancel()
