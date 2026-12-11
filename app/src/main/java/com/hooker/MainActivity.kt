@@ -124,6 +124,20 @@ class MainActivity : Activity() {
             }
         }
 
+        val testChatGptSafetyGate = Button(this).apply {
+            text = "Test ChatGPT Safety Gate"
+            setOnClickListener {
+                refreshTargets()
+                HookerAccessibilityService.configureTargetPackages(detectedTargets, detectedChatGptPackage)
+                if (HookerAccessibilityService.armChatGptSafetyGateTest()) {
+                    status.text = "Safety test armed. Switch to the already-open ChatGPT conversation. Hooker waits for a stable ChatGPT window, runs a read-only structural check, and performs no composer or Send actions."
+                } else {
+                    status.text = HookerAccessibilityService.latestChatGptSafetyGateStatus
+                        ?: "FAILED_SERVICE_DISCONNECTED"
+                }
+            }
+        }
+
         val copy = Button(this).apply {
             text = "Copy Dump"
             setOnClickListener { copyDump() }
@@ -154,6 +168,7 @@ class MainActivity : Activity() {
             addView(dumpLastMessage)
             addView(armChatGptDump)
             addView(dumpChatGptLastMessage)
+            addView(testChatGptSafetyGate)
             addView(copy)
             addView(save)
             addView(refresh)
@@ -173,6 +188,9 @@ class MainActivity : Activity() {
         }
         HookerAccessibilityService.latestChatGptCaptureStatus?.let { result ->
             status.text = "ChatGPT diagnostic: " + result
+        }
+        HookerAccessibilityService.latestChatGptSafetyGateStatus?.let { result ->
+            status.text = "ChatGPT safety gate: " + result
         }
         val currentDump = HookerAccessibilityService.latestDump
         if (currentDump != null && currentDump !== displayedDump) {
