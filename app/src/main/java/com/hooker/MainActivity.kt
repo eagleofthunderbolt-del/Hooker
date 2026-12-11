@@ -25,7 +25,7 @@ class MainActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         status = TextView(this).apply {
-            text = "Diagnostic mode. The test button sends a fixed test message to DeepSeek."
+            text = "Diagnostic mode. The DeepSeek test button sends a fixed test message."
         }
         packages = TextView(this)
 
@@ -46,6 +46,23 @@ class MainActivity : Activity() {
                     Toast.makeText(this@MainActivity, status.text, Toast.LENGTH_LONG).show()
                 }
             }
+        }
+        val crossAppTransfer = Button(this).apply {
+            text = "Extract & Prepare ChatGPT Transfer"
+            setOnClickListener {
+                refreshTargets()
+                HookerAccessibilityService.configureTargetPackages(detectedTargets)
+                if (HookerAccessibilityService.armDeepSeekToChatGPTTransfer()) {
+                    status.text = "Armed. Switch to DeepSeek. Hooker extracts its latest text-bearing message, opens ChatGPT, and stops safely because ChatGPT controls are not verified yet."
+                } else {
+                    status.text = HookerAccessibilityService.latestCrossAppStatus
+                        ?: "FAILED_SERVICE_DISCONNECTED"
+                }
+            }
+        }
+        val copyExtracted = Button(this).apply {
+            text = "Copy Extracted Response"
+            setOnClickListener { copyExtractedResponse() }
         }
         val diagnostics = Button(this).apply {
             text = "View Diagnostics"
@@ -101,6 +118,8 @@ class MainActivity : Activity() {
             addView(packages)
             addView(settings)
             addView(testSend)
+            addView(crossAppTransfer)
+            addView(copyExtracted)
             addView(diagnostics)
             addView(dump)
             addView(dumpLastMessage)
@@ -116,13 +135,28 @@ class MainActivity : Activity() {
     override fun onResume() {
         super.onResume()
         HookerAccessibilityService.latestTransferStatus?.let { result ->
-            if (result != "RUNNING") status.text = "DeepSeek test: $result"
+            if (result != "RUNNING") status.text = "DeepSeek test: " + result
+        }
+        HookerAccessibilityService.latestCrossAppStatus?.let { result ->
+            status.text = "DeepSeek → ChatGPT: " + result
         }
         val currentDump = HookerAccessibilityService.latestDump
         if (currentDump != null && currentDump !== displayedDump) {
             displayedDump = currentDump
-            status.text = "Diagnostic dump captured in memory (${currentDump.length} characters). Copy or save it from this screen."
+            status.text = "Diagnostic dump captured in memory (" + currentDump.length + " characters). Copy or save it from this screen."
         }
+    }
+
+    private fun copyExtractedResponse() {
+        val message = HookerAccessibilityService.latestExtractedMessage
+        if (message.isNullOrBlank()) {
+            status.text = "No extracted response is available yet. Run Extract & Prepare ChatGPT Transfer first."
+            return
+        }
+        val clipboard = getSystemService(CLIPBOARD_SERVICE) as ClipboardManager
+        clipboard.setPrimaryClip(ClipData.newPlainText("HookerExtractedResponse", message))
+        status.text = "Extracted response copied (" + message.length + " characters)."
+        Toast.makeText(this, "Extracted response copied", Toast.LENGTH_SHORT).show()
     }
 
     private fun showDiagnostics() {
@@ -167,7 +201,7 @@ class MainActivity : Activity() {
         }
         val clipboard = getSystemService(CLIPBOARD_SERVICE) as ClipboardManager
         clipboard.setPrimaryClip(ClipData.newPlainText("HookerDump", dump))
-        status.text = "Diagnostic dump copied to clipboard (${dump.length} characters)."
+        status.text = "Diagnostic dump copied to clipboard (" + dump.length + " characters)."
         displayedDump = dump
     }
 
@@ -181,11 +215,11 @@ class MainActivity : Activity() {
             val directory = getExternalFilesDir(null) ?: filesDir
             val output = File(directory, "dump.txt")
             output.writeText(dump, Charsets.UTF_8)
-            status.text = "Diagnostic dump saved to: ${output.absolutePath}"
-            Toast.makeText(this, "Saved: ${output.absolutePath}", Toast.LENGTH_LONG).show()
+            status.text = "Diagnostic dump saved to: " + output.absolutePath
+            Toast.makeText(this, "Saved: " + output.absolutePath, Toast.LENGTH_LONG).show()
             displayedDump = dump
         } catch (error: Exception) {
-            status.text = "Could not save diagnostic dump: ${error.message ?: "unknown error"}"
+            status.text = "Could not save diagnostic dump: " + (error.message ?: "unknown error")
         }
     }
 
