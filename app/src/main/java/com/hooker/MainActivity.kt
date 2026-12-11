@@ -2,7 +2,7 @@ package com.hooker
 
 import android.app.Activity
 import android.content.Intent
-import android.content.pm.PackageManager
+import android.content.pm.ResolveInfo
 import android.os.Bundle
 import android.provider.Settings
 import android.widget.Button
@@ -12,13 +12,14 @@ import android.widget.TextView
 class MainActivity : Activity() {
     private lateinit var status: TextView
     private lateinit var packages: TextView
+    private var detectedTargets: Set<String> = emptySet()
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         status = TextView(this).apply {
             text = "Read-only diagnostic mode. Raw chat text is not logged."
         }
-        packages = TextView(this).apply { text = installedTargetApps() }
+        packages = TextView(this)
 
         val settings = Button(this).apply {
             text = "Open accessibility settings"
@@ -29,16 +30,18 @@ class MainActivity : Activity() {
         val dump = Button(this).apply {
             text = "Arm Dump Tree"
             setOnClickListener {
+                refreshTargets()
+                HookerAccessibilityService.configureTargetPackages(detectedTargets)
                 if (HookerAccessibilityService.armTreeDump()) {
-                    status.text = "Dump armed. Switch to ChatGPT or Gemini. The next accessibility update from that app will be captured once."
+                    status.text = "Dump armed. Switch to ChatGPT or Gemini. The next accessibility update from a detected app will be captured once."
                 } else {
-                    status.text = "Accessibility service is not connected. Enable Hooker in Accessibility settings first."
+                    status.text = "No detected target app or Accessibility Service disconnected. Refresh and enable Hooker in Accessibility settings."
                 }
             }
         }
         val refresh = Button(this).apply {
             text = "Refresh installed-app check"
-            setOnClickListener { packages.text = installedTargetApps() }
+            setOnClickListener { refreshTargets() }
         }
 
         val layout = LinearLayout(this).apply {
@@ -55,22 +58,31 @@ class MainActivity : Activity() {
             addView(status)
         }
         setContentView(layout)
+        refreshTargets()
     }
 
-    private fun installedTargetApps(): String {
-        return "Installed target applications:\n" +
-            "ChatGPT: ${installedLabel(HookerAccessibilityService.CHATGPT_PACKAGE)}\n" +
-            "Gemini: ${installedLabel(HookerAccessibilityService.GEMINI_PACKAGE)}\n\n" +
-            "Package IDs are checked at runtime. No app is launched."
-    }
+    private fun refreshTargets() {
+        val launcherIntent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
+        @Suppress("DEPRECATION")
+        val launchables: List<ResolveInfo> =
+            packageManager.queryIntentActivities(launcherIntent, 0)
 
-    @Suppress("DEPRECATION")
-    private fun installedLabel(packageName: String): String {
-        return try {
-            val info = packageManager.getApplicationInfo(packageName, 0)
-            "${packageManager.getApplicationLabel(info)} ($packageName)"
-        } catch (_: PackageManager.NameNotFoundException) {
-            "Not installed / not visible ($packageName)"
+        val found = linkedMapOf<String, String>()
+        for (info in launchables) {
+            val activityInfo = info.activityInfo ?: continue
+            val label = info.loadLabel(packageManager)?.toString() ?: continue
+            if (label.contains("ChatGPT", ignoreCase = true) ||
+                label.contains("Gemini", ignoreCase = true)) {
+                found[activityInfo.packageName] = label
+            }
         }
+        detectedTargets = found.keys
+        packages.text = if (found.isEmpty()) {
+            "No launchable apps named ChatGPT or Gemini were detected."
+        } else {
+            "Detected target applications:\n" +
+                found.entries.joinToString("\n") { (pkg, label) -> "$label ($pkg)" }
+        }
+        HookerAccessibilityService.configureTargetPackages(detectedTargets)
     }
 }
