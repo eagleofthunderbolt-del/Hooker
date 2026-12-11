@@ -1,7 +1,10 @@
 package com.hooker
 
 import android.accessibilityservice.AccessibilityService
+import android.accessibilityservice.GestureDescription
 import android.content.Intent
+import android.graphics.Path
+import android.graphics.Rect
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
@@ -142,8 +145,8 @@ internal class TransferEngine(
         if (composer == null) {
             if (isAmbiguousOrFinished()) return
 
-            // DeepSeek may expose its input container before it exposes the editable node.
-            // Try one accessibility click to focus the composer; never guess coordinates.
+            // Compose may expose the input container without an actionable accessibility click.
+            // Use one physical accessibility gesture at the center of the uniquely identified node.
             if (!hasAttemptedWakeUp) {
                 hasAttemptedWakeUp = true
                 val inputBars = root.findAccessibilityNodeInfosByViewId(
@@ -153,12 +156,10 @@ internal class TransferEngine(
                     if (inputBars.size == 1) {
                         val inputBar = inputBars.single()
                         if (inputBar.isVisibleToUser && inputBar.isEnabled) {
-                            val clicked = inputBar.performAction(
-                                AccessibilityNodeInfo.ACTION_CLICK
-                            )
+                            val accepted = tapCenterOfNode(inputBar)
                             Log.i(
                                 TAG,
-                                "composer wake-up attempted via chat_input_bar; actionAccepted=$clicked"
+                                "composer wake-up gesture dispatched; accepted=$accepted"
                             )
                         } else {
                             Log.w(TAG, "chat_input_bar found but not visible/enabled; wake-up skipped")
@@ -231,6 +232,41 @@ internal class TransferEngine(
         } finally {
             composer.recycle()
         }
+    }
+
+
+    /**
+     * Dispatches one tap at the center of a visible accessibility node.
+     * The node's live screen bounds are used; no device-specific coordinates are stored.
+     */
+    private fun tapCenterOfNode(node: AccessibilityNodeInfo): Boolean {
+        val bounds = Rect()
+        node.getBoundsInScreen(bounds)
+        if (bounds.isEmpty) {
+            Log.w(TAG, "chat_input_bar has empty screen bounds; gesture skipped")
+            return false
+        }
+
+        val x = bounds.centerX().toFloat()
+        val y = bounds.centerY().toFloat()
+        val path = Path().apply { moveTo(x, y) }
+        val gesture = GestureDescription.Builder()
+            .addStroke(GestureDescription.StrokeDescription(path, 0L, 50L))
+            .build()
+
+        return service.dispatchGesture(
+            gesture,
+            object : AccessibilityService.GestureResultCallback() {
+                override fun onCompleted(gestureDescription: GestureDescription) {
+                    Log.i(TAG, "composer wake-up gesture completed at center of bounds=$bounds")
+                }
+
+                override fun onCancelled(gestureDescription: GestureDescription) {
+                    Log.w(TAG, "composer wake-up gesture cancelled")
+                }
+            },
+            handler
+        )
     }
 
     private fun verifyInsertionAndSend(root: AccessibilityNodeInfo) {
