@@ -280,12 +280,12 @@ class MainActivity : Activity() {
         detectedChatGptPackage = chatGptMatches.singleOrNull()?.key
         packages.text = buildString {
             if (found.isEmpty()) {
-                append("No launchable apps named ChatGPT or DeepSeek were detected.")
+                appendLine("No launchable apps named ChatGPT or DeepSeek were detected.")
             } else {
-                append("Detected target applications:\\n")
-                append(found.entries.joinToString("\\n") { (pkg, label) -> "$label ($pkg)" })
+                appendLine("Detected target applications:")
+                found.entries.forEach { (pkg, label) -> appendLine("$label ($pkg)") }
             }
-            append("\\nChatGPT diagnostic target: ")
+            append("ChatGPT diagnostic target: ")
             append(
                 when (chatGptMatches.size) {
                     0 -> "not detected"
