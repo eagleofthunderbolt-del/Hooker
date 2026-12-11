@@ -26,7 +26,7 @@ internal class TransferEngine(
         const val TEST_PAYLOAD = "TEST_PAYLOAD_FROM_HOOKER"
 
         private const val TAG = "HookerTransfer"
-        private const val SEND_VIEW_ID = "com.deepseek.chat:id/chat_send"
+        private const val SEND_VIEW_ID = "chat_send"
         private const val POLL_INTERVAL_MS = 150L
         private const val INSERTION_TIMEOUT_MS = 2_000L
         private const val NODE_DISCOVERY_TIMEOUT_MS = 5_000L
@@ -183,10 +183,14 @@ internal class TransferEngine(
                 return
             }
 
+            // Check the stage deadline before any early-returning wake-up lookup.
+            if (stageExpired(NODE_DISCOVERY_TIMEOUT_MS)) {
+                finish("FAILED_COMPOSER_NOT_FOUND")
+                return
+            }
+
             if (!wakeUpAttempted && !wakeUpPending) {
-                val inputBars = root.findAccessibilityNodeInfosByViewId(
-                    "com.deepseek.chat:id/chat_input_bar"
-                )
+                val inputBars = findNodesByResourceId(root, "chat_input_bar")
                 try {
                     if (inputBars.size != 1) {
                         DiagnosticLogger.w(TAG, "wake-up requires exactly one chat_input_bar; matches=${inputBars.size}")
@@ -231,9 +235,7 @@ internal class TransferEngine(
                                         return@postDelayed
                                     }
 
-                                    val freshBars = currentRoot.findAccessibilityNodeInfosByViewId(
-                                        "com.deepseek.chat:id/chat_input_bar"
-                                    )
+                                    val freshBars = findNodesByResourceId(currentRoot, "chat_input_bar")
                                     try {
                                         if (freshBars.size != 1 ||
                                             !freshBars.single().isVisibleToUser ||
@@ -478,9 +480,47 @@ internal class TransferEngine(
         }
     }
 
+    /**
+     * DeepSeek's current accessibility tree exposes Compose test-tag IDs as raw names
+     * (for example "chat_input_bar"), while conventional Android views may expose
+     * fully-qualified resource names. Match only those two exact representations.
+     *
+     * Returned nodes are owned copies; callers must recycle every result.
+     */
+    private fun findNodesByResourceId(
+        root: AccessibilityNodeInfo,
+        shortId: String
+    ): MutableList<AccessibilityNodeInfo> {
+        val matches = mutableListOf<AccessibilityNodeInfo>()
+        collectNodesByResourceId(root, shortId, matches)
+        return matches
+    }
+
+    private fun collectNodesByResourceId(
+        node: AccessibilityNodeInfo,
+        shortId: String,
+        matches: MutableList<AccessibilityNodeInfo>
+    ) {
+        val resourceName = node.viewIdResourceName
+        if (resourceName == shortId ||
+            resourceName == "$DEEPSEEK_PACKAGE:id/$shortId"
+        ) {
+            matches += AccessibilityNodeInfo.obtain(node)
+        }
+
+        for (index in 0 until node.childCount) {
+            val child = node.getChild(index) ?: continue
+            try {
+                collectNodesByResourceId(child, shortId, matches)
+            } finally {
+                child.recycle()
+            }
+        }
+    }
+
     /** Returns the original query result; the caller owns and recycles it. */
     private fun findSingleSend(root: AccessibilityNodeInfo): AccessibilityNodeInfo? {
-        val matches = root.findAccessibilityNodeInfosByViewId(SEND_VIEW_ID)
+        val matches = findNodesByResourceId(root, SEND_VIEW_ID)
         if (matches.size > 1) {
             matches.forEach { it.recycle() }
             finish("FAILED_AMBIGUOUS_SEND")
