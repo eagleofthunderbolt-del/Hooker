@@ -20,7 +20,7 @@
             android:name=".HookerAccessibilityService"
             android:description="@string/accessibility_service_description"
             android:exported="true"
-            android:label="Hooker read-only diagnostics"
+            android:label="Hooker accessibility bridge"
             android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
             <intent-filter>
                 <action android:name="android.accessibilityservice.AccessibilityService" />
