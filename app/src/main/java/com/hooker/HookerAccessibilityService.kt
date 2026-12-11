@@ -12,6 +12,16 @@ class HookerAccessibilityService : AccessibilityService() {
     }
 
     @Volatile private var lastSnapshot = ""
+    private lateinit var orchestrator: ConversationOrchestrator
+
+    override fun onServiceConnected() {
+        super.onServiceConnected()
+        orchestrator = ConversationOrchestrator(
+            httpClient = HookerHttpClient(),
+            insertReply = ::insertIntoFocusedComposer,
+            onStateChanged = { Log.i(TAG, "state=$it") }
+        )
+    }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
         if (event?.packageName?.toString() != CHATGPT_PACKAGE) return
@@ -24,7 +34,24 @@ class HookerAccessibilityService : AccessibilityService() {
             lastSnapshot = snapshot
             Log.d(TAG, "ChatGPT tree changed; snapshot length=${snapshot.length}")
             // A tree change is not proof that assistant generation has finished.
-            // Add a tested completion signal and message-boundary parser before routing.
+            // Route only after a tested message-boundary and completion detector exists.
+        }
+    }
+
+    /**
+     * Entry point for a future verified assistant-message detector.
+     * It is intentionally not called automatically until generation completion
+     * and assistant-message extraction are reliable.
+     */
+    fun processVerifiedAssistantMessage(message: String) {
+        val endpoint = getSharedPreferences("hooker", MODE_PRIVATE)
+            .getString("endpoint", "").orEmpty()
+        if (endpoint.isBlank()) {
+            Log.e(TAG, "No API endpoint configured")
+            return
+        }
+        if (!orchestrator.processCompletedAssistantMessage(endpoint, message)) {
+            Log.w(TAG, "Message ignored: orchestrator busy or message empty")
         }
     }
 
@@ -54,5 +81,10 @@ class HookerAccessibilityService : AccessibilityService() {
 
     override fun onInterrupt() {
         Log.w(TAG, "Accessibility service interrupted")
+    }
+
+    override fun onDestroy() {
+        if (::orchestrator.isInitialized) orchestrator.shutdown()
+        super.onDestroy()
     }
 }
