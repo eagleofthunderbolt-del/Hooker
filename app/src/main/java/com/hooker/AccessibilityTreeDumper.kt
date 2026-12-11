@@ -127,7 +127,7 @@ object AccessibilityTreeDumper {
     private fun safeDescription(value: String?): String {
         if (value == null) return "null"
         return if (value.trim().lowercase() in safeLabels) {
-            value.replace("\\n", " ").take(80)
+            value.replace("\n", " ").take(80)
         } else {
             "[REDACTED]"
         }
