@@ -65,6 +65,19 @@ class MainActivity : Activity() {
                 }
             }
         }
+        val dumpLastMessage = Button(this).apply {
+            text = "Dump Last Message"
+            setOnClickListener {
+                refreshTargets()
+                HookerAccessibilityService.configureTargetPackages(detectedTargets)
+                if (HookerAccessibilityService.armLastMessageDump()) {
+                    displayedDump = null
+                    status.text = "Last-message dump armed. Switch to DeepSeek; only text inside the last three chat_message_list children will be captured."
+                } else {
+                    status.text = "Could not arm extraction. Confirm DeepSeek is installed and Hooker's Accessibility Service is enabled."
+                }
+            }
+        }
         val copy = Button(this).apply {
             text = "Copy Dump"
             setOnClickListener { copyDump() }
@@ -90,6 +103,7 @@ class MainActivity : Activity() {
             addView(testSend)
             addView(diagnostics)
             addView(dump)
+            addView(dumpLastMessage)
             addView(copy)
             addView(save)
             addView(refresh)
@@ -130,7 +144,7 @@ class MainActivity : Activity() {
             )
         }
         AlertDialog.Builder(this)
-            .setTitle("Diagnostics (last 50 entries)")
+            .setTitle("Diagnostics (last 160 entries)")
             .setView(scroll)
             .setPositiveButton("Copy Logs") { _, _ -> copyLogs() }
             .setNegativeButton("Close", null)
@@ -148,7 +162,7 @@ class MainActivity : Activity() {
     private fun copyDump() {
         val dump = HookerAccessibilityService.latestDump
         if (dump.isNullOrEmpty()) {
-            status.text = "No dump available. Arm a capture and switch to ChatGPT or DeepSeek first."
+            status.text = "No dump available. Use Arm Dump Tree or Dump Last Message, then switch to the target app."
             return
         }
         val clipboard = getSystemService(CLIPBOARD_SERVICE) as ClipboardManager
