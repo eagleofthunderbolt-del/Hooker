@@ -91,17 +91,16 @@ internal object ChatGptSafetyGate {
                     composerBounds
                 )
 
-            // A screen-sized ancestor is valid. Do not require it to end above or
-            // avoid intersecting the composer. To avoid historical-text false
-            // positives in a full-screen container, require the indicator to be
-            // visually adjacent to the composer as well.
+            // A screen-sized scrollable ancestor is valid, but its bounds may
+            // contain the entire historical conversation. Container containment
+            // alone therefore cannot distinguish a live banner from old messages.
+            // Require the known indicator to be visually adjacent to the composer;
+            // this also admits a banner exposed as an overlay sibling of the list.
             val maxGap = composerBounds.height().coerceAtLeast(1) *
                 MAX_INDICATOR_GAP_COMPOSER_HEIGHTS
             val activeIndicators = indicatorsFound.filter { indicator ->
-                val visuallyAdjacentToComposer =
-                    indicator.bounds.bottom <= composerBounds.top &&
-                        composerBounds.top - indicator.bounds.bottom <= maxGap
-                messageListBounds.contains(indicator.bounds) || visuallyAdjacentToComposer
+                indicator.bounds.bottom <= composerBounds.top &&
+                    composerBounds.top - indicator.bounds.bottom <= maxGap
             }
 
             if (activeIndicators.isNotEmpty()) {
