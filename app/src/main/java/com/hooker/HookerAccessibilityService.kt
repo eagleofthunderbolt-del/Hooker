@@ -25,6 +25,7 @@ class HookerAccessibilityService : AccessibilityService() {
         }
 
         fun armTreeDump(): Boolean = activeService?.armDump() ?: false
+        fun armLastMessageDump(): Boolean = activeService?.armLastMessageDumpInternal() ?: false
         fun isConnected(): Boolean = activeService != null
         fun startDeepSeekTest(): Boolean {
             val service = activeService
@@ -37,6 +38,7 @@ class HookerAccessibilityService : AccessibilityService() {
     }
 
     @Volatile private var dumpArmed = false
+    @Volatile private var lastMessageDumpArmed = false
     private var transferEngine: TransferEngine? = null
 
     override fun onServiceConnected() {
@@ -45,12 +47,25 @@ class HookerAccessibilityService : AccessibilityService() {
         DiagnosticLogger.i(TAG, "Accessibility service connected")
     }
 
+    private fun armLastMessageDumpInternal(): Boolean {
+        if (TransferEngine.DEEPSEEK_PACKAGE !in targetPackages) {
+            DiagnosticLogger.w(TAG, "DeepSeek package is not in the detected target list")
+            return false
+        }
+        latestDump = null
+        dumpArmed = false
+        lastMessageDumpArmed = true
+        DiagnosticLogger.i(TAG, "Last-message extraction dump armed for DeepSeek")
+        return true
+    }
+
     private fun armDump(): Boolean {
         if (targetPackages.isEmpty()) {
             DiagnosticLogger.w(TAG, "No installed ChatGPT/DeepSeek launcher packages detected")
             return false
         }
         latestDump = null
+        lastMessageDumpArmed = false
         dumpArmed = true
         DiagnosticLogger.i(TAG, "Tree dump armed. Target packages=$targetPackages.")
         return true
@@ -91,6 +106,26 @@ class HookerAccessibilityService : AccessibilityService() {
             return
         }
 
+        if (lastMessageDumpArmed && packageName == TransferEngine.DEEPSEEK_PACKAGE) {
+            if (event.eventType != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED &&
+                event.eventType != AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED) return
+
+            val root = rootInActiveWindow
+            try {
+                val captured = LastMessageDumper.dump(packageName, root)
+                if (captured != null) {
+                    latestDump = captured
+                    lastMessageDumpArmed = false
+                    DiagnosticLogger.i(TAG, "Last-message extraction dump captured; chars=${captured.length}")
+                } else {
+                    DiagnosticLogger.w(TAG, "Last-message dump waiting: unique visible chat_message_list not available yet")
+                }
+            } finally {
+                root?.recycle()
+            }
+            return
+        }
+
         if (!dumpArmed || packageName !in targetPackages) return
         if (event.eventType != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED &&
             event.eventType != AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED) return
@@ -112,6 +147,7 @@ class HookerAccessibilityService : AccessibilityService() {
 
     override fun onDestroy() {
         dumpArmed = false
+        lastMessageDumpArmed = false
         transferEngine?.cancel()
         transferEngine = null
         if (activeService === this) activeService = null
