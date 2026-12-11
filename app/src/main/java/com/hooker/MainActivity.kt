@@ -1,14 +1,17 @@
 package com.hooker
 
 import android.app.Activity
+import android.app.AlertDialog
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Intent
 import android.content.pm.ResolveInfo
+import android.graphics.Typeface
 import android.os.Bundle
 import android.provider.Settings
 import android.widget.Button
 import android.widget.LinearLayout
+import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
 import java.io.File
@@ -44,6 +47,11 @@ class MainActivity : Activity() {
                 }
             }
         }
+        val diagnostics = Button(this).apply {
+            text = "View Diagnostics"
+            setOnClickListener { showDiagnostics() }
+        }
+
         val dump = Button(this).apply {
             text = "Arm Dump Tree"
             setOnClickListener {
@@ -80,6 +88,7 @@ class MainActivity : Activity() {
             addView(packages)
             addView(settings)
             addView(testSend)
+            addView(diagnostics)
             addView(dump)
             addView(copy)
             addView(save)
@@ -100,6 +109,40 @@ class MainActivity : Activity() {
             displayedDump = currentDump
             status.text = "Diagnostic dump captured in memory (${currentDump.length} characters). Copy or save it from this screen."
         }
+    }
+
+    private fun showDiagnostics() {
+        val logText = TextView(this).apply {
+            text = DiagnosticLogger.snapshot()
+            textSize = 12f
+            typeface = Typeface.MONOSPACE
+            setTextIsSelectable(true)
+            setPadding(24, 16, 24, 16)
+        }
+        val scroll = ScrollView(this).apply {
+            isFillViewport = true
+            addView(
+                logText,
+                ScrollView.LayoutParams(
+                    ScrollView.LayoutParams.MATCH_PARENT,
+                    ScrollView.LayoutParams.WRAP_CONTENT
+                )
+            )
+        }
+        AlertDialog.Builder(this)
+            .setTitle("Diagnostics (last 50 entries)")
+            .setView(scroll)
+            .setPositiveButton("Copy Logs") { _, _ -> copyLogs() }
+            .setNegativeButton("Close", null)
+            .show()
+    }
+
+    private fun copyLogs() {
+        val logs = DiagnosticLogger.snapshot()
+        val clipboard = getSystemService(CLIPBOARD_SERVICE) as ClipboardManager
+        clipboard.setPrimaryClip(ClipData.newPlainText("HookerDiagnostics", logs))
+        status.text = "Diagnostic logs copied to clipboard."
+        Toast.makeText(this, "Hooker logs copied", Toast.LENGTH_SHORT).show()
     }
 
     private fun copyDump() {
