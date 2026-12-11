@@ -5,17 +5,15 @@ import android.view.accessibility.AccessibilityNodeInfo
 import java.util.Locale
 
 /**
- * Read-only ChatGPT preflight. It never focuses, edits, clicks, or submits controls.
- *
- * The composer is discovered independently of message-list geometry. The relevant
- * scrollable container is the closest visible scrollable ancestor of that composer;
- * it may cover the full screen. Context indicators are considered active only when
- * they are inside that container and visually adjacent to the composer. This avoids
- * treating distant historical conversation text as an active limit banner.
+ * Read-only ChatGPT preflight. It inspects accessibility metadata only and never
+ * focuses, edits, clicks, gestures, or submits controls.
  */
 internal object ChatGptSafetyGate {
     private const val MAX_NODES = 5_000
     private const val MAX_DEPTH = 50
+    private const val MIN_COMPOSER_TOP_FRACTION = 0.60f
+    private const val MIN_HORIZONTAL_OVERLAP_FRACTION = 0.50f
+    private const val MIN_MESSAGE_REGION_HEIGHT_FRACTION = 0.20f
     private const val MAX_INDICATOR_GAP_COMPOSER_HEIGHTS = 2
 
     private val indicators = listOf(
@@ -36,41 +34,63 @@ internal object ChatGptSafetyGate {
         val reason: String,
         val composerBounds: Rect? = null,
         val messageListBounds: Rect? = null,
-        val outsideIndicatorCount: Int = 0
+        val outsideIndicatorCount: Int = 0,
+        val diagnostics: List<String> = emptyList()
     )
 
     private data class Indicator(val phrase: String, val bounds: Rect)
 
-    fun evaluate(root: AccessibilityNodeInfo?): Result {
-        if (root == null) {
-            return Result(Status.FAILED_SAFETY_CHECK, "ROOT_UNAVAILABLE")
+    private class ScanState {
+        var incomplete: Boolean = false
+        var visitedNodes: Int = 0
+    }
+
+    /**
+     * windowBounds is the active ChatGPT window's screen-coordinate rectangle.
+     */
+    fun evaluate(root: AccessibilityNodeInfo?, windowBounds: Rect?): Result {
+        if (root == null) return Result(Status.FAILED_SAFETY_CHECK, "ROOT_UNAVAILABLE")
+        if (windowBounds == null || windowBounds.isEmpty) {
+            return Result(Status.FAILED_SAFETY_CHECK, "ACTIVE_WINDOW_BOUNDS_UNAVAILABLE")
         }
 
+        val window = Rect(windowBounds)
         val composers = mutableListOf<AccessibilityNodeInfo>()
         val indicatorsFound = mutableListOf<Indicator>()
+        val scrollableNodes = mutableListOf<Rect>()
+        val diagnostics = mutableListOf<String>()
         val budget = intArrayOf(MAX_NODES)
         val state = ScanState()
 
         try {
-            // Complete the bounded scan before concluding that no composer exists.
-            // An incomplete scan can never produce PASS or COMPOSER_NOT_FOUND.
-            visit(root, 0, composers, indicatorsFound, budget, state)
+            diagnostics += "activeWindowBounds=${window.flattenToString()}"
+            visit(
+                root, 0, window, composers, indicatorsFound, scrollableNodes,
+                diagnostics, budget, state
+            )
+            diagnostics += "traversalComplete=${!state.incomplete};visitedNodes=${state.visitedNodes}"
 
-            if (composers.isEmpty()) {
-                return if (state.incomplete) {
-                    Result(Status.FAILED_SAFETY_CHECK, "TREE_TRAVERSAL_INCOMPLETE")
-                } else {
-                    Result(Status.FAILED_COMPOSER_NOT_FOUND, "COMPOSER_NOT_FOUND")
-                }
-            }
-            if (composers.size != 1) {
-                return Result(Status.FAILED_SAFETY_CHECK, "AMBIGUOUS_COMPOSER")
-            }
+            // No negative conclusion is valid until the bounded traversal completes.
             if (state.incomplete) {
                 return Result(
                     Status.FAILED_SAFETY_CHECK,
                     "TREE_TRAVERSAL_INCOMPLETE",
-                    Rect().also(composers.single()::getBoundsInScreen)
+                    diagnostics = diagnostics
+                )
+            }
+            if (composers.isEmpty()) {
+                return Result(
+                    Status.FAILED_COMPOSER_NOT_FOUND,
+                    "NO_QUALIFYING_COMPOSER_AFTER_COMPLETE_TRAVERSAL",
+                    diagnostics = diagnostics
+                )
+            }
+            if (composers.size != 1) {
+                diagnostics += "composerCandidateCount=${composers.size};decision=AMBIGUOUS"
+                return Result(
+                    Status.FAILED_SAFETY_CHECK,
+                    "AMBIGUOUS_COMPOSER",
+                    diagnostics = diagnostics
                 )
             }
 
@@ -80,97 +100,100 @@ internal object ChatGptSafetyGate {
                 return Result(
                     Status.FAILED_SAFETY_CHECK,
                     "COMPOSER_BOUNDS_INVALID",
-                    composerBounds
+                    composerBounds,
+                    diagnostics = diagnostics
                 )
             }
 
-            val messageListBounds = findClosestScrollableAncestor(composer)
-                ?: return Result(
-                    Status.FAILED_SAFETY_CHECK,
-                    "SCROLLABLE_COMPOSER_ANCESTOR_NOT_FOUND",
-                    composerBounds
-                )
+            val plausibleScrollables = mutableListOf<Rect>()
+            val minRegionHeight = (window.height() * MIN_MESSAGE_REGION_HEIGHT_FRACTION).toInt()
+            for ((index, candidate) in scrollableNodes.withIndex()) {
+                val overlap = horizontalOverlap(candidate, composerBounds)
+                val denominator = minOf(candidate.width(), composerBounds.width()).coerceAtLeast(1)
+                val overlapFraction = overlap.toFloat() / denominator.toFloat()
+                val clippedTop = maxOf(candidate.top, window.top)
+                val clippedBottom = minOf(candidate.bottom, composerBounds.top, window.bottom)
+                val regionAboveComposer = (clippedBottom - clippedTop).coerceAtLeast(0)
+                val accepted = candidate.width() > 0 &&
+                    candidate.top < composerBounds.top &&
+                    regionAboveComposer >= minRegionHeight &&
+                    overlapFraction >= MIN_HORIZONTAL_OVERLAP_FRACTION
+                diagnostics += "scrollable[$index] bounds=${candidate.flattenToString()}" +
+                    ";horizontalOverlapFraction=${"%.2f".format(Locale.ROOT, overlapFraction)}" +
+                    ";regionAboveComposer=$regionAboveComposer" +
+                    ";decision=${if (accepted) "ACCEPT" else "REJECT"}"
+                if (accepted) plausibleScrollables += Rect(candidate)
+            }
 
-            // A screen-sized scrollable ancestor is valid, but its bounds may
-            // contain the entire historical conversation. Container containment
-            // alone therefore cannot distinguish a live banner from old messages.
-            // Require the known indicator to be visually adjacent to the composer;
-            // this also admits a banner exposed as an overlay sibling of the list.
+            if (plausibleScrollables.isEmpty()) {
+                return Result(
+                    Status.FAILED_SAFETY_CHECK,
+                    "MESSAGE_CONTAINER_NOT_FOUND",
+                    composerBounds,
+                    diagnostics = diagnostics
+                )
+            }
+            if (plausibleScrollables.size != 1) {
+                diagnostics += "plausibleScrollableCandidateCount=${plausibleScrollables.size};decision=AMBIGUOUS"
+                return Result(
+                    Status.FAILED_SAFETY_CHECK,
+                    "AMBIGUOUS_MESSAGE_CONTAINER",
+                    composerBounds,
+                    diagnostics = diagnostics
+                )
+            }
+
+            val messageListBounds = plausibleScrollables.single()
             val maxGap = composerBounds.height().coerceAtLeast(1) *
                 MAX_INDICATOR_GAP_COMPOSER_HEIGHTS
             val activeIndicators = indicatorsFound.filter { indicator ->
                 indicator.bounds.bottom <= composerBounds.top &&
                     composerBounds.top - indicator.bounds.bottom <= maxGap
             }
-
             if (activeIndicators.isNotEmpty()) {
+                diagnostics += "activeContextIndicatorCount=${activeIndicators.size}"
                 return Result(
                     Status.FAILED_CONTEXT_LIMIT,
-                    "CONTEXT_INDICATOR_WITHIN_SCROLLABLE_ANCESTOR_ABOVE_COMPOSER",
+                    "CONTEXT_INDICATOR_ABOVE_COMPOSER",
                     composerBounds,
                     messageListBounds,
-                    activeIndicators.size
-                )
-            }
-
-            if (!composer.isEnabled || !composer.isEditable) {
-                return Result(
-                    Status.FAILED_SAFETY_CHECK,
-                    "COMPOSER_DISABLED_OR_NOT_EDITABLE",
-                    composerBounds,
-                    messageListBounds
+                    activeIndicators.size,
+                    diagnostics
                 )
             }
 
             return Result(
                 Status.PASS,
-                "UNIQUE_ENABLED_EDITABLE_COMPOSER_AND_NO_ACTIVE_CONTEXT_LIMIT_INDICATOR",
+                "UNIQUE_WINDOW_CONTAINED_EDITABLE_COMPOSER_AND_UNAMBIGUOUS_MESSAGE_REGION",
                 composerBounds,
-                messageListBounds
+                messageListBounds,
+                diagnostics = diagnostics
+            )
+        } catch (error: Exception) {
+            diagnostics += "scanException=${error.javaClass.simpleName}"
+            return Result(
+                Status.FAILED_SAFETY_CHECK,
+                "ACCESSIBILITY_SCAN_EXCEPTION",
+                diagnostics = diagnostics
             )
         } finally {
-            composers.forEach { it.recycle() }
-        }
-    }
-
-    private class ScanState {
-        var incomplete: Boolean = false
-    }
-
-    /**
-     * Walk upward from the composer and return the first visible, non-empty
-     * scrollable ancestor. Parent copies are always recycled.
-     */
-    private fun findClosestScrollableAncestor(composer: AccessibilityNodeInfo): Rect? {
-        var parent = composer.parent ?: return null
-        try {
-            while (true) {
-                val bounds = Rect().also(parent::getBoundsInScreen)
-                if (parent.isVisibleToUser && parent.isScrollable && !bounds.isEmpty) {
-                    return bounds
-                }
-                val next = parent.parent
-                parent.recycle()
-                parent = next ?: return null
-            }
-        } catch (_: Exception) {
-            return null
-        } finally {
-            // The loop recycles each parent before advancing. This covers an
-            // exception while obtaining the next ancestor.
-            try {
-                parent.recycle()
-            } catch (_: Exception) {
-                // Already recycled or framework-owned wrapper.
+            composers.forEach {
+                try { it.recycle() } catch (_: Exception) { }
             }
         }
     }
+
+    private fun horizontalOverlap(first: Rect, second: Rect): Int =
+        (minOf(first.right, second.right) - maxOf(first.left, second.left)).coerceAtLeast(0)
 
     private fun visit(
         node: AccessibilityNodeInfo,
         depth: Int,
+        window: Rect,
         composers: MutableList<AccessibilityNodeInfo>,
         indicatorsFound: MutableList<Indicator>,
+        scrollableNodes: MutableList<Rect>,
+        diagnostics: MutableList<String>,
         budget: IntArray,
         state: ScanState
     ) {
@@ -179,16 +202,34 @@ internal object ChatGptSafetyGate {
             return
         }
         budget[0]--
+        state.visitedNodes++
 
         val className = node.className?.toString().orEmpty()
         val bounds = Rect().also(node::getBoundsInScreen)
         val visible = node.isVisibleToUser && !bounds.isEmpty
+        val fullyInsideWindow = !bounds.isEmpty &&
+            bounds.left >= window.left && bounds.top >= window.top &&
+            bounds.right <= window.right && bounds.bottom <= window.bottom
 
         if (visible && className == "android.widget.EditText") {
-            composers += AccessibilityNodeInfo.obtain(node)
+            val enabled = node.isEnabled
+            val editable = node.isEditable
+            val clickable = node.isClickable
+            val belowThreshold = bounds.top.toFloat() >
+                window.top.toFloat() + window.height().toFloat() * MIN_COMPOSER_TOP_FRACTION
+            val accepted = fullyInsideWindow && enabled && editable && clickable && belowThreshold
+            diagnostics += "editText bounds=${bounds.flattenToString()}" +
+                ";visible=$visible;enabled=$enabled;editable=$editable;clickable=$clickable" +
+                ";fullyInsideWindow=$fullyInsideWindow;below60Percent=$belowThreshold" +
+                ";resourceIdPresent=${!node.viewIdResourceName.isNullOrBlank()}" +
+                ";contentDescriptionPresent=${!node.contentDescription.isNullOrBlank()}" +
+                ";decision=${if (accepted) "ACCEPT" else "REJECT"}"
+            if (accepted) composers += AccessibilityNodeInfo.obtain(node)
         }
 
-        // Compose may expose semantics text on generic android.view.View nodes.
+        if (visible && node.isScrollable) scrollableNodes += Rect(bounds)
+
+        // Inspect text only in memory for fixed safety phrases; never log field or chat text.
         if (visible) {
             val text = node.text?.toString()
             if (!text.isNullOrBlank()) {
@@ -201,7 +242,8 @@ internal object ChatGptSafetyGate {
             }
         }
 
-        for (index in 0 until node.childCount) {
+        val childCount = node.childCount
+        for (index in 0 until childCount) {
             if (budget[0] <= 0) {
                 state.incomplete = true
                 return
@@ -212,7 +254,10 @@ internal object ChatGptSafetyGate {
                 continue
             }
             try {
-                visit(child, depth + 1, composers, indicatorsFound, budget, state)
+                visit(
+                    child, depth + 1, window, composers, indicatorsFound,
+                    scrollableNodes, diagnostics, budget, state
+                )
             } finally {
                 child.recycle()
             }

@@ -237,9 +237,14 @@ class HookerAccessibilityService : AccessibilityService() {
                     safetyGateWindowSince = now
                     DiagnosticLogger.i(TAG, "Safety-gate test confirmed ChatGPT foreground windowId=" + root.windowId + "; waiting for stable window")
                 } else if (now - safetyGateWindowSince >= 1_000L) {
-                    val result = ChatGptSafetyGate.evaluate(root)
+                    val activeWindowBounds = findActiveWindowBounds(root.windowId)
+                    val result = ChatGptSafetyGate.evaluate(root, activeWindowBounds)
+                    result.diagnostics.forEach { detail ->
+                        DiagnosticLogger.i(TAG, "Safety-gate evidence: " + detail)
+                    }
                     finishSafetyGateTest(
                         result.status.name + ":" + result.reason +
+                            ";composerBounds=" + (result.composerBounds?.flattenToString() ?: "none") +
                             ";messageListBounds=" + (result.messageListBounds?.flattenToString() ?: "none") +
                             ";outsideIndicators=" + result.outsideIndicatorCount
                     )
@@ -256,6 +261,34 @@ class HookerAccessibilityService : AccessibilityService() {
         if (!mainHandler.postDelayed(safetyGatePoll, 500L)) {
             finishSafetyGateTest("FAILED_SAFETY_CHECK:POLL_SCHEDULING_FAILED")
         }
+    }
+
+
+    /**
+     * Return bounds for the exact active accessibility window containing root.
+     * Every AccessibilityWindowInfo returned by windows is recycled.
+     */
+    private fun findActiveWindowBounds(windowId: Int): android.graphics.Rect? {
+        var match: android.graphics.Rect? = null
+        try {
+            for (window in windows) {
+                try {
+                    if (window.id == windowId) {
+                        match = android.graphics.Rect().also(window::getBoundsInScreen)
+                    }
+                } finally {
+                    window.recycle()
+                }
+            }
+        } catch (error: Exception) {
+            DiagnosticLogger.w(
+                TAG,
+                "Unable to inspect active accessibility window bounds: " +
+                    error.javaClass.simpleName
+            )
+            return null
+        }
+        return match
     }
 
     private fun finishSafetyGateTest(result: String) {
