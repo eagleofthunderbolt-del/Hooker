@@ -61,9 +61,12 @@ internal object LastMessageDumper {
                         if (texts.isEmpty()) {
                             appendLine("[NO_NODE_TEXT_EXPOSED]")
                         } else {
+                            var messageChars = 0
                             for (value in texts) {
-                                if (totalChars >= MAX_TOTAL_CHARS) break
-                                val remainingForMessage = (MAX_CHARS_PER_MESSAGE - value.length.coerceAtMost(MAX_CHARS_PER_MESSAGE))
+                                if (totalChars >= MAX_TOTAL_CHARS ||
+                                    messageChars >= MAX_CHARS_PER_MESSAGE
+                                ) break
+                                val remainingForMessage = MAX_CHARS_PER_MESSAGE - messageChars
                                 val remainingTotal = MAX_TOTAL_CHARS - totalChars
                                 val allowed = minOf(value.length, remainingForMessage, remainingTotal)
                                 if (allowed > 0) {
@@ -72,6 +75,7 @@ internal object LastMessageDumper {
                                     appendLine()
                                     appendLine("TEXT_END")
                                     totalChars += allowed
+                                    messageChars += allowed
                                 }
                                 if (allowed < value.length) {
                                     appendLine("[TEXT_TRUNCATED]")
