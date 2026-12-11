@@ -56,6 +56,7 @@ internal object ChatGptSafetyGate {
 
         val window = Rect(windowBounds)
         val composers = mutableListOf<AccessibilityNodeInfo>()
+        val editTextBounds = mutableListOf<Rect>()
         val indicatorsFound = mutableListOf<Indicator>()
         val scrollableNodes = mutableListOf<Rect>()
         val diagnostics = mutableListOf<String>()
@@ -65,7 +66,7 @@ internal object ChatGptSafetyGate {
         try {
             diagnostics += "activeWindowBounds=${window.flattenToString()}"
             visit(
-                root, 0, window, composers, indicatorsFound, scrollableNodes,
+                root, 0, window, composers, editTextBounds, indicatorsFound, scrollableNodes,
                 diagnostics, budget, state
             )
             diagnostics += "traversalComplete=${!state.incomplete};visitedNodes=${state.visitedNodes}"
@@ -78,6 +79,34 @@ internal object ChatGptSafetyGate {
                     diagnostics = diagnostics
                 )
             }
+            // Context-limit classification precedes composer/container validity checks.
+            // Prefer the lowest visible EditText bounds as the composer-region anchor,
+            // even when that EditText is disabled or otherwise rejected as a composer.
+            // If no EditText exists, only a lower-window indicator is treated as an
+            // active-window overlay; historical text higher in the conversation is ignored.
+            val contextAnchor = editTextBounds.maxByOrNull { it.bottom }
+            val maxContextGap = (contextAnchor?.height() ?: (window.height() / 20))
+                .coerceAtLeast(1) * MAX_INDICATOR_GAP_COMPOSER_HEIGHTS
+            val activeIndicators = indicatorsFound.filter { indicator ->
+                val lowerWindowOverlay = contextAnchor == null &&
+                    indicator.bounds.centerY() >=
+                    window.top + (window.height() * MIN_COMPOSER_TOP_FRACTION).toInt()
+                val adjacentAboveAnchor = contextAnchor != null &&
+                    indicator.bounds.bottom <= contextAnchor.top &&
+                    contextAnchor.top - indicator.bounds.bottom <= maxContextGap
+                lowerWindowOverlay || adjacentAboveAnchor
+            }
+            if (activeIndicators.isNotEmpty()) {
+                diagnostics += "activeContextIndicatorCount=${activeIndicators.size};classification=BEFORE_COMPOSER_VALIDATION"
+                return Result(
+                    Status.FAILED_CONTEXT_LIMIT,
+                    "CONTEXT_INDICATOR_IN_COMPOSER_REGION_OR_ACTIVE_WINDOW_OVERLAY",
+                    contextAnchor,
+                    outsideIndicatorCount = activeIndicators.size,
+                    diagnostics = diagnostics
+                )
+            }
+
             if (composers.isEmpty()) {
                 scrollableNodes.forEachIndexed { index, bounds ->
                     diagnostics += "scrollable[$index] bounds=${bounds.flattenToString()}" +
@@ -124,10 +153,18 @@ internal object ChatGptSafetyGate {
                     candidate.top < composerBounds.top &&
                     regionAboveComposer >= minRegionHeight &&
                     overlapFraction >= MIN_HORIZONTAL_OVERLAP_FRACTION
+                val rejectionReasons = buildList {
+                    if (candidate.width() <= 0) add("EMPTY_WIDTH")
+                    if (candidate.top >= composerBounds.top) add("NOT_ABOVE_COMPOSER")
+                    if (regionAboveComposer < minRegionHeight) add("INSUFFICIENT_REGION_HEIGHT")
+                    if (overlapFraction < MIN_HORIZONTAL_OVERLAP_FRACTION) add("INSUFFICIENT_HORIZONTAL_OVERLAP")
+                }
                 diagnostics += "scrollable[$index] bounds=${candidate.flattenToString()}" +
                     ";horizontalOverlapFraction=${"%.2f".format(Locale.ROOT, overlapFraction)}" +
-                    ";regionAboveComposer=$regionAboveComposer" +
-                    ";decision=${if (accepted) "ACCEPT" else "REJECT"}"
+                    ";requiredOverlapFraction=$MIN_HORIZONTAL_OVERLAP_FRACTION" +
+                    ";regionAboveComposer=$regionAboveComposer;requiredRegionHeight=$minRegionHeight" +
+                    ";decision=${if (accepted) "ACCEPT" else "REJECT"}" +
+                    ";rejectionReasons=${if (rejectionReasons.isEmpty()) "NONE" else rejectionReasons.joinToString(",")}"
                 if (accepted) plausibleScrollables += Rect(candidate)
             }
 
@@ -150,24 +187,6 @@ internal object ChatGptSafetyGate {
             }
 
             val messageListBounds = plausibleScrollables.single()
-            val maxGap = composerBounds.height().coerceAtLeast(1) *
-                MAX_INDICATOR_GAP_COMPOSER_HEIGHTS
-            val activeIndicators = indicatorsFound.filter { indicator ->
-                indicator.bounds.bottom <= composerBounds.top &&
-                    composerBounds.top - indicator.bounds.bottom <= maxGap
-            }
-            if (activeIndicators.isNotEmpty()) {
-                diagnostics += "activeContextIndicatorCount=${activeIndicators.size}"
-                return Result(
-                    Status.FAILED_CONTEXT_LIMIT,
-                    "CONTEXT_INDICATOR_ABOVE_COMPOSER",
-                    composerBounds,
-                    messageListBounds,
-                    activeIndicators.size,
-                    diagnostics
-                )
-            }
-
             return Result(
                 Status.PASS,
                 "UNIQUE_WINDOW_CONTAINED_EDITABLE_COMPOSER_AND_UNAMBIGUOUS_MESSAGE_REGION",
@@ -197,6 +216,7 @@ internal object ChatGptSafetyGate {
         depth: Int,
         window: Rect,
         composers: MutableList<AccessibilityNodeInfo>,
+        editTextBounds: MutableList<Rect>,
         indicatorsFound: MutableList<Indicator>,
         scrollableNodes: MutableList<Rect>,
         diagnostics: MutableList<String>,
@@ -218,18 +238,31 @@ internal object ChatGptSafetyGate {
             bounds.right <= window.right && bounds.bottom <= window.bottom
 
         if (visible && className == "android.widget.EditText") {
+            editTextBounds += Rect(bounds)
             val enabled = node.isEnabled
             val editable = node.isEditable
             val clickable = node.isClickable
             val belowThreshold = bounds.top.toFloat() >
                 window.top.toFloat() + window.height().toFloat() * MIN_COMPOSER_TOP_FRACTION
             val accepted = fullyInsideWindow && enabled && editable && clickable && belowThreshold
+            val rejectionReasons = buildList {
+                if (!fullyInsideWindow) add("NOT_FULLY_CONTAINED_IN_ACTIVE_WINDOW")
+                if (!enabled) add("DISABLED")
+                if (!editable) add("NOT_EDITABLE")
+                if (!clickable) add("NOT_CLICKABLE")
+                if (!belowThreshold) {
+                    val threshold = window.top.toFloat() +
+                        window.height().toFloat() * MIN_COMPOSER_TOP_FRACTION
+                    add("TOP_${bounds.top}_NOT_GREATER_THAN_THRESHOLD_${"%.1f".format(Locale.ROOT, threshold)}")
+                }
+            }
             diagnostics += "editText bounds=${bounds.flattenToString()}" +
                 ";visible=$visible;enabled=$enabled;editable=$editable;clickable=$clickable" +
                 ";fullyInsideWindow=$fullyInsideWindow;below60Percent=$belowThreshold" +
                 ";resourceIdPresent=${!node.viewIdResourceName.isNullOrBlank()}" +
                 ";contentDescriptionPresent=${!node.contentDescription.isNullOrBlank()}" +
-                ";decision=${if (accepted) "ACCEPT" else "REJECT"}"
+                ";decision=${if (accepted) "ACCEPT" else "REJECT"}" +
+                ";rejectionReasons=${if (rejectionReasons.isEmpty()) "NONE" else rejectionReasons.joinToString(",")}"
             if (accepted) composers += AccessibilityNodeInfo.obtain(node)
         }
 
@@ -261,7 +294,7 @@ internal object ChatGptSafetyGate {
             }
             try {
                 visit(
-                    child, depth + 1, window, composers, indicatorsFound,
+                    child, depth + 1, window, composers, editTextBounds, indicatorsFound,
                     scrollableNodes, diagnostics, budget, state
                 )
             } finally {
