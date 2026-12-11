@@ -288,6 +288,26 @@ internal class TransferEngine(
             val currentText = composer.text?.toString().orEmpty().trim()
             val hintText = composer.hintText?.toString().orEmpty().trim()
 
+            // Do not log arbitrary composer contents: diagnostics must not leak user drafts.
+            // If the value is a formatting/whitespace variant of the known placeholder,
+            // its code units are safe and useful for identifying invisible characters.
+            val placeholderCandidate = currentText.filterNot {
+                it.isWhitespace() || Character.getType(it) == Character.FORMAT.toInt()
+            }
+            val knownPlaceholderVariant = placeholderCandidate == "Typeamessage"
+            val codeUnits = if (knownPlaceholderVariant) {
+                currentText.map { "U+%04X".format(it.code) }.joinToString(" ")
+            } else {
+                "<not logged>"
+            }
+            DiagnosticLogger.i(
+                TAG,
+                "Draft check: currentLen=${currentText.length}, hintLen=${hintText.length}, " +
+                    "textEmpty=${currentText.isEmpty()}, equalsHint=${currentText == hintText}, " +
+                    "equalsPlaceholder=${currentText == "Type a message"}, " +
+                    "knownPlaceholderVariant=$knownPlaceholderVariant, codeUnits=$codeUnits"
+            )
+
             // Compose may expose the visual placeholder as node text rather than hintText.
             // Treat the composer as dirty only when its text is not the exposed hint or
             // DeepSeek's known empty-composer placeholder.
