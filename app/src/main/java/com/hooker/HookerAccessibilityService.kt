@@ -179,17 +179,12 @@ class HookerAccessibilityService : AccessibilityService() {
         }
 
         var capturedRoot: AccessibilityNodeInfo? = null
-        var contextScan: ContextLimitIndicatorScanner.Result? = null
         val root = rootInActiveWindow
         try {
-            if (root?.packageName?.toString() == packageName) {
-                contextScan = ContextLimitIndicatorScanner.scan(root)
-                val composerFocused = containsFocusedVisibleEditableNode(root, 0, intArrayOf(1_500))
-                // A visible context-limit banner is itself a valid capture trigger;
-                // otherwise wait until the user focuses a visible editable composer.
-                if (composerFocused || contextScan?.hasIndicator == true) {
-                    capturedRoot = AccessibilityNodeInfo.obtain(root)
-                }
+            if (root?.packageName?.toString() == packageName &&
+                containsFocusedVisibleEditableNode(root, 0, intArrayOf(1_500))
+            ) {
+                capturedRoot = AccessibilityNodeInfo.obtain(root)
             }
         } finally {
             root?.recycle()
@@ -197,6 +192,9 @@ class HookerAccessibilityService : AccessibilityService() {
 
         if (capturedRoot != null) {
             try {
+                // Context-limit scanning is diagnostic metadata only. It must never
+                // trigger capture before the composer is visibly focused.
+                val contextScan = ContextLimitIndicatorScanner.scan(capturedRoot)
                 val dump = if (mode == ChatGptCaptureMode.LAST_MESSAGE) {
                     LastMessageDumper.dump(packageName, capturedRoot, packageName, "chat_message_list")
                         ?: buildString {
@@ -210,12 +208,10 @@ class HookerAccessibilityService : AccessibilityService() {
                 }
                 val contextReport = contextScan?.report ?: "CONTEXT_LIMIT_SCAN unavailable"
                 latestDump = dump + "\n\n" + contextReport
-                latestChatGptCaptureStatus = when {
-                    contextScan?.hasIndicator == true -> "CAPTURED_CONTEXT_LIMIT_INDICATOR"
-                    mode == ChatGptCaptureMode.LAST_MESSAGE && dump.startsWith("CHATGPT_MESSAGE_LIST_NOT_FOUND") ->
-                        "CAPTURED_TREE_MESSAGE_CONTAINER_UNKNOWN"
-                    else -> "CAPTURED"
-                }
+                latestChatGptCaptureStatus = if (
+                    mode == ChatGptCaptureMode.LAST_MESSAGE &&
+                    dump.startsWith("CHATGPT_MESSAGE_LIST_NOT_FOUND")
+                ) "CAPTURED_TREE_MESSAGE_CONTAINER_UNKNOWN" else "CAPTURED"
                 chatGptCaptureMode = null
                 DiagnosticLogger.i(TAG, "ChatGPT diagnostic captured; mode=" + mode + "; chars=" + dump.length)
                 Toast.makeText(this, "Hooker: ChatGPT diagnostic captured", Toast.LENGTH_LONG).show()
