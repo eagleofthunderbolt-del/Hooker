@@ -58,12 +58,13 @@ internal object ChatGptSafetyGate {
         }
 
         val window = Rect(windowBounds)
-        val composers = mutableListOf<AccessibilityNodeInfo>()
+        val composers = mutableListOf<Rect>()
         val editTextBounds = mutableListOf<Rect>()
         val indicatorsFound = mutableListOf<Indicator>()
         val scrollableNodes = mutableListOf<Rect>()
         val diagnostics = mutableListOf<String>()
-        val budget = intArrayOf(MAX_NODES)
+        // Reserve one slot for the already-acquired root. Each getChild() attempt consumes one slot.
+        val budget = intArrayOf(MAX_NODES - 1)
         val state = ScanState()
         val scanStartedAt = SystemClock.uptimeMillis()
 
@@ -136,8 +137,7 @@ internal object ChatGptSafetyGate {
                 )
             }
 
-            val composer = composers.single()
-            val composerBounds = Rect().also(composer::getBoundsInScreen)
+            val composerBounds = Rect(composers.single())
             if (composerBounds.isEmpty) {
                 return Result(
                     Status.FAILED_SAFETY_CHECK,
@@ -210,10 +210,6 @@ internal object ChatGptSafetyGate {
                 "ACCESSIBILITY_SCAN_EXCEPTION",
                 diagnostics = diagnostics
             )
-        } finally {
-            composers.forEach {
-                try { it.recycle() } catch (_: Exception) { }
-            }
         }
     }
 
@@ -224,7 +220,7 @@ internal object ChatGptSafetyGate {
         node: AccessibilityNodeInfo,
         depth: Int,
         window: Rect,
-        composers: MutableList<AccessibilityNodeInfo>,
+        composers: MutableList<Rect>,
         editTextBounds: MutableList<Rect>,
         indicatorsFound: MutableList<Indicator>,
         scrollableNodes: MutableList<Rect>,
@@ -237,12 +233,6 @@ internal object ChatGptSafetyGate {
             if (state.exhaustedBy == "NONE") state.exhaustedBy = "DEPTH"
             return
         }
-        if (budget[0] <= 0) {
-            state.incomplete = true
-            if (state.exhaustedBy == "NONE") state.exhaustedBy = "NODES"
-            return
-        }
-        budget[0]--
         state.visitedNodes++
         state.maxDepthReached = maxOf(state.maxDepthReached, depth)
 
@@ -279,7 +269,7 @@ internal object ChatGptSafetyGate {
                 ";contentDescriptionPresent=${!node.contentDescription.isNullOrBlank()}" +
                 ";decision=${if (accepted) "ACCEPT" else "REJECT"}" +
                 ";rejectionReasons=${if (rejectionReasons.isEmpty()) "NONE" else rejectionReasons.joinToString(",")}"
-            if (accepted) composers += AccessibilityNodeInfo.obtain(node)
+            if (accepted) composers += Rect(bounds)
         }
 
         if (visible && node.isScrollable) scrollableNodes += Rect(bounds)
@@ -298,48 +288,60 @@ internal object ChatGptSafetyGate {
         }
 
         // Visit lower-screen branches first so the composer subtree is reached
-        // before large historical message subtrees. This changes ordering only:
-        // all children remain in scope and bounded scans still fail closed.
-        val childCount = node.childCount
+        // before large historical message subtrees. Acquisition attempts, including
+        // null getChild() results, consume the shared node budget before the Binder call.
+        // This bounds Binder work and native AccessibilityNodeInfo references.
         val children = mutableListOf<Pair<AccessibilityNodeInfo, Rect>>()
-        for (index in 0 until childCount) {
-            val child = node.getChild(index)
-            if (child == null) {
-                state.incomplete = true
-                if (state.exhaustedBy == "NONE") state.exhaustedBy = "CHILD_UNAVAILABLE"
-                continue
-            }
-            val childBounds = Rect().also(child::getBoundsInScreen)
-            children += child to childBounds
-        }
-
-        val lowerRegionTop = window.top +
-            (window.height() * MIN_COMPOSER_TOP_FRACTION).toInt()
-        val orderedChildren = children.sortedWith(
-            compareBy<Pair<AccessibilityNodeInfo, Rect>> {
-                when {
-                    it.second.isEmpty -> 2
-                    it.second.centerY() >= lowerRegionTop -> 0
-                    else -> 1
-                }
-            }.thenByDescending { it.second.centerY() }
-        )
-
         try {
-            for ((child, _) in orderedChildren) {
+            val childCount = node.childCount
+            for (index in 0 until childCount) {
                 if (budget[0] <= 0) {
                     state.incomplete = true
                     if (state.exhaustedBy == "NONE") state.exhaustedBy = "NODES"
-                    return
+                    break
                 }
+
+                // Consume before getChild(): even a null result or thrown Binder call
+                // must not allow an unbounded number of acquisition attempts.
+                budget[0]--
+                val child = node.getChild(index)
+                if (child == null) {
+                    state.incomplete = true
+                    if (state.exhaustedBy == "NONE") state.exhaustedBy = "CHILD_UNAVAILABLE"
+                    continue
+                }
+
+                // Register ownership before reading bounds so finally recycles this
+                // reference even if getBoundsInScreen() throws.
+                val childBounds = Rect()
+                children += child to childBounds
+                child.getBoundsInScreen(childBounds)
+            }
+
+            val lowerRegionTop = window.top +
+                (window.height() * MIN_COMPOSER_TOP_FRACTION).toInt()
+            val orderedChildren = children.sortedWith(
+                compareBy<Pair<AccessibilityNodeInfo, Rect>> {
+                    when {
+                        it.second.isEmpty -> 2
+                        it.second.centerY() >= lowerRegionTop -> 0
+                        else -> 1
+                    }
+                }.thenByDescending { it.second.centerY() }
+            )
+
+            // The budget is consumed at acquisition, not here. Every successfully
+            // acquired child is still visited, even if the acquisition budget is now
+            // exhausted; any unexplored descendants will mark the scan incomplete.
+            for ((child, _) in orderedChildren) {
                 visit(
                     child, depth + 1, window, composers, editTextBounds, indicatorsFound,
                     scrollableNodes, diagnostics, budget, state
                 )
             }
         } finally {
-            // Every obtained child is owned by this frame, including siblings
-            // not visited after a fail-closed budget/depth condition.
+            // Every successfully obtained child is owned by this frame, including
+            // siblings not visited after a fail-closed budget/depth condition.
             children.forEach { (child, _) ->
                 try { child.recycle() } catch (_: Exception) { }
             }
