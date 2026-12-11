@@ -209,7 +209,7 @@ class HookerAccessibilityService : AccessibilityService() {
                     AccessibilityTreeDumper.dump(packageName, capturedRoot)
                 }
                 val contextReport = contextScan?.report ?: "CONTEXT_LIMIT_SCAN unavailable"
-                latestDump = dump + "\\n\\n" + contextReport
+                latestDump = dump + "\n\n" + contextReport
                 latestChatGptCaptureStatus = when {
                     contextScan?.hasIndicator == true -> "CAPTURED_CONTEXT_LIMIT_INDICATOR"
                     mode == ChatGptCaptureMode.LAST_MESSAGE && dump.startsWith("CHATGPT_MESSAGE_LIST_NOT_FOUND") ->
