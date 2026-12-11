@@ -85,7 +85,7 @@ internal class TransferEngine(
             val firedWall = System.currentTimeMillis()
             DiagnosticLogger.w(
                 TAG,
-                "global timeout fired running=$isRunning " +
+                "global timeout fired running=$isRunning stage=$stage stageStartedAt=$stageStartedAt " +
                     "scheduledUptime=$timeoutScheduledUptime firedUptime=$firedUptime " +
                     "uptimeDeltaMs=${firedUptime - timeoutScheduledUptime} " +
                     "scheduledElapsed=$timeoutScheduledElapsed firedElapsed=$firedElapsed " +

@@ -12,7 +12,7 @@ import java.util.Locale
  * messages supplied by Hooker; it does not inspect or collect accessibility node text.
  */
 internal object DiagnosticLogger {
-    private const val MAX_ENTRIES = 50
+    private const val MAX_ENTRIES = 160
     private val lock = Any()
     private val entries = ArrayDeque<String>()
     private val timestampFormat = DateTimeFormatter
