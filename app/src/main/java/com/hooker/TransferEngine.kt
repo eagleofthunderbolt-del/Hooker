@@ -524,7 +524,12 @@ internal class TransferEngine(
     }
 
     private fun verifyComposerCleared(root: AccessibilityNodeInfo) {
+        val composerLookupStartedAt = SystemClock.uptimeMillis()
         val composer = findSingleComposer(root)
+        val composerLookupDuration = SystemClock.uptimeMillis() - composerLookupStartedAt
+        if (composerLookupDuration >= 100L) {
+            DiagnosticLogger.w(TAG, "WAIT_CLEAR composer tree lookup durationMs=$composerLookupDuration")
+        }
         if (composer != null) {
             try {
                 val text = composer.text?.toString().orEmpty().trim()
@@ -553,11 +558,13 @@ internal class TransferEngine(
         val now = SystemClock.uptimeMillis()
         if (now - lastMessageEvidenceCheckAt >= 500L) {
             lastMessageEvidenceCheckAt = now
+            val messageScanStartedAt = SystemClock.uptimeMillis()
             val currentCount = countPayloadMessages(root)
+            val messageScanDuration = SystemClock.uptimeMillis() - messageScanStartedAt
             val baseline = payloadOccurrenceBaseline
             DiagnosticLogger.i(
                 TAG,
-                "WAIT_CLEAR message evidence baseline=$baseline current=$currentCount"
+                "WAIT_CLEAR message evidence baseline=$baseline current=$currentCount scanDurationMs=$messageScanDuration"
             )
             if (baseline != null && currentCount != null && currentCount > baseline) {
                 DiagnosticLogger.i(TAG, "WAIT_CLEAR positive evidence=new_payload_message_node")
