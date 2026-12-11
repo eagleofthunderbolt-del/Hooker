@@ -1,6 +1,7 @@
 package com.hooker
 
 import android.view.accessibility.AccessibilityNodeInfo
+import android.os.Build
 import java.util.Locale
 
 /**
@@ -35,7 +36,7 @@ object UiBridge {
         val metadata = listOfNotNull(
             node.viewIdResourceName,
             node.contentDescription?.toString(),
-            node.roleDescription?.toString()
+            (if (Build.VERSION.SDK_INT >= 28) node.roleDescription?.toString() else null)
         ).joinToString(" ").lowercase(Locale.ROOT)
         val markedAssistant = assistantContext || assistantMarkers.any(metadata::contains)
 
