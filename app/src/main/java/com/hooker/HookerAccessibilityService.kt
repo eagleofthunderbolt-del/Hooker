@@ -397,7 +397,7 @@ class HookerAccessibilityService : AccessibilityService() {
         chatGptCaptureMode = null
         mainHandler.removeCallbacks(chatGptCapturePoll)
         pendingChatGPTPayload = null
-        transferEngine?.cancel()
+        transferEngine?.shutdown()
         transferEngine = null
         if (activeService === this) activeService = null
         super.onDestroy()
