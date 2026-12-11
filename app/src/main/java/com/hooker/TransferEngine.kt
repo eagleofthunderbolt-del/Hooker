@@ -9,7 +9,6 @@ import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
-import android.util.Log
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
 
@@ -64,6 +63,8 @@ internal class TransferEngine(
         wakeUpAttempted = false
         wakeUpPending = false
         lastWaitingLogAt = 0L
+        lastPollLogAt = 0L
+        lastLoggedPackage = null
         stage = Stage.WAIT_FOREGROUND
         stageStartedAt = SystemClock.uptimeMillis()
 
@@ -73,7 +74,7 @@ internal class TransferEngine(
             finish("FAILED_APP_NOT_INSTALLED")
             return false
         }
-        Log.i(TAG, "stage=WAIT_FOREGROUND launching package=$DEEPSEEK_PACKAGE")
+        DiagnosticLogger.i(TAG, "stage=WAIT_FOREGROUND launching package=$DEEPSEEK_PACKAGE")
 
         globalTimeoutTask = Runnable {
             if (isRunning) finish("FAILED_GLOBAL_TIMEOUT")
@@ -83,10 +84,16 @@ internal class TransferEngine(
 
         return try {
             launchIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            DiagnosticLogger.i(TAG, "Attempting to launch DeepSeek via Intent")
             service.startActivity(launchIntent)
+            DiagnosticLogger.i(TAG, "startActivity returned without exception")
             true
         } catch (error: Exception) {
-            finish("FAILED_LAUNCH")
+            DiagnosticLogger.e(
+                TAG,
+                "startActivity threw: ${error.message ?: error.javaClass.simpleName}"
+            )
+            finish("FAILED_LAUNCH_EXCEPTION")
             false
         }
     }
@@ -111,7 +118,7 @@ internal class TransferEngine(
         foregroundTime = SystemClock.uptimeMillis()
         stageStartedAt = foregroundTime
         // The single global deadline remains active across every transfer stage.
-        Log.i(TAG, "foreground confirmed via $reason; interaction deadline=15s")
+        DiagnosticLogger.i(TAG, "foreground confirmed via $reason; interaction deadline=15s")
     }
 
     private fun schedulePoll(delayMs: Long = POLL_INTERVAL_MS) {
@@ -122,7 +129,19 @@ internal class TransferEngine(
 
             val root = service.rootInActiveWindow
             try {
-                if (root?.packageName?.toString() == DEEPSEEK_PACKAGE) {
+                val activePackage = root?.packageName?.toString() ?: "<null>"
+                val activeWindowId = root?.windowId ?: -1
+                val pollNow = SystemClock.uptimeMillis()
+                if (activePackage != lastLoggedPackage || pollNow - lastPollLogAt >= 500L) {
+                    lastLoggedPackage = activePackage
+                    lastPollLogAt = pollNow
+                    DiagnosticLogger.i(
+                        TAG,
+                        "poll activeWindow package=$activePackage windowId=$activeWindowId stage=$stage"
+                    )
+                }
+
+                if (activePackage == DEEPSEEK_PACKAGE) {
                     if (!foregroundConfirmed) {
                         confirmForeground("ACTIVE_WINDOW_POLL")
                     }
@@ -156,7 +175,7 @@ internal class TransferEngine(
             if (stableWindowId != root.windowId) {
                 stableWindowId = root.windowId
                 foregroundTime = now
-                Log.i(TAG, "DeepSeek active window observed windowId=$stableWindowId; stability timer started")
+                DiagnosticLogger.i(TAG, "DeepSeek active window observed windowId=$stableWindowId; stability timer started")
             }
 
             if (now - foregroundTime < 1_000L) {
@@ -170,17 +189,17 @@ internal class TransferEngine(
                 )
                 try {
                     if (inputBars.size != 1) {
-                        Log.w(TAG, "wake-up requires exactly one chat_input_bar; matches=${inputBars.size}")
+                        DiagnosticLogger.w(TAG, "wake-up requires exactly one chat_input_bar; matches=${inputBars.size}")
                     } else {
                         val inputBar = inputBars.single()
                         if (!inputBar.isVisibleToUser || !inputBar.isEnabled) {
-                            Log.w(TAG, "chat_input_bar is not visible/enabled; wake-up skipped")
+                            DiagnosticLogger.w(TAG, "chat_input_bar is not visible/enabled; wake-up skipped")
                         } else {
-                            Log.i(TAG, "Attempting ACTION_FOCUS on chat_input_bar")
+                            DiagnosticLogger.i(TAG, "Attempting ACTION_FOCUS on chat_input_bar")
                             val focusAccepted = inputBar.performAction(
                                 AccessibilityNodeInfo.ACTION_FOCUS
                             )
-                            Log.i(TAG, "ACTION_FOCUS chat_input_bar accepted=$focusAccepted")
+                            DiagnosticLogger.i(TAG, "ACTION_FOCUS chat_input_bar accepted=$focusAccepted")
 
                             wakeUpPending = true
                             handler.postDelayed({
@@ -194,7 +213,7 @@ internal class TransferEngine(
                                     if (currentRoot?.packageName?.toString() != DEEPSEEK_PACKAGE ||
                                         currentRoot.windowId != stableWindowId
                                     ) {
-                                        Log.w(TAG, "wake-up gesture skipped: DeepSeek active window changed")
+                                        DiagnosticLogger.w(TAG, "wake-up gesture skipped: DeepSeek active window changed")
                                         wakeUpPending = false
                                         return@postDelayed
                                     }
@@ -204,7 +223,7 @@ internal class TransferEngine(
                                         currentComposer.recycle()
                                         wakeUpAttempted = true
                                         wakeUpPending = false
-                                        Log.i(TAG, "composer appeared after ACTION_FOCUS; gesture not needed")
+                                        DiagnosticLogger.i(TAG, "composer appeared after ACTION_FOCUS; gesture not needed")
                                         return@postDelayed
                                     }
                                     if (isAmbiguousOrFinished()) {
@@ -220,15 +239,15 @@ internal class TransferEngine(
                                             !freshBars.single().isVisibleToUser ||
                                             !freshBars.single().isEnabled
                                         ) {
-                                            Log.w(TAG, "gesture requires exactly one visible/enabled live chat_input_bar; matches=${freshBars.size}")
+                                            DiagnosticLogger.w(TAG, "gesture requires exactly one visible/enabled live chat_input_bar; matches=${freshBars.size}")
                                             wakeUpPending = false
                                             return@postDelayed
                                         }
 
                                         wakeUpAttempted = true
-                                        Log.i(TAG, "Dispatching gesture tap on chat_input_bar after 500ms focus wait")
+                                        DiagnosticLogger.i(TAG, "Dispatching gesture tap on chat_input_bar after 500ms focus wait")
                                         val accepted = tapCenterOfNode(freshBars.single(), "chat_input_bar")
-                                        Log.i(TAG, "chat_input_bar gesture dispatch accepted=$accepted")
+                                        DiagnosticLogger.i(TAG, "chat_input_bar gesture dispatch accepted=$accepted")
                                     } finally {
                                         freshBars.forEach { it.recycle() }
                                     }
@@ -295,7 +314,7 @@ internal class TransferEngine(
 
                 stage = Stage.WAIT_INSERTION
                 stageStartedAt = SystemClock.uptimeMillis()
-                Log.i(TAG, "stage=WAIT_INSERTION ACTION_SET_TEXT accepted; polling for exact text")
+                DiagnosticLogger.i(TAG, "stage=WAIT_INSERTION ACTION_SET_TEXT accepted; polling for exact text")
             } finally {
                 send.recycle()
             }
@@ -313,7 +332,7 @@ internal class TransferEngine(
         val bounds = Rect()
         node.getBoundsInScreen(bounds)
         if (bounds.isEmpty) {
-            Log.w(TAG, "$targetId has empty live screen bounds; gesture skipped")
+            DiagnosticLogger.w(TAG, "$targetId has empty live screen bounds; gesture skipped")
             return false
         }
 
@@ -332,11 +351,11 @@ internal class TransferEngine(
             gesture,
             object : AccessibilityService.GestureResultCallback() {
                 override fun onCompleted(gestureDescription: GestureDescription) {
-                    Log.i(TAG, "composer wake-up gesture completed target=$targetId bounds=$bounds")
+                    DiagnosticLogger.i(TAG, "composer wake-up gesture completed target=$targetId bounds=$bounds")
                 }
 
                 override fun onCancelled(gestureDescription: GestureDescription) {
-                    Log.w(TAG, "composer wake-up gesture cancelled target=$targetId")
+                    DiagnosticLogger.w(TAG, "composer wake-up gesture cancelled target=$targetId")
                 }
             },
             handler
@@ -396,7 +415,7 @@ internal class TransferEngine(
 
             stage = Stage.WAIT_CLEAR
             stageStartedAt = SystemClock.uptimeMillis()
-            Log.i(TAG, "stage=WAIT_CLEAR ACTION_CLICK accepted; awaiting composer clear")
+            DiagnosticLogger.i(TAG, "stage=WAIT_CLEAR ACTION_CLICK accepted; awaiting composer clear")
         } finally {
             send.recycle()
         }
@@ -477,12 +496,14 @@ internal class TransferEngine(
         stage == Stage.FINISHED || !isRunning
 
     private var lastWaitingLogAt = 0L
+    private var lastPollLogAt = 0L
+    private var lastLoggedPackage: String? = null
 
     private fun logWaiting(message: String) {
         val now = SystemClock.uptimeMillis()
         if (now - lastWaitingLogAt >= 1_000L) {
             lastWaitingLogAt = now
-            Log.w(TAG, message)
+            DiagnosticLogger.w(TAG, message)
         }
     }
 
@@ -498,7 +519,7 @@ internal class TransferEngine(
         wakeUpAttempted = false
         wakeUpPending = false
 
-        Log.i(TAG, "transfer finished result=$result")
+        DiagnosticLogger.i(TAG, "transfer finished result=$result")
         onFinished(result)
     }
 
