@@ -141,7 +141,7 @@ internal class TransferEngine(
                     )
                 }
 
-                if (activePackage == DEEPSEEK_PACKAGE) {
+                if (root != null && activePackage == DEEPSEEK_PACKAGE) {
                     if (!foregroundConfirmed) {
                         confirmForeground("ACTIVE_WINDOW_POLL")
                     }
