@@ -1,4 +1,4 @@
 <resources>
     <string name="app_name">Hooker</string>
-    <string name="accessibility_service_description">Captures filtered accessibility structure for diagnostics only. Does not read chat text or interact with apps.</string>
+    <string name="accessibility_service_description">Captures filtered accessibility structure for diagnostics only. Does not access node text; non-allowlisted descriptions are redacted.</string>
 </resources>
