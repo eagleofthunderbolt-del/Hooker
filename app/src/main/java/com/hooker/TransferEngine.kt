@@ -28,8 +28,7 @@ internal class TransferEngine(
         private const val POLL_INTERVAL_MS = 150L
         private const val INSERTION_TIMEOUT_MS = 2_000L
         private const val NODE_DISCOVERY_TIMEOUT_MS = 5_000L
-        private const val INTERACTION_DEADLINE_MS = 15_000L
-        private const val FOREGROUND_TIMEOUT_MS = 30_000L
+        private const val GLOBAL_TIMEOUT_MS = 15_000L
     }
 
     private enum class Stage {
@@ -43,8 +42,7 @@ internal class TransferEngine(
     private var stageStartedAt = 0L
 
     private var pollTask: Runnable? = null
-    private var interactionDeadlineTask: Runnable? = null
-    private var foregroundDeadlineTask: Runnable? = null
+    private var globalTimeoutTask: Runnable? = null
 
     val isRunning: Boolean
         get() = stage != Stage.IDLE && stage != Stage.FINISHED
@@ -66,11 +64,9 @@ internal class TransferEngine(
         }
         Log.i(TAG, "stage=WAIT_FOREGROUND launching package=$DEEPSEEK_PACKAGE")
 
-        foregroundDeadlineTask = Runnable {
-            if (stage == Stage.WAIT_FOREGROUND && !foregroundConfirmed) {
-                finish("FAILED_FOREGROUND_TIMEOUT")
-            }
-        }.also { handler.postDelayed(it, FOREGROUND_TIMEOUT_MS) }
+        globalTimeoutTask = Runnable {
+            if (isRunning) finish("FAILED_GLOBAL_TIMEOUT")
+        }.also { handler.postDelayed(it, GLOBAL_TIMEOUT_MS) }
 
         schedulePoll(0L)
 
@@ -102,18 +98,7 @@ internal class TransferEngine(
 
         foregroundConfirmed = true
         stageStartedAt = SystemClock.uptimeMillis()
-        foregroundDeadlineTask?.let(handler::removeCallbacks)
-        foregroundDeadlineTask = null
-
-        interactionDeadlineTask = Runnable {
-            when (stage) {
-                Stage.WAIT_CLEAR -> finish("FAILED_SEND_UNCONFIRMED")
-                Stage.WAIT_INSERTION -> finish("FAILED_INSERTION_NOT_CONFIRMED")
-                Stage.WAIT_FOREGROUND -> finish("FAILED_UI_INTERACTION_TIMEOUT")
-                else -> Unit
-            }
-        }.also { handler.postDelayed(it, INTERACTION_DEADLINE_MS) }
-
+        // The single global deadline remains active across every transfer stage.
         Log.i(TAG, "foreground confirmed via $reason; interaction deadline=15s")
     }
 
@@ -361,11 +346,9 @@ internal class TransferEngine(
 
         stage = Stage.FINISHED
         pollTask?.let(handler::removeCallbacks)
-        interactionDeadlineTask?.let(handler::removeCallbacks)
-        foregroundDeadlineTask?.let(handler::removeCallbacks)
+        globalTimeoutTask?.let(handler::removeCallbacks)
         pollTask = null
-        interactionDeadlineTask = null
-        foregroundDeadlineTask = null
+        globalTimeoutTask = null
         payload = ""
 
         Log.i(TAG, "transfer finished result=$result")
