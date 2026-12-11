@@ -43,7 +43,10 @@ internal class TransferEngine(
     private var payload = ""
     private var foregroundConfirmed = false
     private var stageStartedAt = 0L
-    private var hasAttemptedWakeUp = false
+    private var foregroundTime = 0L
+    private var stableWindowId = -1
+    private var wakeUpAttempted = false
+    private var wakeUpPending = false
 
     private var pollTask: Runnable? = null
     private var globalTimeoutTask: Runnable? = null
@@ -56,7 +59,10 @@ internal class TransferEngine(
 
         payload = value
         foregroundConfirmed = false
-        hasAttemptedWakeUp = false
+        foregroundTime = 0L
+        stableWindowId = -1
+        wakeUpAttempted = false
+        wakeUpPending = false
         lastWaitingLogAt = 0L
         stage = Stage.WAIT_FOREGROUND
         stageStartedAt = SystemClock.uptimeMillis()
@@ -102,7 +108,8 @@ internal class TransferEngine(
         if (foregroundConfirmed || stage != Stage.WAIT_FOREGROUND) return
 
         foregroundConfirmed = true
-        stageStartedAt = SystemClock.uptimeMillis()
+        foregroundTime = SystemClock.uptimeMillis()
+        stageStartedAt = foregroundTime
         // The single global deadline remains active across every transfer stage.
         Log.i(TAG, "foreground confirmed via $reason; interaction deadline=15s")
     }
@@ -145,56 +152,94 @@ internal class TransferEngine(
         if (composer == null) {
             if (isAmbiguousOrFinished()) return
 
-            // Prefer the live text-entry placeholder: the center of chat_input_bar
-            // can overlap the lower-row controls rather than the text-entry hit area.
-            // Fall back to the top portion of chat_input_bar only when the placeholder
-            // is not exposed. Every candidate must be unique, visible, enabled and bounded.
-            if (!hasAttemptedWakeUp) {
-                hasAttemptedWakeUp = true
-                val placeholders = root.findAccessibilityNodeInfosByViewId(
-                    "com.deepseek.chat:id/chat_voice_placeholder"
+            val now = SystemClock.uptimeMillis()
+            if (stableWindowId != root.windowId) {
+                stableWindowId = root.windowId
+                foregroundTime = now
+                Log.i(TAG, "DeepSeek active window observed windowId=$stableWindowId; stability timer started")
+            }
+
+            if (now - foregroundTime < 1_000L) {
+                logWaiting("WAIT_FOREGROUND: waiting for stable DeepSeek window")
+                return
+            }
+
+            if (!wakeUpAttempted && !wakeUpPending) {
+                val inputBars = root.findAccessibilityNodeInfosByViewId(
+                    "com.deepseek.chat:id/chat_input_bar"
                 )
-                val inputBars = if (placeholders.isEmpty()) {
-                    root.findAccessibilityNodeInfosByViewId(
-                        "com.deepseek.chat:id/chat_input_bar"
-                    )
-                } else {
-                    emptyList()
-                }
-
                 try {
-                    val target: AccessibilityNodeInfo? = when {
-                        placeholders.size == 1 -> placeholders.single()
-                        placeholders.size > 1 -> {
-                            Log.w(TAG, "chat_voice_placeholder is ambiguous (${placeholders.size} matches); wake-up skipped")
-                            null
-                        }
-                        inputBars.size == 1 -> inputBars.single()
-                        inputBars.size > 1 -> {
-                            Log.w(TAG, "chat_input_bar is ambiguous (${inputBars.size} matches); wake-up skipped")
-                            null
-                        }
-                        else -> {
-                            Log.w(TAG, "Neither chat_voice_placeholder nor chat_input_bar is exposed")
-                            null
-                        }
-                    }
-
-                    if (target != null) {
-                        if (target.isVisibleToUser && target.isEnabled) {
-                            val targetId = if (placeholders.isNotEmpty()) {
-                                "chat_voice_placeholder"
-                            } else {
-                                "chat_input_bar"
-                            }
-                            val accepted = tapCenterOfNode(target, targetId)
-                            Log.i(TAG, "composer wake-up gesture target=$targetId accepted=$accepted")
+                    if (inputBars.size != 1) {
+                        Log.w(TAG, "wake-up requires exactly one chat_input_bar; matches=${inputBars.size}")
+                    } else {
+                        val inputBar = inputBars.single()
+                        if (!inputBar.isVisibleToUser || !inputBar.isEnabled) {
+                            Log.w(TAG, "chat_input_bar is not visible/enabled; wake-up skipped")
                         } else {
-                            Log.w(TAG, "composer wake-up target is not visible/enabled; gesture skipped")
+                            Log.i(TAG, "Attempting ACTION_FOCUS on chat_input_bar")
+                            val focusAccepted = inputBar.performAction(
+                                AccessibilityNodeInfo.ACTION_FOCUS
+                            )
+                            Log.i(TAG, "ACTION_FOCUS chat_input_bar accepted=$focusAccepted")
+
+                            wakeUpPending = true
+                            handler.postDelayed({
+                                if (!isRunning || stage != Stage.WAIT_FOREGROUND) {
+                                    wakeUpPending = false
+                                    return@postDelayed
+                                }
+
+                                val currentRoot = service.rootInActiveWindow
+                                try {
+                                    if (currentRoot?.packageName?.toString() != DEEPSEEK_PACKAGE ||
+                                        currentRoot.windowId != stableWindowId
+                                    ) {
+                                        Log.w(TAG, "wake-up gesture skipped: DeepSeek active window changed")
+                                        wakeUpPending = false
+                                        return@postDelayed
+                                    }
+
+                                    val currentComposer = findSingleComposer(currentRoot)
+                                    if (currentComposer != null) {
+                                        currentComposer.recycle()
+                                        wakeUpAttempted = true
+                                        wakeUpPending = false
+                                        Log.i(TAG, "composer appeared after ACTION_FOCUS; gesture not needed")
+                                        return@postDelayed
+                                    }
+                                    if (isAmbiguousOrFinished()) {
+                                        wakeUpPending = false
+                                        return@postDelayed
+                                    }
+
+                                    val freshBars = currentRoot.findAccessibilityNodeInfosByViewId(
+                                        "com.deepseek.chat:id/chat_input_bar"
+                                    )
+                                    try {
+                                        if (freshBars.size != 1 ||
+                                            !freshBars.single().isVisibleToUser ||
+                                            !freshBars.single().isEnabled
+                                        ) {
+                                            Log.w(TAG, "gesture requires exactly one visible/enabled live chat_input_bar; matches=${freshBars.size}")
+                                            wakeUpPending = false
+                                            return@postDelayed
+                                        }
+
+                                        wakeUpAttempted = true
+                                        Log.i(TAG, "Dispatching gesture tap on chat_input_bar after 500ms focus wait")
+                                        val accepted = tapCenterOfNode(freshBars.single(), "chat_input_bar")
+                                        Log.i(TAG, "chat_input_bar gesture dispatch accepted=$accepted")
+                                    } finally {
+                                        freshBars.forEach { it.recycle() }
+                                    }
+                                } finally {
+                                    currentRoot?.recycle()
+                                    wakeUpPending = false
+                                }
+                            }, 500L)
                         }
                     }
                 } finally {
-                    placeholders.forEach { it.recycle() }
                     inputBars.forEach { it.recycle() }
                 }
                 return
@@ -203,7 +248,7 @@ internal class TransferEngine(
             if (stageExpired(NODE_DISCOVERY_TIMEOUT_MS)) {
                 finish("FAILED_COMPOSER_NOT_FOUND")
             } else {
-                logWaiting("WAIT_FOREGROUND: composer not exposed after wake-up attempt")
+                logWaiting("WAIT_FOREGROUND: composer not exposed; wakeUpAttempted=$wakeUpAttempted wakeUpPending=$wakeUpPending")
             }
             return
         }
@@ -450,7 +495,8 @@ internal class TransferEngine(
         pollTask = null
         globalTimeoutTask = null
         payload = ""
-        hasAttemptedWakeUp = false
+        wakeUpAttempted = false
+        wakeUpPending = false
 
         Log.i(TAG, "transfer finished result=$result")
         onFinished(result)
