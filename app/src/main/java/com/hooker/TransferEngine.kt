@@ -429,15 +429,17 @@ internal class TransferEngine(
                 return
             }
 
-            // One click attempt only. ACTION_CLICK returning true is not treated as send proof.
-            if (!send.performAction(AccessibilityNodeInfo.ACTION_CLICK)) {
-                finish("FAILED_SEND_CLICK_ACTION_REJECTED")
+            // Experimental: Compose exposed ACTION_CLICK as accepted, but the device
+            // run did not produce a composer clear. Try one live-bounds gesture instead.
+            // Dispatch acceptance is not proof that the gesture completed or the message sent.
+            if (!tapCenterOfNode(send, "chat_send")) {
+                finish("FAILED_SEND_GESTURE_DISPATCH_REJECTED")
                 return
             }
 
             stage = Stage.WAIT_CLEAR
             stageStartedAt = SystemClock.uptimeMillis()
-            DiagnosticLogger.i(TAG, "stage=WAIT_CLEAR ACTION_CLICK accepted; awaiting composer clear")
+            DiagnosticLogger.i(TAG, "stage=WAIT_CLEAR SEND_GESTURE dispatch accepted; awaiting composer clear")
         } finally {
             send.recycle()
         }
