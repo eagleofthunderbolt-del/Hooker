@@ -10,7 +10,8 @@ object AccessibilityTreeDumper {
     private const val MAX_NODES = 3000
     private const val MAX_DEPTH = 40
     private val safeLabels = setOf(
-        "send", "send message", "submit", "stop", "stop generating",
+        "send", "send message", "send prompt", "send message to chatgpt",
+        "send message to gemini", "submit", "submit prompt", "stop", "stop generating",
         "copy", "copy response", "regenerate", "edit", "share",
         "more", "more options", "attach", "add attachment",
         "voice", "voice mode", "search", "new chat", "back",
