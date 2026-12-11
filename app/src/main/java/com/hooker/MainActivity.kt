@@ -135,8 +135,8 @@ class MainActivity : Activity() {
         packages.text = if (found.isEmpty()) {
             "No launchable apps named ChatGPT or DeepSeek were detected."
         } else {
-            "Detected target applications:\\n" +
-                found.entries.joinToString("\\n") { (pkg, label) -> "$label ($pkg)" }
+            "Detected target applications:\n" +
+                found.entries.joinToString("\n") { (pkg, label) -> "$label ($pkg)" }
         }
         HookerAccessibilityService.configureTargetPackages(detectedTargets)
     }
