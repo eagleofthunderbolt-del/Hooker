@@ -44,6 +44,7 @@ jobs:
           key: hooker-debug-signing-key-v2
 
       # Generate the first key once; subsequent builds restore the cached key above.
+      # The cache is written only by push runs to avoid PR/push cache races.
       - name: Ensure persistent Android debug signing key
         run: |
           mkdir -p "$HOME/.android"
