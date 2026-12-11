@@ -56,7 +56,8 @@ internal class TransferEngine(
         }
         if (!foregroundConfirmed) return
         if (event.eventType != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED &&
-            event.eventType != AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED) return
+            event.eventType != AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED &&
+            event.eventType != AccessibilityEvent.TYPE_VIEW_TEXT_CHANGED) return
         if (root?.packageName?.toString() != DEEPSEEK_PACKAGE) return
 
         when (stage) {
