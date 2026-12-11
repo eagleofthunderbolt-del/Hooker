@@ -24,6 +24,15 @@ Hooker is an Android accessibility-based UI automation experiment. The default `
 - The extraction parser does not yet positively verify the message role as assistant. Do not treat its output as role-verified.
 - The ChatGPT destination adapter is deliberately fail-closed and currently performs no text injection, Send click, gesture, or submission. ChatGPT sending is not implemented.
 
+### DeepSeek watchdog and wake-up dispatch accounting
+
+- The 15-second global deadline is now scheduled on a dedicated `ScheduledExecutorService`, independent of the main-thread polling Handler.
+- When the watchdog expires, it records the expiry and sets an atomic deadline flag on the scheduler thread. State cleanup remains serialized on the main thread; therefore a blocked main thread can still delay the visible failure notification and cleanup.
+- The state machine checks the deadline when polling/advancing and immediately before the irreversible `ACTION_SET_TEXT` and Send gesture actions. This prevents a late action after a long tree traversal has already crossed the deadline.
+- This change does **not** move accessibility-tree traversal off the main thread and does not establish that traversal caused the earlier 34-second observation. Further profiling is required before claiming that cause is fixed.
+- The wake-up attempt is consumed only when `dispatchGesture()` returns accepted. A rejected dispatch leaves it available and is rate-limited by a 750 ms retry delay until the existing composer-discovery deadline.
+- The watchdog executor is shut down when the accessibility service is destroyed.
+
 ## Safety boundary for future ChatGPT sending
 
 The diagnostic context scan is not yet a functional pre-flight gate in a ChatGPT destination state machine. Before any future ChatGPT `ACTION_SET_TEXT`, the destination adapter must perform a fresh bounded scan of the active ChatGPT window and abort with `FAILED_CONTEXT_LIMIT` if any known context-limit indicator is found. It must also positively identify one unique visible, enabled, editable, non-read-only composer. A missing, ambiguous, or truncated scan must fail closed. The check must run immediately before injection, not only when the diagnostic dump is captured.
