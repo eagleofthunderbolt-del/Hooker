@@ -6,7 +6,7 @@ Hooker is currently a **read-only accessibility diagnostics app**. Functional me
 
 ### What it does
 
-- Checks whether the known ChatGPT and Gemini Android package IDs are visible/installed at runtime.
+- Checks whether the known ChatGPT and DeepSeek Android package IDs are visible/installed at runtime.
 - Lets the user arm one manual accessibility-tree capture.
 - Captures one target-app accessibility tree after the user switches from Hooker to that app.
 - Logs structural metadata only: class, resource ID, safe content-description labels, edit/click/scroll/visibility flags, screen bounds, and child count.
@@ -19,14 +19,14 @@ Android cannot keep Hooker's ordinary activity in the foreground while the user 
 
 1. Open Hooker and enable its Accessibility Service in Android Accessibility settings.
 2. Return to Hooker and tap **Arm Dump Tree**.
-3. Switch to ChatGPT or Gemini. Hooker captures one tree on the next qualifying accessibility event from that target app.
+3. Switch to ChatGPT or DeepSeek. Hooker captures one tree on the next qualifying accessibility event from that target app.
 4. Repeat the arm-and-switch sequence for the other app.
 
 No overlay, click automation, text insertion, app launching, or message submission is used.
 
 ### Package checks
 
-Hooker queries launchable apps and matches their displayed application labels against "ChatGPT" and "Gemini". It reports the actual package IDs discovered on the tablet and passes those IDs to the diagnostic service. No package ID is assumed to be current or installed.
+Hooker queries launchable apps and matches their displayed application labels against "ChatGPT" and "DeepSeek". It reports the actual package IDs discovered on the tablet and passes those IDs to the diagnostic service. No package ID is assumed to be current or installed.
 
 ### Reading Logcat
 
@@ -43,4 +43,4 @@ Do not publish unredacted logs publicly. Although message text is not logged, pa
 
 ### Current verification status
 
-Repository changes have been pushed, but this environment has not run an Android Gradle build or tested the service on a physical tablet. Do not treat the diagnostic build as compile-verified or device-verified until those checks are completed.
+Repository changes have been pushed, but this environment the diagnostic build is compile-verified by GitHub Actions. Physical-tablet behavior remains unverified until both app dumps are captured.
