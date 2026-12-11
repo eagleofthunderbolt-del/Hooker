@@ -30,11 +30,11 @@ class HookerAccessibilityService : AccessibilityService() {
 
     private fun armDump(): Boolean {
         if (targetPackages.isEmpty()) {
-            Log.w(TAG, "No installed ChatGPT/Gemini launcher packages detected")
+            Log.w(TAG, "No installed ChatGPT/DeepSeek launcher packages detected")
             return false
         }
         dumpArmed = true
-        Log.i(TAG, "Tree dump armed. Target packages=$targetPackages. Switch to a target app.")
+        Log.i(TAG, "Tree dump armed. Target packages=$targetPackages. Switch to ChatGPT or DeepSeek.")
         return true
     }
 
