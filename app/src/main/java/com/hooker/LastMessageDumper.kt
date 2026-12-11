@@ -10,7 +10,7 @@ import android.view.accessibility.AccessibilityNodeInfo
  * the rest of the screen. Captured content can include private conversation text.
  */
 internal object LastMessageDumper {
-    private const val TARGET_PACKAGE = "com.deepseek.chat"
+    private const val DEFAULT_TARGET_PACKAGE = "com.deepseek.chat"
     private const val MESSAGE_LIST_ID = "chat_message_list"
     private const val MAX_SEARCH_NODES = 5_000
     private const val MAX_SEARCH_DEPTH = 40
@@ -19,14 +19,19 @@ internal object LastMessageDumper {
     private const val MAX_TOTAL_CHARS = 20_000
     private const val MESSAGE_COUNT = 3
 
-    fun dump(packageName: String, root: AccessibilityNodeInfo?): String? {
-        if (packageName != TARGET_PACKAGE || root == null ||
-            root.packageName?.toString() != TARGET_PACKAGE
+    fun dump(
+        packageName: String,
+        root: AccessibilityNodeInfo?,
+        expectedPackage: String = DEFAULT_TARGET_PACKAGE,
+        messageListId: String = MESSAGE_LIST_ID
+    ): String? {
+        if (packageName != expectedPackage || root == null ||
+            root.packageName?.toString() != expectedPackage
         ) return null
 
         val containers = mutableListOf<AccessibilityNodeInfo>()
         val searchBudget = intArrayOf(MAX_SEARCH_NODES)
-        collectMessageLists(root, containers, 0, searchBudget)
+        collectMessageLists(root, containers, 0, searchBudget, expectedPackage, messageListId)
 
         if (containers.size != 1) {
             containers.forEach { it.recycle() }
@@ -42,7 +47,7 @@ internal object LastMessageDumper {
             return buildString {
                 appendLine("HOOKER_LAST_MESSAGES_BEGIN")
                 appendLine("package=$packageName")
-                appendLine("containerId=$MESSAGE_LIST_ID")
+                appendLine("containerId=$messageListId")
                 appendLine("selectedDirectChildren=${container.childCount - firstIndex}")
                 appendLine("privacy=raw node.text only inside selected message subtrees; all other screen text was not read")
 
@@ -101,12 +106,14 @@ internal object LastMessageDumper {
         node: AccessibilityNodeInfo,
         matches: MutableList<AccessibilityNodeInfo>,
         depth: Int,
-        budget: IntArray
+        budget: IntArray,
+        expectedPackage: String,
+        messageListId: String
     ) {
         if (depth > MAX_SEARCH_DEPTH || budget[0]-- <= 0 || matches.size > 1) return
 
         val id = node.viewIdResourceName
-        if (id == MESSAGE_LIST_ID || id == "$TARGET_PACKAGE:id/$MESSAGE_LIST_ID") {
+        if (id == messageListId || id == "$expectedPackage:id/$messageListId") {
             matches += AccessibilityNodeInfo.obtain(node)
             if (matches.size > 1) return
         }
@@ -115,7 +122,7 @@ internal object LastMessageDumper {
             if (budget[0] <= 0 || matches.size > 1) return
             val child = node.getChild(index) ?: continue
             try {
-                collectMessageLists(child, matches, depth + 1, budget)
+                collectMessageLists(child, matches, depth + 1, budget, expectedPackage, messageListId)
             } finally {
                 child.recycle()
             }
