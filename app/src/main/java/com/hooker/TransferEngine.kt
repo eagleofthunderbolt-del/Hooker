@@ -276,7 +276,6 @@ internal class TransferEngine(
                             val currentComposer = findSingleComposer(currentRoot)
                             if (currentComposer != null) {
                                 currentComposer.recycle()
-                                wakeUpAttempted = true
                                 wakeUpPending = false
                                 DiagnosticLogger.i(TAG, "composer appeared after ACTION_FOCUS; gesture not needed")
                                 return@postDelayed
@@ -380,6 +379,7 @@ internal class TransferEngine(
                 return
             }
 
+            if (checkGlobalDeadline()) return
             val args = Bundle().apply {
                 putCharSequence(
                     AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE,
@@ -530,7 +530,9 @@ internal class TransferEngine(
                 "pre-send message evidence baseline=$payloadOccurrenceBaseline"
             )
 
-            // Dispatch acceptance is not proof that the gesture completed or the message sent.
+            // Re-check after tree traversal so an expired watchdog cannot be followed by
+            // a late submission action. Dispatch acceptance is not proof of delivery.
+            if (checkGlobalDeadline()) return
             if (!tapCenterOfNode(send, "chat_send")) {
                 finish("FAILED_SEND_GESTURE_DISPATCH_REJECTED")
                 return
