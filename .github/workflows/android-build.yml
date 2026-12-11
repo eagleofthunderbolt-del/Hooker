@@ -10,10 +10,6 @@ on:
 permissions:
   contents: read
 
-concurrency:
-  group: hooker-debug-signing-${{ github.ref }}
-  cancel-in-progress: false
-
 jobs:
   assemble-debug:
     runs-on: ubuntu-latest
@@ -35,32 +31,8 @@ jobs:
       - name: Generate Gradle wrapper
         run: gradle wrapper --gradle-version 8.9
 
-      # Preserve the Android debug signing identity between CI runs so APKs
-      # can update an existing installation instead of requiring an uninstall.
-      - name: Restore persistent debug signing key
-        id: restore-debug-signing-key
-        uses: actions/cache/restore@v4
-        with:
-          path: ~/.android/debug.keystore
-          key: hooker-debug-signing-key-v2
-
-      # Generate the first key once; subsequent builds restore the cached key above.
-      # The cache is written only by push runs to avoid PR/push cache races.
-      - name: Ensure persistent Android debug signing key
-        run: |
-          mkdir -p "$HOME/.android"
-          if [ ! -f "$HOME/.android/debug.keystore" ]; then
-            keytool -genkeypair -v \
-              -keystore "$HOME/.android/debug.keystore" \
-              -storepass android \
-              -alias androiddebugkey \
-              -keypass android \
-              -keyalg RSA \
-              -keysize 2048 \
-              -validity 10000 \
-              -dname "CN=Android Debug,O=Android,C=US"
-          fi
-          keytool -list -keystore "$HOME/.android/debug.keystore" -storepass android -alias androiddebugkey
+      - name: Verify committed debug signing key
+        run: keytool -list -keystore app/debug.keystore -storepass android -alias androiddebugkey
 
       - name: Build debug APK
         run: ./gradlew assembleDebug -PversionCode=${{ github.run_number }}
