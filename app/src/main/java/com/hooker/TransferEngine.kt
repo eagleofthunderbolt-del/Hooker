@@ -46,6 +46,8 @@ internal class TransferEngine(
     private var stableWindowId = -1
     private var wakeUpAttempted = false
     private var wakeUpPending = false
+    private var payloadOccurrenceBaseline: Int? = null
+    private var lastMessageEvidenceCheckAt = 0L
 
     private var pollTask: Runnable? = null
     private var globalTimeoutTask: Runnable? = null
@@ -62,6 +64,8 @@ internal class TransferEngine(
         stableWindowId = -1
         wakeUpAttempted = false
         wakeUpPending = false
+        payloadOccurrenceBaseline = null
+        lastMessageEvidenceCheckAt = 0L
         lastWaitingLogAt = 0L
         lastPollLogAt = 0L
         lastLoggedPackage = null
@@ -496,8 +500,15 @@ internal class TransferEngine(
                 return
             }
 
-            // Experimental: Compose exposed ACTION_CLICK as accepted, but the device
-            // run did not produce a composer clear. Try one live-bounds gesture instead.
+            // Record the visible occurrence count before the one permitted submission.
+            // A later increase inside chat_message_list is positive evidence of a new message,
+            // and avoids mistaking an older identical test payload for this submission.
+            payloadOccurrenceBaseline = countPayloadMessages(root)
+            DiagnosticLogger.i(
+                TAG,
+                "pre-send message evidence baseline=$payloadOccurrenceBaseline"
+            )
+
             // Dispatch acceptance is not proof that the gesture completed or the message sent.
             if (!tapCenterOfNode(send, "chat_send")) {
                 finish("FAILED_SEND_GESTURE_DISPATCH_REJECTED")
@@ -514,21 +525,109 @@ internal class TransferEngine(
 
     private fun verifyComposerCleared(root: AccessibilityNodeInfo) {
         val composer = findSingleComposer(root)
-        if (composer == null) {
-            if (isAmbiguousOrFinished()) return
-            logWaiting("WAIT_CLEAR: composer temporarily unavailable; awaiting confirmation")
+        if (composer != null) {
+            try {
+                val text = composer.text?.toString().orEmpty().trim()
+                val hint = composer.hintText?.toString().orEmpty().trim()
+                // DeepSeek may expose its empty-state placeholder as node text.
+                // Treat only an identified composer with an empty/hint/known-placeholder
+                // value as positive UI evidence. A missing node is never success.
+                val positivelyEmpty = text.isEmpty() ||
+                    (hint.isNotEmpty() && text == hint) ||
+                    text == "Type a message"
+                if (positivelyEmpty) {
+                    DiagnosticLogger.i(TAG, "WAIT_CLEAR positive evidence=identified_empty_composer")
+                    finish("SUCCEEDED")
+                    return
+                }
+                logWaiting("WAIT_CLEAR: identified composer still contains text")
+            } finally {
+                composer.recycle()
+            }
+        } else if (isAmbiguousOrFinished()) {
             return
         }
 
-        try {
-            if (composer.text.isNullOrEmpty()) {
+        // A missing composer is inconclusive. Check the message list at a bounded
+        // frequency, and only accept a count increase over the pre-send snapshot.
+        val now = SystemClock.uptimeMillis()
+        if (now - lastMessageEvidenceCheckAt >= 500L) {
+            lastMessageEvidenceCheckAt = now
+            val currentCount = countPayloadMessages(root)
+            val baseline = payloadOccurrenceBaseline
+            DiagnosticLogger.i(
+                TAG,
+                "WAIT_CLEAR message evidence baseline=$baseline current=$currentCount"
+            )
+            if (baseline != null && currentCount != null && currentCount > baseline) {
+                DiagnosticLogger.i(TAG, "WAIT_CLEAR positive evidence=new_payload_message_node")
                 finish("SUCCEEDED")
-            } else {
-                logWaiting("WAIT_CLEAR: composer still contains text")
+                return
             }
-        } finally {
-            composer.recycle()
         }
+
+        logWaiting(
+            if (composer == null) {
+                "WAIT_CLEAR: composer temporarily unavailable; waiting for positive evidence"
+            } else {
+                "WAIT_CLEAR: no positive submission evidence yet"
+            }
+        )
+    }
+
+    /**
+     * Counts direct message children whose subtree exposes this transfer's exact payload.
+     * Only text inside the unique chat_message_list subtree is inspected.
+     * Null means the container is absent or ambiguous, so it cannot prove submission.
+     */
+    private fun countPayloadMessages(root: AccessibilityNodeInfo): Int? {
+        val lists = findNodesByResourceId(root, "chat_message_list")
+        if (lists.size != 1) {
+            lists.forEach { it.recycle() }
+            return null
+        }
+
+        val messageList = lists.single()
+        try {
+            val firstIndex = (messageList.childCount - 30).coerceAtLeast(0)
+            var matches = 0
+            for (index in firstIndex until messageList.childCount) {
+                val child = messageList.getChild(index) ?: continue
+                try {
+                    val budget = intArrayOf(1_500)
+                    if (subtreeContainsExactText(child, payload, 0, budget)) {
+                        matches++
+                    }
+                } finally {
+                    child.recycle()
+                }
+            }
+            return matches
+        } finally {
+            messageList.recycle()
+        }
+    }
+
+    private fun subtreeContainsExactText(
+        node: AccessibilityNodeInfo,
+        expected: String,
+        depth: Int,
+        budget: IntArray
+    ): Boolean {
+        if (depth > 30 || budget[0]-- <= 0) return false
+        if (node.text?.toString() == expected) return true
+
+        for (index in 0 until node.childCount) {
+            val child = node.getChild(index) ?: continue
+            try {
+                if (subtreeContainsExactText(child, expected, depth + 1, budget)) {
+                    return true
+                }
+            } finally {
+                child.recycle()
+            }
+        }
+        return false
     }
 
     private fun findSingleComposer(root: AccessibilityNodeInfo): AccessibilityNodeInfo? {
@@ -670,6 +769,7 @@ internal class TransferEngine(
         pollTask = null
         globalTimeoutTask = null
         payload = ""
+        payloadOccurrenceBaseline = null
         wakeUpAttempted = false
         wakeUpPending = false
 
