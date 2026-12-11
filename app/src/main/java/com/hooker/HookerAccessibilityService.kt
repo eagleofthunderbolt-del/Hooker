@@ -38,6 +38,10 @@ class HookerAccessibilityService : AccessibilityService() {
         var latestChatGptCaptureStatus: String? = null
             private set
 
+        @Volatile
+        var latestChatGptSafetyGateStatus: String? = null
+            private set
+
         fun configureTargetPackages(packages: Set<String>, chatGptPackage: String?) {
             targetPackages = packages.toSet()
             configuredChatGptPackage = chatGptPackage
@@ -48,6 +52,9 @@ class HookerAccessibilityService : AccessibilityService() {
 
         fun armChatGptLastMessageDump(): Boolean =
             activeService?.armChatGptCaptureInternal(lastMessageOnly = true) ?: false
+
+        fun armChatGptSafetyGateTest(): Boolean =
+            activeService?.armChatGptSafetyGateTestInternal() ?: false
 
         fun armTreeDump(): Boolean = activeService?.armDump() ?: false
         fun armLastMessageDump(): Boolean = activeService?.armLastMessageDumpInternal() ?: false
@@ -73,6 +80,10 @@ class HookerAccessibilityService : AccessibilityService() {
     private val mainHandler = Handler(Looper.getMainLooper())
     private var chatGptCaptureMode: ChatGptCaptureMode? = null
     private var chatGptCaptureDeadline = 0L
+    @Volatile private var safetyGateTestArmed = false
+    private var safetyGateTestDeadline = 0L
+    private var safetyGateWindowId = -1
+    private var safetyGateWindowSince = 0L
     private var transferEngine: TransferEngine? = null
 
     private enum class ChatGptCaptureMode { TREE, LAST_MESSAGE }
@@ -80,6 +91,12 @@ class HookerAccessibilityService : AccessibilityService() {
     private val chatGptCapturePoll = object : Runnable {
         override fun run() {
             pollForChatGptCapture()
+        }
+    }
+
+    private val safetyGatePoll = object : Runnable {
+        override fun run() {
+            pollChatGptSafetyGate()
         }
     }
 
@@ -142,6 +159,87 @@ class HookerAccessibilityService : AccessibilityService() {
      * focused editable control or a visible known context-limit indicator is found.
      * Focus is a composer-activation proxy, not proof that the software keyboard is open.
      */
+    private fun armChatGptSafetyGateTestInternal(): Boolean {
+        val packageName = configuredChatGptPackage
+        if (packageName.isNullOrBlank() || packageName !in targetPackages) {
+            latestChatGptSafetyGateStatus = "FAILED_SAFETY_CHECK:CHATGPT_PACKAGE_NOT_DETECTED"
+            return false
+        }
+        if (transferEngine?.isRunning == true || crossAppTransferArmed || pendingChatGPTPayload != null) {
+            latestChatGptSafetyGateStatus = "FAILED_SAFETY_CHECK:OTHER_TRANSFER_ACTIVE"
+            return false
+        }
+
+        mainHandler.removeCallbacks(chatGptCapturePoll)
+        chatGptCaptureMode = null
+        dumpArmed = false
+        lastMessageDumpArmed = false
+        safetyGateTestArmed = true
+        safetyGateTestDeadline = SystemClock.elapsedRealtime() + 60_000L
+        safetyGateWindowId = -1
+        safetyGateWindowSince = 0L
+        latestChatGptSafetyGateStatus = "ARMED_WAITING_FOR_CHATGPT"
+        DiagnosticLogger.i(TAG, "Read-only ChatGPT safety-gate test armed; no composer actions will be performed")
+
+        if (!mainHandler.post(safetyGatePoll)) {
+            safetyGateTestArmed = false
+            latestChatGptSafetyGateStatus = "FAILED_SAFETY_CHECK:POLL_SCHEDULING_FAILED"
+            DiagnosticLogger.e(TAG, "ChatGPT safety-gate poll could not be scheduled")
+            return false
+        }
+        return true
+    }
+
+    private fun pollChatGptSafetyGate() {
+        if (!safetyGateTestArmed) return
+        val packageName = configuredChatGptPackage
+        if (packageName.isNullOrBlank()) {
+            finishSafetyGateTest("FAILED_SAFETY_CHECK:CHATGPT_PACKAGE_NOT_DETECTED")
+            return
+        }
+        if (SystemClock.elapsedRealtime() >= safetyGateTestDeadline) {
+            finishSafetyGateTest("FAILED_SAFETY_CHECK:TIMEOUT_WAITING_FOR_CHATGPT")
+            return
+        }
+
+        val root = rootInActiveWindow
+        try {
+            if (root?.packageName?.toString() == packageName) {
+                val now = SystemClock.elapsedRealtime()
+                if (root.windowId != safetyGateWindowId) {
+                    safetyGateWindowId = root.windowId
+                    safetyGateWindowSince = now
+                    DiagnosticLogger.i(TAG, "Safety-gate test observed ChatGPT windowId=" + root.windowId + "; waiting for stable window")
+                } else if (now - safetyGateWindowSince >= 1_000L) {
+                    val result = ChatGptSafetyGate.evaluate(root)
+                    finishSafetyGateTest(
+                        result.status.name + ":" + result.reason +
+                            ";scrollableContainers=" + result.scrollableContainerCount +
+                            ";outsideIndicators=" + result.outsideIndicatorCount
+                    )
+                    return
+                }
+            } else {
+                safetyGateWindowId = -1
+                safetyGateWindowSince = 0L
+            }
+        } finally {
+            root?.recycle()
+        }
+
+        if (!mainHandler.postDelayed(safetyGatePoll, 500L)) {
+            finishSafetyGateTest("FAILED_SAFETY_CHECK:POLL_SCHEDULING_FAILED")
+        }
+    }
+
+    private fun finishSafetyGateTest(result: String) {
+        safetyGateTestArmed = false
+        mainHandler.removeCallbacks(safetyGatePoll)
+        latestChatGptSafetyGateStatus = result
+        DiagnosticLogger.i(TAG, "ChatGPT safety-gate result=" + result)
+        Toast.makeText(this, "Hooker safety gate: " + result, Toast.LENGTH_LONG).show()
+    }
+
     private fun armChatGptCaptureInternal(lastMessageOnly: Boolean): Boolean {
         val packageName = configuredChatGptPackage
         if (packageName.isNullOrBlank() || packageName !in targetPackages) {
@@ -385,6 +483,8 @@ class HookerAccessibilityService : AccessibilityService() {
 
     override fun onInterrupt() {
         chatGptCaptureMode = null
+        safetyGateTestArmed = false
+        mainHandler.removeCallbacks(safetyGatePoll)
         mainHandler.removeCallbacks(chatGptCapturePoll)
         transferEngine?.cancel()
         DiagnosticLogger.w(TAG, "Accessibility service interrupted; pending ChatGPT diagnostic capture cancelled")
@@ -395,6 +495,8 @@ class HookerAccessibilityService : AccessibilityService() {
         lastMessageDumpArmed = false
         crossAppTransferArmed = false
         chatGptCaptureMode = null
+        safetyGateTestArmed = false
+        mainHandler.removeCallbacks(safetyGatePoll)
         mainHandler.removeCallbacks(chatGptCapturePoll)
         pendingChatGPTPayload = null
         transferEngine?.shutdown()
