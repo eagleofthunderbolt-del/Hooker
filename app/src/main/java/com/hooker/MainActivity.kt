@@ -103,7 +103,7 @@ class MainActivity : Activity() {
                 refreshTargets()
                 HookerAccessibilityService.configureTargetPackages(detectedTargets, detectedChatGptPackage)
                 if (HookerAccessibilityService.armChatGptTreeDump()) {
-                    status.text = "Armed for ChatGPT. Switch to ChatGPT and tap its composer. Hooker polls every 500ms for a focused, visible editable field (up to 60 seconds), then captures the structural tree."
+                    status.text = "Armed for ChatGPT. Switch to ChatGPT and tap its composer. Hooker polls every 500ms for up to 60 seconds. It captures when the ChatGPT composer is focused and visible, or immediately when a known context-limit banner is visible, even if the composer is not focused. The context scan reports only matched phrase and node metadata, not arbitrary chat text."
                 } else {
                     status.text = HookerAccessibilityService.latestChatGptCaptureStatus
                         ?: "FAILED_SERVICE_DISCONNECTED"
@@ -116,7 +116,7 @@ class MainActivity : Activity() {
                 refreshTargets()
                 HookerAccessibilityService.configureTargetPackages(detectedTargets, detectedChatGptPackage)
                 if (HookerAccessibilityService.armChatGptLastMessageDump()) {
-                    status.text = "Armed for ChatGPT. Tap its composer. Hooker waits for a focused, visible editable field, then tries chat_message_list. If that ID is absent, it saves a structural tree so we can discover the actual message container."
+                    status.text = "Armed for ChatGPT. Tap its composer. Hooker polls for a focused, visible composer or a visible context-limit banner. A context-limit banner causes a structural-only capture; otherwise it tries chat_message_list. If that ID is absent, it saves a structural tree to discover the actual message container."
                 } else {
                     status.text = HookerAccessibilityService.latestChatGptCaptureStatus
                         ?: "FAILED_SERVICE_DISCONNECTED"
