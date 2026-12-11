@@ -11,6 +11,10 @@ import android.os.Looper
 import android.os.SystemClock
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
+import java.util.concurrent.Executors
+import java.util.concurrent.ScheduledFuture
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * Destination-only test. No source extraction, coordinate gestures, or submission retries.
@@ -31,6 +35,7 @@ internal class TransferEngine(
         private const val INSERTION_TIMEOUT_MS = 2_000L
         private const val NODE_DISCOVERY_TIMEOUT_MS = 5_000L
         private const val GLOBAL_TIMEOUT_MS = 15_000L
+        private const val WAKEUP_RETRY_DELAY_MS = 750L
     }
 
     private enum class Stage {
@@ -38,6 +43,12 @@ internal class TransferEngine(
     }
 
     private val handler = Handler(Looper.getMainLooper())
+    // The watchdog clock runs independently of the accessibility/main-thread poll loop.
+    // State transitions remain serialized on the main thread.
+    private val timeoutExecutor = Executors.newSingleThreadScheduledExecutor { runnable ->
+        Thread(runnable, "HookerTransferTimeout").apply { isDaemon = true }
+    }
+    private val globalDeadlineExpired = AtomicBoolean(false)
     private var stage = Stage.IDLE
     private var payload = ""
     private var foregroundConfirmed = false
@@ -46,11 +57,12 @@ internal class TransferEngine(
     private var stableWindowId = -1
     private var wakeUpAttempted = false
     private var wakeUpPending = false
+    private var wakeUpRetryNotBefore = 0L
     private var payloadOccurrenceBaseline: Int? = null
     private var lastMessageEvidenceCheckAt = 0L
 
     private var pollTask: Runnable? = null
-    private var globalTimeoutTask: Runnable? = null
+    private var globalTimeoutFuture: ScheduledFuture<*>? = null
 
     val isRunning: Boolean
         get() = stage != Stage.IDLE && stage != Stage.FINISHED
@@ -64,6 +76,8 @@ internal class TransferEngine(
         stableWindowId = -1
         wakeUpAttempted = false
         wakeUpPending = false
+        wakeUpRetryNotBefore = 0L
+        globalDeadlineExpired.set(false)
         payloadOccurrenceBaseline = null
         lastMessageEvidenceCheckAt = 0L
         lastWaitingLogAt = 0L
@@ -83,36 +97,30 @@ internal class TransferEngine(
         val timeoutScheduledUptime = SystemClock.uptimeMillis()
         val timeoutScheduledElapsed = SystemClock.elapsedRealtime()
         val timeoutScheduledWall = System.currentTimeMillis()
-        val timeoutTask = Runnable {
-            val firedUptime = SystemClock.uptimeMillis()
-            val firedElapsed = SystemClock.elapsedRealtime()
-            val firedWall = System.currentTimeMillis()
-            DiagnosticLogger.w(
-                TAG,
-                "global timeout fired running=$isRunning stage=$stage stageStartedAt=$stageStartedAt " +
-                    "scheduledUptime=$timeoutScheduledUptime firedUptime=$firedUptime " +
-                    "uptimeDeltaMs=${firedUptime - timeoutScheduledUptime} " +
-                    "scheduledElapsed=$timeoutScheduledElapsed firedElapsed=$firedElapsed " +
-                    "elapsedDeltaMs=${firedElapsed - timeoutScheduledElapsed} " +
-                    "scheduledWall=$timeoutScheduledWall firedWall=$firedWall " +
-                    "wallDeltaMs=${firedWall - timeoutScheduledWall}"
-            )
-            if (isRunning) finish("FAILED_GLOBAL_TIMEOUT")
-        }
-        globalTimeoutTask = timeoutTask
         DiagnosticLogger.i(
             TAG,
-            "global timeout scheduling delayMs=$GLOBAL_TIMEOUT_MS " +
+            "global watchdog scheduling delayMs=$GLOBAL_TIMEOUT_MS " +
                 "scheduledUptime=$timeoutScheduledUptime targetUptime=${timeoutScheduledUptime + GLOBAL_TIMEOUT_MS} " +
                 "scheduledElapsed=$timeoutScheduledElapsed scheduledWall=$timeoutScheduledWall"
         )
-        val timeoutPosted = handler.postDelayed(timeoutTask, GLOBAL_TIMEOUT_MS)
-        DiagnosticLogger.i(TAG, "global timeout postDelayed accepted=$timeoutPosted")
-        if (!timeoutPosted) {
-            globalTimeoutTask = null
-            finish("FAILED_GLOBAL_TIMEOUT_SCHEDULING")
-            return false
-        }
+        globalTimeoutFuture = timeoutExecutor.schedule({
+            val firedUptime = SystemClock.uptimeMillis()
+            val firedElapsed = SystemClock.elapsedRealtime()
+            val firedWall = System.currentTimeMillis()
+            globalDeadlineExpired.set(true)
+            DiagnosticLogger.w(
+                TAG,
+                "global watchdog expired independently of main looper " +
+                    "uptimeDeltaMs=${firedUptime - timeoutScheduledUptime} " +
+                    "elapsedDeltaMs=${firedElapsed - timeoutScheduledElapsed} " +
+                    "wallDeltaMs=${firedWall - timeoutScheduledWall}"
+            )
+            // Main-thread cleanup may be delayed, but the deadline signal is
+            // recorded independently and checked at each state-machine entry.
+            handler.post {
+                if (isRunning) finish("FAILED_GLOBAL_TIMEOUT")
+            }
+        }, GLOBAL_TIMEOUT_MS, TimeUnit.MILLISECONDS)
 
         schedulePoll(0L)
 
@@ -160,6 +168,7 @@ internal class TransferEngine(
         pollTask?.let(handler::removeCallbacks)
         val task = Runnable {
             if (!isRunning) return@Runnable
+            if (checkGlobalDeadline()) return@Runnable
 
             val root = service.rootInActiveWindow
             try {
@@ -192,6 +201,7 @@ internal class TransferEngine(
     }
 
     private fun advance(root: AccessibilityNodeInfo) {
+        if (checkGlobalDeadline()) return
         when (stage) {
             Stage.WAIT_FOREGROUND -> prepareAndInsert(root)
             Stage.WAIT_INSERTION -> verifyInsertionAndSend(root)
@@ -224,6 +234,7 @@ internal class TransferEngine(
             }
 
             if (!wakeUpAttempted && !wakeUpPending) {
+                if (now < wakeUpRetryNotBefore) return
                 val wakeTarget = findWakeUpTarget(root)
                 if (wakeTarget == null) {
                     if (!isAmbiguousOrFinished()) {
@@ -292,10 +303,20 @@ internal class TransferEngine(
                                     return@postDelayed
                                 }
 
-                                wakeUpAttempted = true
                                 DiagnosticLogger.i(TAG, "Dispatching gesture tap on $freshTargetId after 500ms focus wait")
                                 val accepted = tapCenterOfNode(freshTargetNode, freshTargetId)
-                                DiagnosticLogger.i(TAG, "$freshTargetId gesture dispatch accepted=$accepted")
+                                if (accepted) {
+                                    // Consume the wake-up attempt only when Android accepts
+                                    // the gesture for dispatch, not before that decision.
+                                    wakeUpAttempted = true
+                                    DiagnosticLogger.i(TAG, "$freshTargetId gesture dispatch accepted=true; wake-up attempt consumed")
+                                } else {
+                                    wakeUpRetryNotBefore = SystemClock.uptimeMillis() + WAKEUP_RETRY_DELAY_MS
+                                    DiagnosticLogger.w(
+                                        TAG,
+                                        "$freshTargetId gesture dispatch rejected; attempt remains available, retryAfterMs=$WAKEUP_RETRY_DELAY_MS"
+                                    )
+                                }
                             } finally {
                                 freshTargetNode.recycle()
                             }
@@ -749,6 +770,12 @@ internal class TransferEngine(
         return matches.singleOrNull()
     }
 
+    private fun checkGlobalDeadline(): Boolean {
+        if (!globalDeadlineExpired.get()) return false
+        if (isRunning) finish("FAILED_GLOBAL_TIMEOUT")
+        return true
+    }
+
     private fun stageExpired(timeoutMs: Long): Boolean =
         SystemClock.uptimeMillis() - stageStartedAt >= timeoutMs
 
@@ -772,13 +799,14 @@ internal class TransferEngine(
 
         stage = Stage.FINISHED
         pollTask?.let(handler::removeCallbacks)
-        globalTimeoutTask?.let(handler::removeCallbacks)
+        globalTimeoutFuture?.cancel(false)
         pollTask = null
-        globalTimeoutTask = null
+        globalTimeoutFuture = null
         payload = ""
         payloadOccurrenceBaseline = null
         wakeUpAttempted = false
         wakeUpPending = false
+        wakeUpRetryNotBefore = 0L
 
         DiagnosticLogger.i(TAG, "transfer finished result=$result")
         onFinished(result)
