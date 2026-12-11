@@ -27,7 +27,14 @@ class HookerAccessibilityService : AccessibilityService() {
 
         fun armTreeDump(): Boolean = activeService?.armDump() ?: false
         fun isConnected(): Boolean = activeService != null
-        fun startDeepSeekTest(): Boolean = activeService?.startDeepSeekTestInternal() ?: false
+        fun startDeepSeekTest(): Boolean {
+            val service = activeService
+            if (service == null) {
+                latestTransferStatus = "FAILED_SERVICE_DISCONNECTED"
+                return false
+            }
+            return service.startDeepSeekTestInternal()
+        }
     }
 
     @Volatile private var dumpArmed = false
