@@ -98,9 +98,10 @@ internal object ChatGptSafetyGate {
             val maxGap = composerBounds.height().coerceAtLeast(1) *
                 MAX_INDICATOR_GAP_COMPOSER_HEIGHTS
             val activeIndicators = indicatorsFound.filter { indicator ->
-                messageListBounds.contains(indicator.bounds) &&
+                val visuallyAdjacentToComposer =
                     indicator.bounds.bottom <= composerBounds.top &&
-                    composerBounds.top - indicator.bounds.bottom <= maxGap
+                        composerBounds.top - indicator.bounds.bottom <= maxGap
+                messageListBounds.contains(indicator.bounds) || visuallyAdjacentToComposer
             }
 
             if (activeIndicators.isNotEmpty()) {
