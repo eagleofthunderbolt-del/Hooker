@@ -77,10 +77,10 @@ internal object ChatGptSafetyGate {
 
             val composer = composers.single()
             val composerBounds = Rect().also(composer::getBoundsInScreen)
-            if (!composer.isEnabled || !composer.isEditable || composerBounds.isEmpty) {
+            if (composerBounds.isEmpty) {
                 return Result(
                     Status.FAILED_SAFETY_CHECK,
-                    "COMPOSER_DISABLED_NOT_EDITABLE_OR_BOUNDS_INVALID",
+                    "COMPOSER_BOUNDS_INVALID",
                     composerBounds,
                     state.scrollableContainerCount
                 )
@@ -98,6 +98,15 @@ internal object ChatGptSafetyGate {
                     composerBounds,
                     state.scrollableContainerCount,
                     outsideAbove.size
+                )
+            }
+
+            if (!composer.isEnabled || !composer.isEditable) {
+                return Result(
+                    Status.FAILED_SAFETY_CHECK,
+                    "COMPOSER_DISABLED_OR_NOT_EDITABLE",
+                    composerBounds,
+                    state.scrollableContainerCount
                 )
             }
 
