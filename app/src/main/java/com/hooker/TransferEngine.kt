@@ -145,31 +145,56 @@ internal class TransferEngine(
         if (composer == null) {
             if (isAmbiguousOrFinished()) return
 
-            // Compose may expose the input container without an actionable accessibility click.
-            // Use one physical accessibility gesture at the center of the uniquely identified node.
+            // Prefer the live text-entry placeholder: the center of chat_input_bar
+            // can overlap the lower-row controls rather than the text-entry hit area.
+            // Fall back to the top portion of chat_input_bar only when the placeholder
+            // is not exposed. Every candidate must be unique, visible, enabled and bounded.
             if (!hasAttemptedWakeUp) {
                 hasAttemptedWakeUp = true
-                val inputBars = root.findAccessibilityNodeInfosByViewId(
-                    "com.deepseek.chat:id/chat_input_bar"
+                val placeholders = root.findAccessibilityNodeInfosByViewId(
+                    "com.deepseek.chat:id/chat_voice_placeholder"
                 )
+                val inputBars = if (placeholders.isEmpty()) {
+                    root.findAccessibilityNodeInfosByViewId(
+                        "com.deepseek.chat:id/chat_input_bar"
+                    )
+                } else {
+                    emptyList()
+                }
+
                 try {
-                    if (inputBars.size == 1) {
-                        val inputBar = inputBars.single()
-                        if (inputBar.isVisibleToUser && inputBar.isEnabled) {
-                            val accepted = tapCenterOfNode(inputBar)
-                            Log.i(
-                                TAG,
-                                "composer wake-up gesture dispatched; accepted=$accepted"
-                            )
-                        } else {
-                            Log.w(TAG, "chat_input_bar found but not visible/enabled; wake-up skipped")
+                    val target: AccessibilityNodeInfo? = when {
+                        placeholders.size == 1 -> placeholders.single()
+                        placeholders.size > 1 -> {
+                            Log.w(TAG, "chat_voice_placeholder is ambiguous (${placeholders.size} matches); wake-up skipped")
+                            null
                         }
-                    } else if (inputBars.size > 1) {
-                        Log.w(TAG, "chat_input_bar is ambiguous (${inputBars.size} matches); wake-up skipped")
-                    } else {
-                        Log.w(TAG, "chat_input_bar not exposed; wake-up skipped")
+                        inputBars.size == 1 -> inputBars.single()
+                        inputBars.size > 1 -> {
+                            Log.w(TAG, "chat_input_bar is ambiguous (${inputBars.size} matches); wake-up skipped")
+                            null
+                        }
+                        else -> {
+                            Log.w(TAG, "Neither chat_voice_placeholder nor chat_input_bar is exposed")
+                            null
+                        }
+                    }
+
+                    if (target != null) {
+                        if (target.isVisibleToUser && target.isEnabled) {
+                            val targetId = if (placeholders.isNotEmpty()) {
+                                "chat_voice_placeholder"
+                            } else {
+                                "chat_input_bar"
+                            }
+                            val accepted = tapCenterOfNode(target, targetId)
+                            Log.i(TAG, "composer wake-up gesture target=$targetId accepted=$accepted")
+                        } else {
+                            Log.w(TAG, "composer wake-up target is not visible/enabled; gesture skipped")
+                        }
                     }
                 } finally {
+                    placeholders.forEach { it.recycle() }
                     inputBars.forEach { it.recycle() }
                 }
                 return
@@ -236,14 +261,14 @@ internal class TransferEngine(
 
 
     /**
-     * Dispatches one tap at the center of a visible accessibility node.
-     * The node's live screen bounds are used; no device-specific coordinates are stored.
+     * Dispatches one tap at the center of a uniquely selected, currently visible node.
+     * Bounds are read from the live accessibility node; no dump coordinates are stored.
      */
-    private fun tapCenterOfNode(node: AccessibilityNodeInfo): Boolean {
+    private fun tapCenterOfNode(node: AccessibilityNodeInfo, targetId: String): Boolean {
         val bounds = Rect()
         node.getBoundsInScreen(bounds)
         if (bounds.isEmpty) {
-            Log.w(TAG, "chat_input_bar has empty screen bounds; gesture skipped")
+            Log.w(TAG, "$targetId has empty live screen bounds; gesture skipped")
             return false
         }
 
@@ -258,11 +283,11 @@ internal class TransferEngine(
             gesture,
             object : AccessibilityService.GestureResultCallback() {
                 override fun onCompleted(gestureDescription: GestureDescription) {
-                    Log.i(TAG, "composer wake-up gesture completed at center of bounds=$bounds")
+                    Log.i(TAG, "composer wake-up gesture completed target=$targetId bounds=$bounds")
                 }
 
                 override fun onCancelled(gestureDescription: GestureDescription) {
-                    Log.w(TAG, "composer wake-up gesture cancelled")
+                    Log.w(TAG, "composer wake-up gesture cancelled target=$targetId")
                 }
             },
             handler
