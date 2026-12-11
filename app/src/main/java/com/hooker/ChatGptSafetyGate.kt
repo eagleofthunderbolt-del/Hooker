@@ -79,6 +79,10 @@ internal object ChatGptSafetyGate {
                 )
             }
             if (composers.isEmpty()) {
+                scrollableNodes.forEachIndexed { index, bounds ->
+                    diagnostics += "scrollable[$index] bounds=${bounds.flattenToString()}" +
+                        ";overlap=NOT_COMPUTABLE_WITHOUT_COMPOSER;decision=NOT_A_MESSAGE_CONTAINER"
+                }
                 return Result(
                     Status.FAILED_COMPOSER_NOT_FOUND,
                     "NO_QUALIFYING_COMPOSER_AFTER_COMPLETE_TRAVERSAL",
@@ -109,7 +113,9 @@ internal object ChatGptSafetyGate {
             val minRegionHeight = (window.height() * MIN_MESSAGE_REGION_HEIGHT_FRACTION).toInt()
             for ((index, candidate) in scrollableNodes.withIndex()) {
                 val overlap = horizontalOverlap(candidate, composerBounds)
-                val denominator = minOf(candidate.width(), composerBounds.width()).coerceAtLeast(1)
+                // Measure overlap against the composer width, so a narrow unrelated
+                // scrollable child cannot pass merely by being fully overlapped.
+                val denominator = composerBounds.width().coerceAtLeast(1)
                 val overlapFraction = overlap.toFloat() / denominator.toFloat()
                 val clippedTop = maxOf(candidate.top, window.top)
                 val clippedBottom = minOf(candidate.bottom, composerBounds.top, window.bottom)
