@@ -17,13 +17,29 @@ import android.widget.Toast
 import java.io.File
 
 class MainActivity : Activity() {
+    companion object {
+        private const val THEME_PREFERENCES = "hooker_appearance"
+        private const val KEY_DARK_MODE = "dark_mode"
+    }
+
     private lateinit var status: TextView
     private lateinit var packages: TextView
     private var detectedTargets: Set<String> = emptySet()
     private var detectedChatGptPackage: String? = null
     private var displayedDump: String? = null
 
+    private fun isDarkModeEnabled(): Boolean =
+        getSharedPreferences(THEME_PREFERENCES, MODE_PRIVATE)
+            .getBoolean(KEY_DARK_MODE, false)
+
     override fun onCreate(savedInstanceState: Bundle?) {
+        setTheme(
+            if (isDarkModeEnabled()) {
+                android.R.style.Theme_Material_NoActionBar
+            } else {
+                android.R.style.Theme_Material_Light_NoActionBar
+            }
+        )
         super.onCreate(savedInstanceState)
         status = TextView(this).apply {
             text = "Diagnostic mode. The DeepSeek test button sends a fixed test message."
@@ -36,6 +52,17 @@ class MainActivity : Activity() {
                 startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
             }
         }
+        val toggleDarkMode = Button(this).apply {
+            text = if (isDarkModeEnabled()) "Switch to light mode" else "Switch to dark mode"
+            setOnClickListener {
+                getSharedPreferences(THEME_PREFERENCES, MODE_PRIVATE)
+                    .edit()
+                    .putBoolean(KEY_DARK_MODE, !isDarkModeEnabled())
+                    .apply()
+                recreate()
+            }
+        }
+
         val testSend = Button(this).apply {
             text = "Test DeepSeek Send"
             setOnClickListener {
@@ -160,6 +187,7 @@ class MainActivity : Activity() {
             })
             addView(packages)
             addView(settings)
+            addView(toggleDarkMode)
             addView(testSend)
             addView(crossAppTransfer)
             addView(copyExtracted)
