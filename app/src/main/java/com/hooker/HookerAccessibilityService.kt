@@ -179,12 +179,17 @@ class HookerAccessibilityService : AccessibilityService() {
         }
 
         var capturedRoot: AccessibilityNodeInfo? = null
+        var contextScan: ContextLimitIndicatorScanner.Result? = null
         val root = rootInActiveWindow
         try {
-            if (root?.packageName?.toString() == packageName &&
-                containsFocusedVisibleEditableNode(root, 0, intArrayOf(1_500))
-            ) {
-                capturedRoot = AccessibilityNodeInfo.obtain(root)
+            if (root?.packageName?.toString() == packageName) {
+                contextScan = ContextLimitIndicatorScanner.scan(root)
+                val composerFocused = containsFocusedVisibleEditableNode(root, 0, intArrayOf(1_500))
+                // A visible context-limit banner is itself a valid capture trigger;
+                // otherwise wait until the user focuses a visible editable composer.
+                if (composerFocused || contextScan?.hasIndicator == true) {
+                    capturedRoot = AccessibilityNodeInfo.obtain(root)
+                }
             }
         } finally {
             root?.recycle()
@@ -203,10 +208,14 @@ class HookerAccessibilityService : AccessibilityService() {
                 } else {
                     AccessibilityTreeDumper.dump(packageName, capturedRoot)
                 }
-                latestDump = dump
-                latestChatGptCaptureStatus = if (mode == ChatGptCaptureMode.LAST_MESSAGE &&
-                    dump.startsWith("CHATGPT_MESSAGE_LIST_NOT_FOUND")
-                ) "CAPTURED_TREE_MESSAGE_CONTAINER_UNKNOWN" else "CAPTURED"
+                val contextReport = contextScan?.report ?: "CONTEXT_LIMIT_SCAN unavailable"
+                latestDump = dump + "\\n\\n" + contextReport
+                latestChatGptCaptureStatus = when {
+                    contextScan?.hasIndicator == true -> "CAPTURED_CONTEXT_LIMIT_INDICATOR"
+                    mode == ChatGptCaptureMode.LAST_MESSAGE && dump.startsWith("CHATGPT_MESSAGE_LIST_NOT_FOUND") ->
+                        "CAPTURED_TREE_MESSAGE_CONTAINER_UNKNOWN"
+                    else -> "CAPTURED"
+                }
                 chatGptCaptureMode = null
                 DiagnosticLogger.i(TAG, "ChatGPT diagnostic captured; mode=" + mode + "; chars=" + dump.length)
                 Toast.makeText(this, "Hooker: ChatGPT diagnostic captured", Toast.LENGTH_LONG).show()
