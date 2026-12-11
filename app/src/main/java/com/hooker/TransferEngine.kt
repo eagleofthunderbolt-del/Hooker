@@ -52,16 +52,18 @@ internal class TransferEngine(
     fun start(value: String): Boolean {
         if (isRunning || value.isEmpty()) return false
 
+        payload = value
+        foregroundConfirmed = false
+        lastWaitingLogAt = 0L
+        stage = Stage.WAIT_FOREGROUND
+        stageStartedAt = SystemClock.uptimeMillis()
+
         val launchIntent =
             service.packageManager.getLaunchIntentForPackage(DEEPSEEK_PACKAGE)
         if (launchIntent == null) {
             finish("FAILED_APP_NOT_INSTALLED")
             return false
         }
-
-        payload = value
-        stage = Stage.WAIT_FOREGROUND
-        stageStartedAt = SystemClock.uptimeMillis()
         Log.i(TAG, "stage=WAIT_FOREGROUND launching package=$DEEPSEEK_PACKAGE")
 
         foregroundDeadlineTask = Runnable {
