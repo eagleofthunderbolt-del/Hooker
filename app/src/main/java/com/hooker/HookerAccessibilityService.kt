@@ -3,8 +3,9 @@ package com.hooker
 import android.accessibilityservice.AccessibilityService
 import android.util.Log
 import android.view.accessibility.AccessibilityEvent
+import android.widget.Toast
 
-/** Diagnostic-only service: no clicks, typing, launching, or submissions. */
+/** Accessibility bridge for diagnostics and the explicitly user-triggered DeepSeek test. */
 class HookerAccessibilityService : AccessibilityService() {
     companion object {
         private const val TAG = "Hooker"
@@ -16,20 +17,26 @@ class HookerAccessibilityService : AccessibilityService() {
         var latestDump: String? = null
             private set
 
+        @Volatile
+        var latestTransferStatus: String? = null
+            private set
+
         fun configureTargetPackages(packages: Set<String>) {
             targetPackages = packages.toSet()
         }
 
         fun armTreeDump(): Boolean = activeService?.armDump() ?: false
         fun isConnected(): Boolean = activeService != null
+        fun startDeepSeekTest(): Boolean = activeService?.startDeepSeekTestInternal() ?: false
     }
 
     @Volatile private var dumpArmed = false
+    private var transferEngine: TransferEngine? = null
 
     override fun onServiceConnected() {
         super.onServiceConnected()
         activeService = this
-        Log.i(TAG, "Diagnostic service connected; read-only mode")
+        Log.i(TAG, "Accessibility service connected")
     }
 
     private fun armDump(): Boolean {
@@ -39,29 +46,68 @@ class HookerAccessibilityService : AccessibilityService() {
         }
         latestDump = null
         dumpArmed = true
-        Log.i(TAG, "Tree dump armed. Target packages=$targetPackages. Switch to ChatGPT or DeepSeek.")
+        Log.i(TAG, "Tree dump armed. Target packages=$targetPackages.")
         return true
     }
 
+    private fun startDeepSeekTestInternal(): Boolean {
+        if (transferEngine?.isRunning == true) {
+            latestTransferStatus = "FAILED_TRANSFER_ALREADY_RUNNING"
+            return false
+        }
+        latestTransferStatus = "RUNNING"
+        val engine = TransferEngine(this) { result ->
+            latestTransferStatus = result
+            Log.i(TAG, "DeepSeek transfer result=$result")
+            Toast.makeText(this, "Hooker: $result", Toast.LENGTH_LONG).show()
+            transferEngine = null
+        }
+        transferEngine = engine
+        val started = engine.start(TransferEngine.TEST_PAYLOAD)
+        if (!started && latestTransferStatus == "RUNNING") {
+            latestTransferStatus = "FAILED_START"
+            transferEngine = null
+        }
+        return started
+    }
+
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
-        if (!dumpArmed || event == null) return
+        if (event == null) return
         val packageName = event.packageName?.toString() ?: return
-        if (packageName !in targetPackages) return
+
+        if (packageName == TransferEngine.DEEPSEEK_PACKAGE && transferEngine?.isRunning == true) {
+            val root = rootInActiveWindow
+            try {
+                transferEngine?.onAccessibilityEvent(event, root)
+            } finally {
+                root?.recycle()
+            }
+            return
+        }
+
+        if (!dumpArmed || packageName !in targetPackages) return
         if (event.eventType != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED &&
             event.eventType != AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED) return
 
         dumpArmed = false
-        Log.i(TAG, "Capturing read-only tree package=$packageName event=${event.eventType}")
-        latestDump = AccessibilityTreeDumper.dump(packageName, rootInActiveWindow)
-        Log.i(TAG, "Diagnostic tree captured in memory; chars=${latestDump?.length ?: 0}")
+        val root = rootInActiveWindow
+        try {
+            latestDump = AccessibilityTreeDumper.dump(packageName, root)
+        } finally {
+            root?.recycle()
+        }
+        Log.i(TAG, "Diagnostic tree captured; chars=${latestDump?.length ?: 0}")
     }
 
     override fun onInterrupt() {
+        transferEngine?.cancel()
         Log.w(TAG, "Accessibility service interrupted")
     }
 
     override fun onDestroy() {
         dumpArmed = false
+        transferEngine?.cancel()
+        transferEngine = null
         if (activeService === this) activeService = null
         super.onDestroy()
     }
