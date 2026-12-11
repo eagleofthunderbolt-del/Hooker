@@ -76,9 +76,39 @@ internal class TransferEngine(
         }
         DiagnosticLogger.i(TAG, "stage=WAIT_FOREGROUND launching package=$DEEPSEEK_PACKAGE")
 
-        globalTimeoutTask = Runnable {
+        val timeoutScheduledUptime = SystemClock.uptimeMillis()
+        val timeoutScheduledElapsed = SystemClock.elapsedRealtime()
+        val timeoutScheduledWall = System.currentTimeMillis()
+        val timeoutTask = Runnable {
+            val firedUptime = SystemClock.uptimeMillis()
+            val firedElapsed = SystemClock.elapsedRealtime()
+            val firedWall = System.currentTimeMillis()
+            DiagnosticLogger.w(
+                TAG,
+                "global timeout fired running=$isRunning " +
+                    "scheduledUptime=$timeoutScheduledUptime firedUptime=$firedUptime " +
+                    "uptimeDeltaMs=${firedUptime - timeoutScheduledUptime} " +
+                    "scheduledElapsed=$timeoutScheduledElapsed firedElapsed=$firedElapsed " +
+                    "elapsedDeltaMs=${firedElapsed - timeoutScheduledElapsed} " +
+                    "scheduledWall=$timeoutScheduledWall firedWall=$firedWall " +
+                    "wallDeltaMs=${firedWall - timeoutScheduledWall}"
+            )
             if (isRunning) finish("FAILED_GLOBAL_TIMEOUT")
-        }.also { handler.postDelayed(it, GLOBAL_TIMEOUT_MS) }
+        }
+        globalTimeoutTask = timeoutTask
+        DiagnosticLogger.i(
+            TAG,
+            "global timeout scheduling delayMs=$GLOBAL_TIMEOUT_MS " +
+                "scheduledUptime=$timeoutScheduledUptime targetUptime=${timeoutScheduledUptime + GLOBAL_TIMEOUT_MS} " +
+                "scheduledElapsed=$timeoutScheduledElapsed scheduledWall=$timeoutScheduledWall"
+        )
+        val timeoutPosted = handler.postDelayed(timeoutTask, GLOBAL_TIMEOUT_MS)
+        DiagnosticLogger.i(TAG, "global timeout postDelayed accepted=$timeoutPosted")
+        if (!timeoutPosted) {
+            globalTimeoutTask = null
+            finish("FAILED_GLOBAL_TIMEOUT_SCHEDULING")
+            return false
+        }
 
         schedulePoll(0L)
 
@@ -350,11 +380,27 @@ internal class TransferEngine(
      * Dispatches one tap at the center of a uniquely selected, currently visible node.
      * Bounds are read from the live accessibility node; no dump coordinates are stored.
      */
+    private fun activeWindowSnapshot(): String {
+        val root = service.rootInActiveWindow ?: return "<null>"
+        return try {
+            "${root.packageName ?: "<null>"}#${root.windowId}"
+        } finally {
+            root.recycle()
+        }
+    }
+
     private fun tapCenterOfNode(node: AccessibilityNodeInfo, targetId: String): Boolean {
         val bounds = Rect()
         node.getBoundsInScreen(bounds)
+        val enabled = node.isEnabled
+        val visible = node.isVisibleToUser
+        val clickable = node.isClickable
         if (bounds.isEmpty) {
-            DiagnosticLogger.w(TAG, "$targetId has empty live screen bounds; gesture skipped")
+            DiagnosticLogger.w(
+                TAG,
+                "gesture skipped target=$targetId reason=EMPTY_BOUNDS enabled=$enabled " +
+                    "visible=$visible clickable=$clickable activeWindow=${activeWindowSnapshot()}"
+            )
             return false
         }
 
@@ -369,19 +415,40 @@ internal class TransferEngine(
             .addStroke(GestureDescription.StrokeDescription(path, 0L, 50L))
             .build()
 
-        return service.dispatchGesture(
+        val windowBefore = activeWindowSnapshot()
+        DiagnosticLogger.i(
+            TAG,
+            "gesture dispatch target=$targetId bounds=$bounds tapX=$x tapY=$y " +
+                "enabled=$enabled visible=$visible clickable=$clickable " +
+                "activeWindowBefore=$windowBefore"
+        )
+        val accepted = service.dispatchGesture(
             gesture,
             object : AccessibilityService.GestureResultCallback() {
                 override fun onCompleted(gestureDescription: GestureDescription) {
-                    DiagnosticLogger.i(TAG, "composer wake-up gesture completed target=$targetId bounds=$bounds")
+                    DiagnosticLogger.i(
+                        TAG,
+                        "gesture callback=COMPLETED target=$targetId bounds=$bounds tapX=$x tapY=$y " +
+                            "activeWindowAtCallback=${activeWindowSnapshot()}"
+                    )
                 }
 
                 override fun onCancelled(gestureDescription: GestureDescription) {
-                    DiagnosticLogger.w(TAG, "composer wake-up gesture cancelled target=$targetId")
+                    DiagnosticLogger.w(
+                        TAG,
+                        "gesture callback=CANCELLED target=$targetId bounds=$bounds tapX=$x tapY=$y " +
+                            "activeWindowAtCallback=${activeWindowSnapshot()}"
+                    )
                 }
             },
             handler
         )
+        val windowAfter = activeWindowSnapshot()
+        DiagnosticLogger.i(
+            TAG,
+            "gesture dispatch result target=$targetId accepted=$accepted activeWindowAfterDispatch=$windowAfter"
+        )
+        return accepted
     }
 
     private fun verifyInsertionAndSend(root: AccessibilityNodeInfo) {
