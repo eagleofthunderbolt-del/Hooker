@@ -40,6 +40,7 @@ internal class TransferEngine(
     private var payload = ""
     private var foregroundConfirmed = false
     private var stageStartedAt = 0L
+    private var hasAttemptedWakeUp = false
 
     private var pollTask: Runnable? = null
     private var globalTimeoutTask: Runnable? = null
@@ -52,6 +53,7 @@ internal class TransferEngine(
 
         payload = value
         foregroundConfirmed = false
+        hasAttemptedWakeUp = false
         lastWaitingLogAt = 0L
         stage = Stage.WAIT_FOREGROUND
         stageStartedAt = SystemClock.uptimeMillis()
@@ -139,10 +141,43 @@ internal class TransferEngine(
         val composer = findSingleComposer(root)
         if (composer == null) {
             if (isAmbiguousOrFinished()) return
+
+            // DeepSeek may expose its input container before it exposes the editable node.
+            // Try one accessibility click to focus the composer; never guess coordinates.
+            if (!hasAttemptedWakeUp) {
+                hasAttemptedWakeUp = true
+                val inputBars = root.findAccessibilityNodeInfosByViewId(
+                    "com.deepseek.chat:id/chat_input_bar"
+                )
+                try {
+                    if (inputBars.size == 1) {
+                        val inputBar = inputBars.single()
+                        if (inputBar.isVisibleToUser && inputBar.isEnabled) {
+                            val clicked = inputBar.performAction(
+                                AccessibilityNodeInfo.ACTION_CLICK
+                            )
+                            Log.i(
+                                TAG,
+                                "composer wake-up attempted via chat_input_bar; actionAccepted=$clicked"
+                            )
+                        } else {
+                            Log.w(TAG, "chat_input_bar found but not visible/enabled; wake-up skipped")
+                        }
+                    } else if (inputBars.size > 1) {
+                        Log.w(TAG, "chat_input_bar is ambiguous (${inputBars.size} matches); wake-up skipped")
+                    } else {
+                        Log.w(TAG, "chat_input_bar not exposed; wake-up skipped")
+                    }
+                } finally {
+                    inputBars.forEach { it.recycle() }
+                }
+                return
+            }
+
             if (stageExpired(NODE_DISCOVERY_TIMEOUT_MS)) {
                 finish("FAILED_COMPOSER_NOT_FOUND")
             } else {
-                logWaiting("WAIT_FOREGROUND: composer not exposed yet")
+                logWaiting("WAIT_FOREGROUND: composer not exposed after wake-up attempt")
             }
             return
         }
@@ -350,6 +385,7 @@ internal class TransferEngine(
         pollTask = null
         globalTimeoutTask = null
         payload = ""
+        hasAttemptedWakeUp = false
 
         Log.i(TAG, "transfer finished result=$result")
         onFinished(result)
