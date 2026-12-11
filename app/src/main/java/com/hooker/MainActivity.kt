@@ -177,7 +177,15 @@ class MainActivity : Activity() {
         val currentDump = HookerAccessibilityService.latestDump
         if (currentDump != null && currentDump !== displayedDump) {
             displayedDump = currentDump
-            status.text = "Diagnostic dump captured in memory (" + currentDump.length + " characters). Copy or save it from this screen."
+            status.text = if (
+                HookerAccessibilityService.latestChatGptCaptureStatus == "CAPTURED_CONTEXT_LIMIT_INDICATOR"
+            ) {
+                "Context-limit indicator detected. Structural diagnostic captured (" +
+                    currentDump.length + " characters). Copy or save it from this screen."
+            } else {
+                "Diagnostic dump captured in memory (" + currentDump.length +
+                    " characters). Copy or save it from this screen."
+            }
         }
     }
 
