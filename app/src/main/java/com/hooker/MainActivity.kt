@@ -20,6 +20,7 @@ class MainActivity : Activity() {
     private lateinit var status: TextView
     private lateinit var packages: TextView
     private var detectedTargets: Set<String> = emptySet()
+    private var detectedChatGptPackage: String? = null
     private var displayedDump: String? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -51,7 +52,7 @@ class MainActivity : Activity() {
             text = "Extract & Prepare ChatGPT Transfer"
             setOnClickListener {
                 refreshTargets()
-                HookerAccessibilityService.configureTargetPackages(detectedTargets)
+                HookerAccessibilityService.configureTargetPackages(detectedTargets, detectedChatGptPackage)
                 if (HookerAccessibilityService.armDeepSeekToChatGPTTransfer()) {
                     status.text = "Armed. Switch to DeepSeek. Hooker extracts its latest text-bearing message, opens ChatGPT, and stops safely because ChatGPT controls are not verified yet."
                 } else {
@@ -95,6 +96,34 @@ class MainActivity : Activity() {
                 }
             }
         }
+
+        val armChatGptDump = Button(this).apply {
+            text = "Arm ChatGPT Dump"
+            setOnClickListener {
+                refreshTargets()
+                HookerAccessibilityService.configureTargetPackages(detectedTargets, detectedChatGptPackage)
+                if (HookerAccessibilityService.armChatGptTreeDump()) {
+                    status.text = "Armed for ChatGPT. Switch to ChatGPT and tap its composer. Hooker polls every 500ms for a focused, visible editable field (up to 60 seconds), then captures the structural tree."
+                } else {
+                    status.text = HookerAccessibilityService.latestChatGptCaptureStatus
+                        ?: "FAILED_SERVICE_DISCONNECTED"
+                }
+            }
+        }
+        val dumpChatGptLastMessage = Button(this).apply {
+            text = "Dump Last Message (ChatGPT)"
+            setOnClickListener {
+                refreshTargets()
+                HookerAccessibilityService.configureTargetPackages(detectedTargets, detectedChatGptPackage)
+                if (HookerAccessibilityService.armChatGptLastMessageDump()) {
+                    status.text = "Armed for ChatGPT. Tap its composer. Hooker waits for a focused, visible editable field, then tries chat_message_list. If that ID is absent, it saves a structural tree so we can discover the actual message container."
+                } else {
+                    status.text = HookerAccessibilityService.latestChatGptCaptureStatus
+                        ?: "FAILED_SERVICE_DISCONNECTED"
+                }
+            }
+        }
+
         val copy = Button(this).apply {
             text = "Copy Dump"
             setOnClickListener { copyDump() }
@@ -123,6 +152,8 @@ class MainActivity : Activity() {
             addView(diagnostics)
             addView(dump)
             addView(dumpLastMessage)
+            addView(armChatGptDump)
+            addView(dumpChatGptLastMessage)
             addView(copy)
             addView(save)
             addView(refresh)
@@ -139,6 +170,9 @@ class MainActivity : Activity() {
         }
         HookerAccessibilityService.latestCrossAppStatus?.let { result ->
             status.text = "DeepSeek → ChatGPT: " + result
+        }
+        HookerAccessibilityService.latestChatGptCaptureStatus?.let { result ->
+            status.text = "ChatGPT diagnostic: " + result
         }
         val currentDump = HookerAccessibilityService.latestDump
         if (currentDump != null && currentDump !== displayedDump) {
@@ -239,6 +273,9 @@ class MainActivity : Activity() {
             }
         }
         detectedTargets = found.keys
+        detectedChatGptPackage = found.entries.firstOrNull {
+            it.value.contains("ChatGPT", ignoreCase = true)
+        }?.key
         packages.text = if (found.isEmpty()) {
             "No launchable apps named ChatGPT or DeepSeek were detected."
         } else {
