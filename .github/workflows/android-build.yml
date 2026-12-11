@@ -37,13 +37,6 @@ jobs:
       - name: Build debug APK
         run: ./gradlew assembleDebug -PversionCode=${{ github.run_number }}
 
-      - name: Save persistent debug signing key
-        if: github.event_name == 'push' && steps.restore-debug-signing-key.outputs.cache-hit != 'true'
-        uses: actions/cache/save@v4
-        with:
-          path: ~/.android/debug.keystore
-          key: hooker-debug-signing-key-v2
-
       - name: Upload debug APK
         if: success()
         uses: actions/upload-artifact@v4
