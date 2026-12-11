@@ -5,10 +5,16 @@ import android.content.Intent
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
+import android.util.Log
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
 
-/** Destination-only test. No source extraction and no submission retries. */
+/**
+ * Destination-only test. No source extraction, coordinate gestures, or submission retries.
+ * Polling supplements accessibility events because Compose may not emit a useful event
+ * for every text or window transition.
+ */
 internal class TransferEngine(
     private val service: AccessibilityService,
     private val onFinished: (String) -> Unit
@@ -16,34 +22,61 @@ internal class TransferEngine(
     companion object {
         const val DEEPSEEK_PACKAGE = "com.deepseek.chat"
         const val TEST_PAYLOAD = "TEST_PAYLOAD_FROM_HOOKER"
+
+        private const val TAG = "HookerTransfer"
         private const val SEND_VIEW_ID = "com.deepseek.chat:id/chat_send"
-        private const val DEADLINE_MS = 15_000L
+        private const val POLL_INTERVAL_MS = 150L
+        private const val INSERTION_TIMEOUT_MS = 2_000L
+        private const val NODE_DISCOVERY_TIMEOUT_MS = 5_000L
+        private const val INTERACTION_DEADLINE_MS = 15_000L
+        private const val FOREGROUND_TIMEOUT_MS = 30_000L
     }
 
-    private enum class Stage { IDLE, WAIT_FOREGROUND, WAIT_INSERTION, WAIT_CLEAR, FINISHED }
+    private enum class Stage {
+        IDLE, WAIT_FOREGROUND, WAIT_INSERTION, WAIT_CLEAR, FINISHED
+    }
+
     private val handler = Handler(Looper.getMainLooper())
     private var stage = Stage.IDLE
     private var payload = ""
     private var foregroundConfirmed = false
+    private var stageStartedAt = 0L
+
+    private var pollTask: Runnable? = null
+    private var interactionDeadlineTask: Runnable? = null
+    private var foregroundDeadlineTask: Runnable? = null
 
     val isRunning: Boolean
         get() = stage != Stage.IDLE && stage != Stage.FINISHED
 
     fun start(value: String): Boolean {
         if (isRunning || value.isEmpty()) return false
-        val launchIntent = service.packageManager.getLaunchIntentForPackage(DEEPSEEK_PACKAGE)
+
+        val launchIntent =
+            service.packageManager.getLaunchIntentForPackage(DEEPSEEK_PACKAGE)
         if (launchIntent == null) {
             finish("FAILED_APP_NOT_INSTALLED")
             return false
         }
+
         payload = value
         stage = Stage.WAIT_FOREGROUND
-        handler.postDelayed({ finish("FAILED_TIMEOUT") }, DEADLINE_MS)
+        stageStartedAt = SystemClock.uptimeMillis()
+        Log.i(TAG, "stage=WAIT_FOREGROUND launching package=$DEEPSEEK_PACKAGE")
+
+        foregroundDeadlineTask = Runnable {
+            if (stage == Stage.WAIT_FOREGROUND && !foregroundConfirmed) {
+                finish("FAILED_FOREGROUND_TIMEOUT")
+            }
+        }.also { handler.postDelayed(it, FOREGROUND_TIMEOUT_MS) }
+
+        schedulePoll(0L)
+
         return try {
             launchIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             service.startActivity(launchIntent)
             true
-        } catch (_: Exception) {
+        } catch (error: Exception) {
             finish("FAILED_LAUNCH")
             false
         }
@@ -51,15 +84,62 @@ internal class TransferEngine(
 
     fun onAccessibilityEvent(event: AccessibilityEvent, root: AccessibilityNodeInfo?) {
         if (!isRunning || event.packageName?.toString() != DEEPSEEK_PACKAGE) return
+
         if (event.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) {
-            foregroundConfirmed = true
+            confirmForeground("TYPE_WINDOW_STATE_CHANGED")
         }
+
         if (!foregroundConfirmed) return
-        if (event.eventType != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED &&
-            event.eventType != AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED &&
-            event.eventType != AccessibilityEvent.TYPE_VIEW_TEXT_CHANGED) return
         if (root?.packageName?.toString() != DEEPSEEK_PACKAGE) return
 
+        advance(root)
+    }
+
+    private fun confirmForeground(reason: String) {
+        if (foregroundConfirmed || stage != Stage.WAIT_FOREGROUND) return
+
+        foregroundConfirmed = true
+        stageStartedAt = SystemClock.uptimeMillis()
+        foregroundDeadlineTask?.let(handler::removeCallbacks)
+        foregroundDeadlineTask = null
+
+        interactionDeadlineTask = Runnable {
+            when (stage) {
+                Stage.WAIT_CLEAR -> finish("FAILED_SEND_UNCONFIRMED")
+                Stage.WAIT_INSERTION -> finish("FAILED_INSERTION_NOT_CONFIRMED")
+                Stage.WAIT_FOREGROUND -> finish("FAILED_UI_INTERACTION_TIMEOUT")
+                else -> Unit
+            }
+        }.also { handler.postDelayed(it, INTERACTION_DEADLINE_MS) }
+
+        Log.i(TAG, "foreground confirmed via $reason; interaction deadline=15s")
+    }
+
+    private fun schedulePoll(delayMs: Long = POLL_INTERVAL_MS) {
+        if (!isRunning) return
+        pollTask?.let(handler::removeCallbacks)
+        val task = Runnable {
+            if (!isRunning) return@Runnable
+
+            val root = service.rootInActiveWindow
+            try {
+                if (root?.packageName?.toString() == DEEPSEEK_PACKAGE) {
+                    if (!foregroundConfirmed) {
+                        confirmForeground("ACTIVE_WINDOW_POLL")
+                    }
+                    if (foregroundConfirmed) advance(root)
+                }
+            } finally {
+                root?.recycle()
+            }
+
+            if (isRunning) schedulePoll(POLL_INTERVAL_MS)
+        }
+        pollTask = task
+        handler.postDelayed(task, delayMs)
+    }
+
+    private fun advance(root: AccessibilityNodeInfo) {
         when (stage) {
             Stage.WAIT_FOREGROUND -> prepareAndInsert(root)
             Stage.WAIT_INSERTION -> verifyInsertionAndSend(root)
@@ -69,82 +149,157 @@ internal class TransferEngine(
     }
 
     private fun prepareAndInsert(root: AccessibilityNodeInfo) {
-        val composer = findSingleComposer(root) ?: return
-        val send = findSingleSend(root)
-        if (send == null) {
-            composer.recycle()
+        val composer = findSingleComposer(root)
+        if (composer == null) {
+            if (isAmbiguousOrFinished()) return
+            if (stageExpired(NODE_DISCOVERY_TIMEOUT_MS)) {
+                finish("FAILED_COMPOSER_NOT_FOUND")
+            } else {
+                logWaiting("WAIT_FOREGROUND: composer not exposed yet")
+            }
             return
         }
+
         try {
-            if (composer.text?.toString().orEmpty().isNotEmpty()) {
+            val currentText = composer.text?.toString().orEmpty()
+            if (currentText.isNotEmpty()) {
                 finish("FAILED_DIRTY_COMPOSER")
                 return
             }
-            if (!composer.isEnabled || !composer.isVisibleToUser) {
-                finish("FAILED_COMPOSER_UNAVAILABLE")
+
+            val send = findSingleSend(root)
+            if (send == null) {
+                if (isAmbiguousOrFinished()) return
+                if (stageExpired(NODE_DISCOVERY_TIMEOUT_MS)) {
+                    finish("FAILED_SEND_NOT_FOUND")
+                } else {
+                    logWaiting("WAIT_FOREGROUND: chat_send resource ID not exposed yet")
+                }
                 return
             }
-            // Send may be disabled while the composer is empty; require identity and visibility now.
-            if (!send.isVisibleToUser || !send.isClickable) {
-                finish("FAILED_SEND_UNAVAILABLE")
-                return
+
+            try {
+                if (!composer.isEnabled || !composer.isVisibleToUser) {
+                    finish("FAILED_COMPOSER_UNAVAILABLE")
+                    return
+                }
+                if (!send.isVisibleToUser || !send.isClickable) {
+                    finish("FAILED_SEND_UNAVAILABLE")
+                    return
+                }
+
+                val args = Bundle().apply {
+                    putCharSequence(
+                        AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE,
+                        payload
+                    )
+                }
+
+                if (!composer.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)) {
+                    finish("FAILED_SET_TEXT_ACTION_REJECTED")
+                    return
+                }
+
+                stage = Stage.WAIT_INSERTION
+                stageStartedAt = SystemClock.uptimeMillis()
+                Log.i(TAG, "stage=WAIT_INSERTION ACTION_SET_TEXT accepted; polling for exact text")
+            } finally {
+                send.recycle()
             }
-            val args = Bundle().apply {
-                putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, payload)
-            }
-            if (!composer.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)) {
-                finish("FAILED_SET_TEXT")
-                return
-            }
-            stage = Stage.WAIT_INSERTION
         } finally {
             composer.recycle()
-            send.recycle()
         }
     }
 
     private fun verifyInsertionAndSend(root: AccessibilityNodeInfo) {
-        val composer = findSingleComposer(root) ?: return
+        val composer = findSingleComposer(root)
+        if (composer == null) {
+            if (isAmbiguousOrFinished()) return
+            if (stageExpired(INSERTION_TIMEOUT_MS)) {
+                finish("FAILED_COMPOSER_LOST_AFTER_INSERTION")
+            } else {
+                logWaiting("WAIT_INSERTION: composer temporarily unavailable")
+            }
+            return
+        }
+
+        var inserted = false
         try {
-            if (composer.text?.toString() != payload) return
+            inserted = composer.text?.toString() == payload
         } finally {
             composer.recycle()
         }
-        val send = findSingleSend(root) ?: return
+
+        if (!inserted) {
+            if (stageExpired(INSERTION_TIMEOUT_MS)) {
+                finish("FAILED_INSERTION_NOT_CONFIRMED")
+            } else {
+                logWaiting("WAIT_INSERTION: exact payload not visible yet")
+            }
+            return
+        }
+
+        val send = findSingleSend(root)
+        if (send == null) {
+            if (isAmbiguousOrFinished()) return
+            if (stageExpired(INSERTION_TIMEOUT_MS)) {
+                finish("FAILED_SEND_NOT_FOUND_AFTER_INSERTION")
+            } else {
+                logWaiting("WAIT_INSERTION: Send node not exposed yet")
+            }
+            return
+        }
+
         try {
             if (!send.isEnabled || !send.isVisibleToUser || !send.isClickable) {
-                finish("FAILED_SEND_UNAVAILABLE")
+                finish("FAILED_SEND_UNAVAILABLE_AFTER_INSERTION")
                 return
             }
+
+            // One click attempt only. ACTION_CLICK returning true is not treated as send proof.
             if (!send.performAction(AccessibilityNodeInfo.ACTION_CLICK)) {
-                finish("FAILED_SEND_CLICK")
+                finish("FAILED_SEND_CLICK_ACTION_REJECTED")
                 return
             }
+
             stage = Stage.WAIT_CLEAR
+            stageStartedAt = SystemClock.uptimeMillis()
+            Log.i(TAG, "stage=WAIT_CLEAR ACTION_CLICK accepted; awaiting composer clear")
         } finally {
             send.recycle()
         }
     }
 
     private fun verifyComposerCleared(root: AccessibilityNodeInfo) {
-        val composer = findSingleComposer(root) ?: return
+        val composer = findSingleComposer(root)
+        if (composer == null) {
+            if (isAmbiguousOrFinished()) return
+            logWaiting("WAIT_CLEAR: composer temporarily unavailable; awaiting confirmation")
+            return
+        }
+
         try {
-            if (composer.text.isNullOrEmpty()) finish("SUCCEEDED")
+            if (composer.text.isNullOrEmpty()) {
+                finish("SUCCEEDED")
+            } else {
+                logWaiting("WAIT_CLEAR: composer still contains text")
+            }
         } finally {
             composer.recycle()
         }
     }
 
-    /** The diagnostic dump identified one editable android.widget.EditText, without an ID. */
     private fun findSingleComposer(root: AccessibilityNodeInfo): AccessibilityNodeInfo? {
         val matches = mutableListOf<AccessibilityNodeInfo>()
         collectEditTexts(root, matches)
+
         if (matches.size > 1) {
             matches.forEach { it.recycle() }
             finish("FAILED_AMBIGUOUS_COMPOSER")
             return null
         }
         if (matches.isEmpty()) return null
+
         val node = matches.single()
         if (!node.isVisibleToUser || !node.isEnabled) {
             node.recycle()
@@ -161,6 +316,7 @@ internal class TransferEngine(
         if (node.className?.toString() == "android.widget.EditText" && node.isEditable) {
             matches += AccessibilityNodeInfo.obtain(node)
         }
+
         for (index in 0 until node.childCount) {
             val child = node.getChild(index) ?: continue
             try {
@@ -171,7 +327,7 @@ internal class TransferEngine(
         }
     }
 
-    /** Resolve Send by resource ID only; never use the reported bounds. */
+    /** Returns the original query result; the caller owns and recycles it. */
     private fun findSingleSend(root: AccessibilityNodeInfo): AccessibilityNodeInfo? {
         val matches = root.findAccessibilityNodeInfosByViewId(SEND_VIEW_ID)
         if (matches.size > 1) {
@@ -179,20 +335,39 @@ internal class TransferEngine(
             finish("FAILED_AMBIGUOUS_SEND")
             return null
         }
-        if (matches.isEmpty()) return null
-        val selected = AccessibilityNodeInfo.obtain(matches.single())
-        matches.forEach { it.recycle() }
-        return selected
+        return matches.singleOrNull()
+    }
+
+    private fun stageExpired(timeoutMs: Long): Boolean =
+        SystemClock.uptimeMillis() - stageStartedAt >= timeoutMs
+
+    private fun isAmbiguousOrFinished(): Boolean =
+        stage == Stage.FINISHED || !isRunning
+
+    private var lastWaitingLogAt = 0L
+
+    private fun logWaiting(message: String) {
+        val now = SystemClock.uptimeMillis()
+        if (now - lastWaitingLogAt >= 1_000L) {
+            lastWaitingLogAt = now
+            Log.w(TAG, message)
+        }
     }
 
     private fun finish(result: String) {
         if (stage == Stage.IDLE || stage == Stage.FINISHED) return
+
         stage = Stage.FINISHED
-        handler.removeCallbacksAndMessages(null)
+        pollTask?.let(handler::removeCallbacks)
+        interactionDeadlineTask?.let(handler::removeCallbacks)
+        foregroundDeadlineTask?.let(handler::removeCallbacks)
+        pollTask = null
+        interactionDeadlineTask = null
+        foregroundDeadlineTask = null
         payload = ""
+
+        Log.i(TAG, "transfer finished result=$result")
         onFinished(result)
-        foregroundConfirmed = false
-        stage = Stage.IDLE
     }
 
     fun cancel() {
