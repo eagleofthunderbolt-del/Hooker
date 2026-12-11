@@ -190,78 +190,88 @@ internal class TransferEngine(
             }
 
             if (!wakeUpAttempted && !wakeUpPending) {
-                val inputBars = findNodesByResourceId(root, "chat_input_bar")
-                try {
-                    if (inputBars.size != 1) {
-                        DiagnosticLogger.w(TAG, "wake-up requires exactly one chat_input_bar; matches=${inputBars.size}")
-                    } else {
-                        val inputBar = inputBars.single()
-                        if (!inputBar.isVisibleToUser || !inputBar.isEnabled) {
-                            DiagnosticLogger.w(TAG, "chat_input_bar is not visible/enabled; wake-up skipped")
-                        } else {
-                            DiagnosticLogger.i(TAG, "Attempting ACTION_FOCUS on chat_input_bar")
-                            val focusAccepted = inputBar.performAction(
-                                AccessibilityNodeInfo.ACTION_FOCUS
-                            )
-                            DiagnosticLogger.i(TAG, "ACTION_FOCUS chat_input_bar accepted=$focusAccepted")
+                val wakeTarget = findWakeUpTarget(root)
+                if (wakeTarget == null) {
+                    if (!isAmbiguousOrFinished()) {
+                        logWaiting("WAIT_FOREGROUND: neither chat_voice_placeholder nor chat_input_bar is exposed")
+                    }
+                    return
+                }
 
-                            wakeUpPending = true
-                            handler.postDelayed({
-                                if (!isRunning || stage != Stage.WAIT_FOREGROUND) {
+                val (targetId, targetNode) = wakeTarget
+                try {
+                    if (!targetNode.isVisibleToUser || !targetNode.isEnabled) {
+                        DiagnosticLogger.w(TAG, "$targetId is not visible/enabled; wake-up skipped")
+                        return
+                    }
+
+                    DiagnosticLogger.i(TAG, "Attempting ACTION_FOCUS on $targetId")
+                    val focusAccepted = targetNode.performAction(
+                        AccessibilityNodeInfo.ACTION_FOCUS
+                    )
+                    DiagnosticLogger.i(TAG, "ACTION_FOCUS $targetId accepted=$focusAccepted")
+
+                    wakeUpPending = true
+                    handler.postDelayed({
+                        if (!isRunning || stage != Stage.WAIT_FOREGROUND) {
+                            wakeUpPending = false
+                            return@postDelayed
+                        }
+
+                        val currentRoot = service.rootInActiveWindow
+                        try {
+                            if (currentRoot?.packageName?.toString() != DEEPSEEK_PACKAGE ||
+                                currentRoot.windowId != stableWindowId
+                            ) {
+                                DiagnosticLogger.w(TAG, "wake-up gesture skipped: DeepSeek active window changed")
+                                wakeUpPending = false
+                                return@postDelayed
+                            }
+
+                            val currentComposer = findSingleComposer(currentRoot)
+                            if (currentComposer != null) {
+                                currentComposer.recycle()
+                                wakeUpAttempted = true
+                                wakeUpPending = false
+                                DiagnosticLogger.i(TAG, "composer appeared after ACTION_FOCUS; gesture not needed")
+                                return@postDelayed
+                            }
+                            if (isAmbiguousOrFinished()) {
+                                wakeUpPending = false
+                                return@postDelayed
+                            }
+
+                            val freshTarget = findWakeUpTarget(currentRoot)
+                            if (freshTarget == null) {
+                                if (!isAmbiguousOrFinished()) {
+                                    DiagnosticLogger.w(TAG, "wake-up gesture skipped: no unique live placeholder/input-bar target")
+                                }
+                                wakeUpPending = false
+                                return@postDelayed
+                            }
+
+                            val (freshTargetId, freshTargetNode) = freshTarget
+                            try {
+                                if (!freshTargetNode.isVisibleToUser || !freshTargetNode.isEnabled) {
+                                    DiagnosticLogger.w(TAG, "$freshTargetId is not visible/enabled; gesture skipped")
                                     wakeUpPending = false
                                     return@postDelayed
                                 }
 
-                                val currentRoot = service.rootInActiveWindow
-                                try {
-                                    if (currentRoot?.packageName?.toString() != DEEPSEEK_PACKAGE ||
-                                        currentRoot.windowId != stableWindowId
-                                    ) {
-                                        DiagnosticLogger.w(TAG, "wake-up gesture skipped: DeepSeek active window changed")
-                                        wakeUpPending = false
-                                        return@postDelayed
-                                    }
-
-                                    val currentComposer = findSingleComposer(currentRoot)
-                                    if (currentComposer != null) {
-                                        currentComposer.recycle()
-                                        wakeUpAttempted = true
-                                        wakeUpPending = false
-                                        DiagnosticLogger.i(TAG, "composer appeared after ACTION_FOCUS; gesture not needed")
-                                        return@postDelayed
-                                    }
-                                    if (isAmbiguousOrFinished()) {
-                                        wakeUpPending = false
-                                        return@postDelayed
-                                    }
-
-                                    val freshBars = findNodesByResourceId(currentRoot, "chat_input_bar")
-                                    try {
-                                        if (freshBars.size != 1 ||
-                                            !freshBars.single().isVisibleToUser ||
-                                            !freshBars.single().isEnabled
-                                        ) {
-                                            DiagnosticLogger.w(TAG, "gesture requires exactly one visible/enabled live chat_input_bar; matches=${freshBars.size}")
-                                            wakeUpPending = false
-                                            return@postDelayed
-                                        }
-
-                                        wakeUpAttempted = true
-                                        DiagnosticLogger.i(TAG, "Dispatching gesture tap on chat_input_bar after 500ms focus wait")
-                                        val accepted = tapCenterOfNode(freshBars.single(), "chat_input_bar")
-                                        DiagnosticLogger.i(TAG, "chat_input_bar gesture dispatch accepted=$accepted")
-                                    } finally {
-                                        freshBars.forEach { it.recycle() }
-                                    }
-                                } finally {
-                                    currentRoot?.recycle()
-                                    wakeUpPending = false
-                                }
-                            }, 500L)
+                                wakeUpAttempted = true
+                                DiagnosticLogger.i(TAG, "Dispatching gesture tap on $freshTargetId after 500ms focus wait")
+                                val accepted = tapCenterOfNode(freshTargetNode, freshTargetId)
+                                DiagnosticLogger.i(TAG, "$freshTargetId gesture dispatch accepted=$accepted")
+                            } finally {
+                                freshTargetNode.recycle()
+                            }
+                        } finally {
+                            currentRoot?.recycle()
+                            wakeUpPending = false
                         }
-                    }
+                    }, 500L)
                 } finally {
-                    inputBars.forEach { it.recycle() }
+                    targetNode.recycle()
                 }
                 return
             }
@@ -281,45 +291,26 @@ internal class TransferEngine(
                 return
             }
 
-            val send = findSingleSend(root)
-            if (send == null) {
-                if (isAmbiguousOrFinished()) return
-                if (stageExpired(NODE_DISCOVERY_TIMEOUT_MS)) {
-                    finish("FAILED_SEND_NOT_FOUND")
-                } else {
-                    logWaiting("WAIT_FOREGROUND: chat_send resource ID not exposed yet")
-                }
+            if (!composer.isEnabled || !composer.isVisibleToUser) {
+                finish("FAILED_COMPOSER_UNAVAILABLE")
                 return
             }
 
-            try {
-                if (!composer.isEnabled || !composer.isVisibleToUser) {
-                    finish("FAILED_COMPOSER_UNAVAILABLE")
-                    return
-                }
-                if (!send.isVisibleToUser || !send.isClickable) {
-                    finish("FAILED_SEND_UNAVAILABLE")
-                    return
-                }
-
-                val args = Bundle().apply {
-                    putCharSequence(
-                        AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE,
-                        payload
-                    )
-                }
-
-                if (!composer.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)) {
-                    finish("FAILED_SET_TEXT_ACTION_REJECTED")
-                    return
-                }
-
-                stage = Stage.WAIT_INSERTION
-                stageStartedAt = SystemClock.uptimeMillis()
-                DiagnosticLogger.i(TAG, "stage=WAIT_INSERTION ACTION_SET_TEXT accepted; polling for exact text")
-            } finally {
-                send.recycle()
+            val args = Bundle().apply {
+                putCharSequence(
+                    AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE,
+                    payload
+                )
             }
+
+            if (!composer.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)) {
+                finish("FAILED_SET_TEXT_ACTION_REJECTED")
+                return
+            }
+
+            stage = Stage.WAIT_INSERTION
+            stageStartedAt = SystemClock.uptimeMillis()
+            DiagnosticLogger.i(TAG, "stage=WAIT_INSERTION ACTION_SET_TEXT accepted; polling for exact text")
         } finally {
             composer.recycle()
         }
@@ -478,6 +469,31 @@ internal class TransferEngine(
                 child.recycle()
             }
         }
+    }
+
+    /**
+     * Prefer the actual text-entry placeholder. Fall back to the containing input bar
+     * only when the placeholder tag is absent. Every returned node is an owned copy.
+     */
+    private fun findWakeUpTarget(root: AccessibilityNodeInfo): Pair<String, AccessibilityNodeInfo>? {
+        val placeholders = findNodesByResourceId(root, "chat_voice_placeholder")
+        if (placeholders.size > 1) {
+            placeholders.forEach { it.recycle() }
+            finish("FAILED_AMBIGUOUS_WAKEUP_TARGET")
+            return null
+        }
+        if (placeholders.size == 1) {
+            return "chat_voice_placeholder" to placeholders.single()
+        }
+        placeholders.forEach { it.recycle() }
+
+        val inputBars = findNodesByResourceId(root, "chat_input_bar")
+        if (inputBars.size > 1) {
+            inputBars.forEach { it.recycle() }
+            finish("FAILED_AMBIGUOUS_WAKEUP_TARGET")
+            return null
+        }
+        return inputBars.singleOrNull()?.let { "chat_input_bar" to it }
     }
 
     /**
