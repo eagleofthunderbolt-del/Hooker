@@ -22,7 +22,7 @@ class MainActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         status = TextView(this).apply {
-            text = "Read-only diagnostic mode. Raw chat text is not accessed or stored."
+            text = "Diagnostic mode. The test button sends a fixed test message to DeepSeek."
         }
         packages = TextView(this)
 
@@ -30,6 +30,18 @@ class MainActivity : Activity() {
             text = "Open accessibility settings"
             setOnClickListener {
                 startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+            }
+        }
+        val testSend = Button(this).apply {
+            text = "Test DeepSeek Send"
+            setOnClickListener {
+                if (HookerAccessibilityService.startDeepSeekTest()) {
+                    status.text = "Transfer running. DeepSeek is being opened."
+                } else {
+                    status.text = HookerAccessibilityService.latestTransferStatus
+                        ?: "FAILED_SERVICE_DISCONNECTED"
+                    Toast.makeText(this@MainActivity, status.text, Toast.LENGTH_LONG).show()
+                }
             }
         }
         val dump = Button(this).apply {
@@ -62,11 +74,12 @@ class MainActivity : Activity() {
             orientation = LinearLayout.VERTICAL
             setPadding(32, 48, 32, 32)
             addView(TextView(this@MainActivity).apply {
-                text = "Hooker diagnostics"
+                text = "Hooker"
                 textSize = 24f
             })
             addView(packages)
             addView(settings)
+            addView(testSend)
             addView(dump)
             addView(copy)
             addView(save)
@@ -79,6 +92,9 @@ class MainActivity : Activity() {
 
     override fun onResume() {
         super.onResume()
+        HookerAccessibilityService.latestTransferStatus?.let { result ->
+            if (result != "RUNNING") status.text = "DeepSeek test: $result"
+        }
         val currentDump = HookerAccessibilityService.latestDump
         if (currentDump != null && currentDump !== displayedDump) {
             displayedDump = currentDump
