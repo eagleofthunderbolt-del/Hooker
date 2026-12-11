@@ -285,8 +285,17 @@ internal class TransferEngine(
         }
 
         try {
-            val currentText = composer.text?.toString().orEmpty()
-            if (currentText.isNotEmpty()) {
+            val currentText = composer.text?.toString().orEmpty().trim()
+            val hintText = composer.hintText?.toString().orEmpty().trim()
+
+            // Compose may expose the visual placeholder as node text rather than hintText.
+            // Treat the composer as dirty only when its text is not the exposed hint or
+            // DeepSeek's known empty-composer placeholder.
+            val isDirty = currentText.isNotEmpty() &&
+                currentText != hintText &&
+                currentText != "Type a message"
+
+            if (isDirty) {
                 finish("FAILED_DIRTY_COMPOSER")
                 return
             }
