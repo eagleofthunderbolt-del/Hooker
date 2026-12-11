@@ -83,7 +83,8 @@ internal class TransferEngine(
                 finish("FAILED_COMPOSER_UNAVAILABLE")
                 return
             }
-            if (!send.isEnabled || !send.isVisibleToUser || !send.isClickable) {
+            // Send may be disabled while the composer is empty; require identity and visibility now.
+            if (!send.isVisibleToUser || !send.isClickable) {
                 finish("FAILED_SEND_UNAVAILABLE")
                 return
             }
