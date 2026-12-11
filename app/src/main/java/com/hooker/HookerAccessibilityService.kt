@@ -206,12 +206,15 @@ class HookerAccessibilityService : AccessibilityService() {
                 } else {
                     AccessibilityTreeDumper.dump(packageName, capturedRoot)
                 }
-                val contextReport = contextScan?.report ?: "CONTEXT_LIMIT_SCAN unavailable"
+                val contextReport = contextScan.report
                 latestDump = dump + "\n\n" + contextReport
-                latestChatGptCaptureStatus = if (
+                latestChatGptCaptureStatus = when {
+                    contextScan.hasIndicator -> "CAPTURED_CONTEXT_LIMIT_INDICATOR"
                     mode == ChatGptCaptureMode.LAST_MESSAGE &&
-                    dump.startsWith("CHATGPT_MESSAGE_LIST_NOT_FOUND")
-                ) "CAPTURED_TREE_MESSAGE_CONTAINER_UNKNOWN" else "CAPTURED"
+                        dump.startsWith("CHATGPT_MESSAGE_LIST_NOT_FOUND") ->
+                        "CAPTURED_TREE_MESSAGE_CONTAINER_UNKNOWN"
+                    else -> "CAPTURED"
+                }
                 chatGptCaptureMode = null
                 DiagnosticLogger.i(TAG, "ChatGPT diagnostic captured; mode=" + mode + "; chars=" + dump.length)
                 Toast.makeText(this, "Hooker: ChatGPT diagnostic captured", Toast.LENGTH_LONG).show()
