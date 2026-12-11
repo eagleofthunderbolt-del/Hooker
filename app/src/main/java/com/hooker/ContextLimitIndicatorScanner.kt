@@ -30,8 +30,9 @@ internal object ContextLimitIndicatorScanner {
         val metadata = mutableListOf<String>()
         val state = booleanArrayOf(false) // focused visible editable node
         val budget = intArrayOf(MAX_NODES)
-        visit(root, 0, budget, found, metadata, state)
-        val truncated = budget[0] <= 0
+        val truncatedState = booleanArrayOf(false)
+        visit(root, 0, budget, found, metadata, state, truncatedState)
+        val truncated = truncatedState[0]
 
         val report = buildString {
             appendLine("CONTEXT_LIMIT_SCAN_BEGIN")
@@ -54,9 +55,18 @@ internal object ContextLimitIndicatorScanner {
         budget: IntArray,
         found: MutableSet<String>,
         metadata: MutableList<String>,
-        state: BooleanArray
+        state: BooleanArray,
+        truncatedState: BooleanArray
     ) {
-        if (depth > MAX_DEPTH || budget[0]-- <= 0) return
+        if (depth > MAX_DEPTH) {
+            truncatedState[0] = true
+            return
+        }
+        if (budget[0] <= 0) {
+            truncatedState[0] = true
+            return
+        }
+        budget[0]--
 
         val bounds = Rect()
         node.getBoundsInScreen(bounds)
@@ -89,10 +99,13 @@ internal object ContextLimitIndicatorScanner {
         }
 
         for (index in 0 until node.childCount) {
-            if (budget[0] <= 0) return
+            if (budget[0] <= 0) {
+                truncatedState[0] = true
+                return
+            }
             val child = node.getChild(index) ?: continue
             try {
-                visit(child, depth + 1, budget, found, metadata, state)
+                visit(child, depth + 1, budget, found, metadata, state, truncatedState)
             } finally {
                 child.recycle()
             }
