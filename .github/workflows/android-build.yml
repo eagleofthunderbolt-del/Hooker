@@ -10,6 +10,10 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: hooker-debug-signing-${{ github.ref }}
+  cancel-in-progress: false
+
 jobs:
   assemble-debug:
     runs-on: ubuntu-latest
@@ -34,10 +38,10 @@ jobs:
       # Preserve the Android debug signing identity between CI runs so APKs
       # can update an existing installation instead of requiring an uninstall.
       - name: Restore persistent debug signing key
-        uses: actions/cache@v4
+        uses: actions/cache/restore@v4
         with:
           path: ~/.android/debug.keystore
-          key: hooker-debug-signing-key-v1
+          key: hooker-debug-signing-key-v2
 
       # Generate the first key once; subsequent builds restore the cached key above.
       - name: Ensure persistent Android debug signing key
@@ -58,6 +62,13 @@ jobs:
 
       - name: Build debug APK
         run: ./gradlew assembleDebug -PversionCode=${{ github.run_number }}
+
+      - name: Save persistent debug signing key
+        if: github.event_name == 'push'
+        uses: actions/cache/save@v4
+        with:
+          path: ~/.android/debug.keystore
+          key: hooker-debug-signing-key-v2
 
       - name: Upload debug APK
         if: success()
