@@ -5,7 +5,6 @@ import android.content.Intent
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
 import android.widget.Toast
-import android.graphics.Rect
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
@@ -155,7 +154,7 @@ class HookerAccessibilityService : AccessibilityService() {
         latestDump = null
         chatGptCaptureMode = if (lastMessageOnly) ChatGptCaptureMode.LAST_MESSAGE else ChatGptCaptureMode.TREE
         chatGptCaptureDeadline = SystemClock.elapsedRealtime() + 60_000L
-        latestChatGptCaptureStatus = "ARMED_WAITING_FOR_FOCUSED_COMPOSER"
+        latestChatGptCaptureStatus = "ARMED_WAITING_FOR_COMPOSER_OR_CONTEXT_INDICATOR"
         DiagnosticLogger.i(TAG, "ChatGPT diagnostic armed for package=" + packageName + "; polling every 500ms for up to 60s")
         mainHandler.post(chatGptCapturePoll)
         return true
@@ -172,19 +171,25 @@ class HookerAccessibilityService : AccessibilityService() {
 
         if (SystemClock.elapsedRealtime() >= chatGptCaptureDeadline) {
             chatGptCaptureMode = null
-            latestChatGptCaptureStatus = "FAILED_TIMEOUT_WAITING_FOR_FOCUSED_COMPOSER"
-            DiagnosticLogger.w(TAG, "ChatGPT diagnostic polling timed out; no focused visible editable node was found")
+            latestChatGptCaptureStatus = "FAILED_TIMEOUT_WAITING_FOR_COMPOSER_OR_CONTEXT_INDICATOR"
+            DiagnosticLogger.w(TAG, "ChatGPT diagnostic polling timed out; no visible context-limit indicator or focused editable composer was found")
             Toast.makeText(this, "Hooker: ChatGPT capture timed out", Toast.LENGTH_LONG).show()
             return
         }
 
         var capturedRoot: AccessibilityNodeInfo? = null
+        var scanResult: ContextLimitIndicatorScanner.Result? = null
         val root = rootInActiveWindow
         try {
-            if (root?.packageName?.toString() == packageName &&
-                containsFocusedVisibleEditableNode(root, 0, intArrayOf(1_500))
-            ) {
-                capturedRoot = AccessibilityNodeInfo.obtain(root)
+            if (root?.packageName?.toString() == packageName) {
+                scanResult = ContextLimitIndicatorScanner.scan(root)
+                // Capture either when the composer is focused/visible, or when a known
+                // context-limit banner is visible. The latter works even with no focus.
+                if (scanResult?.hasFocusedVisibleEditable == true ||
+                    scanResult?.hasIndicator == true
+                ) {
+                    capturedRoot = AccessibilityNodeInfo.obtain(root)
+                }
             }
         } finally {
             root?.recycle()
@@ -192,10 +197,11 @@ class HookerAccessibilityService : AccessibilityService() {
 
         if (capturedRoot != null) {
             try {
-                // Context-limit scanning is diagnostic metadata only. It must never
-                // trigger capture before the composer is visibly focused.
-                val contextScan = ContextLimitIndicatorScanner.scan(capturedRoot)
-                val dump = if (mode == ChatGptCaptureMode.LAST_MESSAGE) {
+                val contextScan = scanResult
+                val contextLimitDetected = contextScan?.hasIndicator == true
+                // A context-limit capture is structural only. Do not collect chat text
+                // from LastMessageDumper when the reason for capture is a warning banner.
+                val dump = if (mode == ChatGptCaptureMode.LAST_MESSAGE && !contextLimitDetected) {
                     LastMessageDumper.dump(packageName, capturedRoot, packageName, "chat_message_list")
                         ?: buildString {
                             appendLine("CHATGPT_MESSAGE_LIST_NOT_FOUND")
@@ -206,17 +212,24 @@ class HookerAccessibilityService : AccessibilityService() {
                 } else {
                     AccessibilityTreeDumper.dump(packageName, capturedRoot)
                 }
-                val contextReport = contextScan.report
+                val contextReport = contextScan?.report ?: "CONTEXT_LIMIT_SCAN unavailable"
                 latestDump = dump + "\n\n" + contextReport
                 latestChatGptCaptureStatus = when {
-                    contextScan.hasIndicator -> "CAPTURED_CONTEXT_LIMIT_INDICATOR"
+                    contextLimitDetected -> "CAPTURED_CONTEXT_LIMIT_INDICATOR"
+                    contextScan?.truncated == true -> "CAPTURED_SCAN_TRUNCATED"
                     mode == ChatGptCaptureMode.LAST_MESSAGE &&
                         dump.startsWith("CHATGPT_MESSAGE_LIST_NOT_FOUND") ->
                         "CAPTURED_TREE_MESSAGE_CONTAINER_UNKNOWN"
                     else -> "CAPTURED"
                 }
                 chatGptCaptureMode = null
-                DiagnosticLogger.i(TAG, "ChatGPT diagnostic captured; mode=" + mode + "; chars=" + dump.length)
+                DiagnosticLogger.i(
+                    TAG,
+                    "ChatGPT diagnostic captured; mode=" + mode +
+                        "; contextLimit=" + contextLimitDetected +
+                        "; scanTruncated=" + (contextScan?.truncated == true) +
+                        "; chars=" + dump.length
+                )
                 Toast.makeText(this, "Hooker: ChatGPT diagnostic captured", Toast.LENGTH_LONG).show()
                 return
             } finally {
@@ -225,33 +238,6 @@ class HookerAccessibilityService : AccessibilityService() {
         }
 
         mainHandler.postDelayed(chatGptCapturePoll, 500L)
-    }
-
-    private fun containsFocusedVisibleEditableNode(
-        node: AccessibilityNodeInfo,
-        depth: Int,
-        budget: IntArray
-    ): Boolean {
-        if (depth > 30 || budget[0]-- <= 0) return false
-
-        val className = node.className?.toString().orEmpty()
-        val editable = node.isEditable || className.endsWith("EditText")
-        if (editable && node.isVisibleToUser && node.isFocused) {
-            val bounds = Rect()
-            node.getBoundsInScreen(bounds)
-            if (bounds.width() > 0 && bounds.height() > 0) return true
-        }
-
-        for (index in 0 until node.childCount) {
-            if (budget[0] <= 0) return false
-            val child = node.getChild(index) ?: continue
-            try {
-                if (containsFocusedVisibleEditableNode(child, depth + 1, budget)) return true
-            } finally {
-                child.recycle()
-            }
-        }
-        return false
     }
 
     private fun startDeepSeekTestInternal(): Boolean {
