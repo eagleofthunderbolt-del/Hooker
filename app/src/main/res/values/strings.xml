@@ -1,4 +1,4 @@
 <resources>
     <string name="app_name">Hooker</string>
-    <string name="accessibility_service_description">Captures filtered accessibility structure for diagnostics only. Does not access node text; non-allowlisted descriptions are redacted.</string>
+    <string name="accessibility_service_description">Reads the active DeepSeek composer to perform a user-triggered fixed-payload send test. Diagnostic captures remain structurally filtered and redact non-allowlisted descriptions.</string>
 </resources>
