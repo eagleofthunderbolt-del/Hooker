@@ -74,7 +74,7 @@ class MainActivity : Activity() {
             text = "Arm Dump Tree"
             setOnClickListener {
                 refreshTargets()
-                HookerAccessibilityService.configureTargetPackages(detectedTargets)
+                HookerAccessibilityService.configureTargetPackages(detectedTargets, detectedChatGptPackage)
                 if (HookerAccessibilityService.armTreeDump()) {
                     displayedDump = null
                     status.text = "Dump armed. Switch to ChatGPT or DeepSeek. The next accessibility update from a detected app will be captured once."
@@ -87,7 +87,7 @@ class MainActivity : Activity() {
             text = "Dump Last Message"
             setOnClickListener {
                 refreshTargets()
-                HookerAccessibilityService.configureTargetPackages(detectedTargets)
+                HookerAccessibilityService.configureTargetPackages(detectedTargets, detectedChatGptPackage)
                 if (HookerAccessibilityService.armLastMessageDump()) {
                     displayedDump = null
                     status.text = "Last-message dump armed. Switch to DeepSeek; only text inside the last three chat_message_list children will be captured."
@@ -282,6 +282,6 @@ class MainActivity : Activity() {
             "Detected target applications:\n" +
                 found.entries.joinToString("\n") { (pkg, label) -> "$label ($pkg)" }
         }
-        HookerAccessibilityService.configureTargetPackages(detectedTargets)
+        HookerAccessibilityService.configureTargetPackages(detectedTargets, detectedChatGptPackage)
     }
 }
