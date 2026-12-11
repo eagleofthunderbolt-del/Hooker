@@ -815,4 +815,9 @@ internal class TransferEngine(
     fun cancel() {
         if (isRunning) finish("FAILED_CANCELLED")
     }
+
+    fun shutdown() {
+        cancel()
+        timeoutExecutor.shutdownNow()
+    }
 }
