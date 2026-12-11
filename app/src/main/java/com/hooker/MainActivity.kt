@@ -1,14 +1,17 @@
 package com.hooker
 
 import android.app.Activity
+import android.app.AlertDialog
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Intent
 import android.content.pm.ResolveInfo
+import android.graphics.Typeface
 import android.os.Bundle
 import android.provider.Settings
 import android.widget.Button
 import android.widget.LinearLayout
+import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
 import java.io.File
@@ -22,7 +25,7 @@ class MainActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         status = TextView(this).apply {
-            text = "Read-only diagnostic mode. Raw chat text is not accessed or stored."
+            text = "Diagnostic mode. The test button sends a fixed test message to DeepSeek."
         }
         packages = TextView(this)
 
@@ -32,6 +35,23 @@ class MainActivity : Activity() {
                 startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
             }
         }
+        val testSend = Button(this).apply {
+            text = "Test DeepSeek Send"
+            setOnClickListener {
+                if (HookerAccessibilityService.startDeepSeekTest()) {
+                    status.text = "Transfer running. DeepSeek is being opened."
+                } else {
+                    status.text = HookerAccessibilityService.latestTransferStatus
+                        ?: "FAILED_SERVICE_DISCONNECTED"
+                    Toast.makeText(this@MainActivity, status.text, Toast.LENGTH_LONG).show()
+                }
+            }
+        }
+        val diagnostics = Button(this).apply {
+            text = "View Diagnostics"
+            setOnClickListener { showDiagnostics() }
+        }
+
         val dump = Button(this).apply {
             text = "Arm Dump Tree"
             setOnClickListener {
@@ -42,6 +62,19 @@ class MainActivity : Activity() {
                     status.text = "Dump armed. Switch to ChatGPT or DeepSeek. The next accessibility update from a detected app will be captured once."
                 } else {
                     status.text = "No detected target app or Accessibility Service disconnected. Refresh and enable Hooker in Accessibility settings."
+                }
+            }
+        }
+        val dumpLastMessage = Button(this).apply {
+            text = "Dump Last Message"
+            setOnClickListener {
+                refreshTargets()
+                HookerAccessibilityService.configureTargetPackages(detectedTargets)
+                if (HookerAccessibilityService.armLastMessageDump()) {
+                    displayedDump = null
+                    status.text = "Last-message dump armed. Switch to DeepSeek; only text inside the last three chat_message_list children will be captured."
+                } else {
+                    status.text = "Could not arm extraction. Confirm DeepSeek is installed and Hooker's Accessibility Service is enabled."
                 }
             }
         }
@@ -62,12 +95,15 @@ class MainActivity : Activity() {
             orientation = LinearLayout.VERTICAL
             setPadding(32, 48, 32, 32)
             addView(TextView(this@MainActivity).apply {
-                text = "Hooker diagnostics"
+                text = "Hooker"
                 textSize = 24f
             })
             addView(packages)
             addView(settings)
+            addView(testSend)
+            addView(diagnostics)
             addView(dump)
+            addView(dumpLastMessage)
             addView(copy)
             addView(save)
             addView(refresh)
@@ -79,6 +115,9 @@ class MainActivity : Activity() {
 
     override fun onResume() {
         super.onResume()
+        HookerAccessibilityService.latestTransferStatus?.let { result ->
+            if (result != "RUNNING") status.text = "DeepSeek test: $result"
+        }
         val currentDump = HookerAccessibilityService.latestDump
         if (currentDump != null && currentDump !== displayedDump) {
             displayedDump = currentDump
@@ -86,10 +125,44 @@ class MainActivity : Activity() {
         }
     }
 
+    private fun showDiagnostics() {
+        val logText = TextView(this).apply {
+            text = DiagnosticLogger.snapshot()
+            textSize = 12f
+            typeface = Typeface.MONOSPACE
+            setTextIsSelectable(true)
+            setPadding(24, 16, 24, 16)
+        }
+        val scroll = ScrollView(this).apply {
+            isFillViewport = true
+            addView(
+                logText,
+                android.view.ViewGroup.LayoutParams(
+                    android.view.ViewGroup.LayoutParams.MATCH_PARENT,
+                    android.view.ViewGroup.LayoutParams.WRAP_CONTENT
+                )
+            )
+        }
+        AlertDialog.Builder(this)
+            .setTitle("Diagnostics (last 160 entries)")
+            .setView(scroll)
+            .setPositiveButton("Copy Logs") { _, _ -> copyLogs() }
+            .setNegativeButton("Close", null)
+            .show()
+    }
+
+    private fun copyLogs() {
+        val logs = DiagnosticLogger.snapshot()
+        val clipboard = getSystemService(CLIPBOARD_SERVICE) as ClipboardManager
+        clipboard.setPrimaryClip(ClipData.newPlainText("HookerDiagnostics", logs))
+        status.text = "Diagnostic logs copied to clipboard."
+        Toast.makeText(this, "Hooker logs copied", Toast.LENGTH_SHORT).show()
+    }
+
     private fun copyDump() {
         val dump = HookerAccessibilityService.latestDump
         if (dump.isNullOrEmpty()) {
-            status.text = "No dump available. Arm a capture and switch to ChatGPT or DeepSeek first."
+            status.text = "No dump available. Use Arm Dump Tree or Dump Last Message, then switch to the target app."
             return
         }
         val clipboard = getSystemService(CLIPBOARD_SERVICE) as ClipboardManager

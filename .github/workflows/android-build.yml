@@ -2,7 +2,7 @@ name: Android build
 
 on:
   push:
-    branches: [main]
+    branches: [main, feature/hooker-dest-001]
   pull_request:
     branches: [main]
   workflow_dispatch:
@@ -31,8 +31,11 @@ jobs:
       - name: Generate Gradle wrapper
         run: gradle wrapper --gradle-version 8.9
 
+      - name: Verify committed debug signing key
+        run: keytool -list -keystore app/debug.keystore -storepass android -alias androiddebugkey
+
       - name: Build debug APK
-        run: ./gradlew assembleDebug
+        run: ./gradlew assembleDebug -PversionCode=${{ github.run_number }}
 
       - name: Upload debug APK
         if: success()
