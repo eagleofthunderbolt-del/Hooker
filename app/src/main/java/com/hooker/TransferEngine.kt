@@ -273,7 +273,11 @@ internal class TransferEngine(
         }
 
         val x = bounds.centerX().toFloat()
-        val y = bounds.centerY().toFloat()
+        val y = if (targetId == "chat_input_bar") {
+            (bounds.top + minOf(40, bounds.height() / 4)).toFloat()
+        } else {
+            bounds.centerY().toFloat()
+        }
         val path = Path().apply { moveTo(x, y) }
         val gesture = GestureDescription.Builder()
             .addStroke(GestureDescription.StrokeDescription(path, 0L, 50L))
