@@ -214,7 +214,7 @@ class HookerAccessibilityService : AccessibilityService() {
                     val result = ChatGptSafetyGate.evaluate(root)
                     finishSafetyGateTest(
                         result.status.name + ":" + result.reason +
-                            ";scrollableContainers=" + result.scrollableContainerCount +
+                            ";messageListBounds=" + (result.messageListBounds?.flattenToString() ?: "none") +
                             ";outsideIndicators=" + result.outsideIndicatorCount
                     )
                     return
