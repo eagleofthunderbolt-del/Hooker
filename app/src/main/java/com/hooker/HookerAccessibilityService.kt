@@ -1,7 +1,6 @@
 package com.hooker
 
 import android.accessibilityservice.AccessibilityService
-import android.util.Log
 import android.view.accessibility.AccessibilityEvent
 import android.widget.Toast
 
@@ -43,17 +42,17 @@ class HookerAccessibilityService : AccessibilityService() {
     override fun onServiceConnected() {
         super.onServiceConnected()
         activeService = this
-        Log.i(TAG, "Accessibility service connected")
+        DiagnosticLogger.i(TAG, "Accessibility service connected")
     }
 
     private fun armDump(): Boolean {
         if (targetPackages.isEmpty()) {
-            Log.w(TAG, "No installed ChatGPT/DeepSeek launcher packages detected")
+            DiagnosticLogger.w(TAG, "No installed ChatGPT/DeepSeek launcher packages detected")
             return false
         }
         latestDump = null
         dumpArmed = true
-        Log.i(TAG, "Tree dump armed. Target packages=$targetPackages.")
+        DiagnosticLogger.i(TAG, "Tree dump armed. Target packages=$targetPackages.")
         return true
     }
 
@@ -65,7 +64,7 @@ class HookerAccessibilityService : AccessibilityService() {
         latestTransferStatus = "RUNNING"
         val engine = TransferEngine(this) { result ->
             latestTransferStatus = result
-            Log.i(TAG, "DeepSeek transfer result=$result")
+            DiagnosticLogger.i(TAG, "DeepSeek transfer result=$result")
             Toast.makeText(this, "Hooker: $result", Toast.LENGTH_LONG).show()
             transferEngine = null
         }
@@ -103,12 +102,12 @@ class HookerAccessibilityService : AccessibilityService() {
         } finally {
             root?.recycle()
         }
-        Log.i(TAG, "Diagnostic tree captured; chars=${latestDump?.length ?: 0}")
+        DiagnosticLogger.i(TAG, "Diagnostic tree captured; chars=${latestDump?.length ?: 0}")
     }
 
     override fun onInterrupt() {
         transferEngine?.cancel()
-        Log.w(TAG, "Accessibility service interrupted")
+        DiagnosticLogger.w(TAG, "Accessibility service interrupted")
     }
 
     override fun onDestroy() {
