@@ -4,22 +4,40 @@ import android.graphics.Rect
 import android.view.accessibility.AccessibilityNodeInfo
 import java.util.Locale
 
-/** Searches only for known context-limit phrases; arbitrary conversation text is never copied. */
+/**
+ * Diagnostic-only, bounded scan for known context-limit UI phrases and an active composer.
+ * Node text is inspected only in memory for exact indicator matching; arbitrary text is
+ * never retained, logged, or copied into the report.
+ */
 internal object ContextLimitIndicatorScanner {
     private val indicators = listOf("Continue in a new chat", "Message too long", "Context limit")
+    private const val MAX_NODES = 3_000
+    private const val MAX_DEPTH = 40
 
-    data class Result(val hasIndicator: Boolean, val report: String)
+    data class Result(
+        val hasIndicator: Boolean,
+        val hasFocusedVisibleEditable: Boolean,
+        val truncated: Boolean,
+        val report: String
+    )
 
     fun scan(root: AccessibilityNodeInfo?): Result {
-        if (root == null) return Result(false, "CONTEXT_LIMIT_SCAN root=null")
+        if (root == null) {
+            return Result(false, false, false, "CONTEXT_LIMIT_SCAN root=null")
+        }
+
         val found = linkedSetOf<String>()
         val metadata = mutableListOf<String>()
-        val budget = intArrayOf(5_000)
-        visit(root, 0, budget, found, metadata)
+        val state = booleanArrayOf(false) // focused visible editable node
+        val budget = intArrayOf(MAX_NODES)
+        visit(root, 0, budget, found, metadata, state)
+        val truncated = budget[0] <= 0
+
         val report = buildString {
             appendLine("CONTEXT_LIMIT_SCAN_BEGIN")
-            appendLine("visitedWithinBudget=" + (5_000 - budget[0]))
-            appendLine("truncated=" + (budget[0] <= 0))
+            appendLine("visitedWithinBudget=" + (MAX_NODES - budget[0]))
+            appendLine("truncated=" + truncated)
+            appendLine("focusedVisibleEditable=" + state[0])
             if (found.isEmpty()) appendLine("indicators=none")
             else {
                 appendLine("indicators=" + found.joinToString(" | "))
@@ -27,7 +45,7 @@ internal object ContextLimitIndicatorScanner {
             }
             append("CONTEXT_LIMIT_SCAN_END")
         }
-        return Result(found.isNotEmpty(), report)
+        return Result(found.isNotEmpty(), state[0], truncated, report)
     }
 
     private fun visit(
@@ -35,31 +53,49 @@ internal object ContextLimitIndicatorScanner {
         depth: Int,
         budget: IntArray,
         found: MutableSet<String>,
-        metadata: MutableList<String>
+        metadata: MutableList<String>,
+        state: BooleanArray
     ) {
-        if (depth > 40 || budget[0]-- <= 0) return
-        val text = node.text?.toString()
-        if (!text.isNullOrBlank()) {
-            val normalized = text.lowercase(Locale.ROOT)
-            for (indicator in indicators) {
-                if (normalized.contains(indicator.lowercase(Locale.ROOT)) && found.add(indicator)) {
-                    val bounds = Rect()
-                    node.getBoundsInScreen(bounds)
-                    metadata += "indicatorNode phrase=" + indicator +
-                        " class=" + (node.className ?: "null") +
-                        " viewId=" + (node.viewIdResourceName ?: "null") +
-                        " visible=" + node.isVisibleToUser +
-                        " enabled=" + node.isEnabled +
-                        " bounds=[" + bounds.left + "," + bounds.top + "," +
-                        bounds.right + "," + bounds.bottom + "]"
+        if (depth > MAX_DEPTH || budget[0]-- <= 0) return
+
+        val bounds = Rect()
+        node.getBoundsInScreen(bounds)
+        val hasBounds = bounds.width() > 0 && bounds.height() > 0
+        val className = node.className?.toString().orEmpty()
+        val editable = node.isEditable || className.endsWith("EditText")
+
+        if (editable && node.isVisibleToUser && node.isFocused && hasBounds) {
+            state[0] = true
+        }
+
+        // Only visible, on-screen nodes can qualify as a banner. This avoids matching
+        // stale/off-screen conversation history that happens to mention the same phrase.
+        if (node.isVisibleToUser && hasBounds) {
+            val text = node.text?.toString()
+            if (!text.isNullOrBlank()) {
+                val normalized = text.lowercase(Locale.ROOT)
+                for (indicator in indicators) {
+                    if (normalized.contains(indicator.lowercase(Locale.ROOT)) && found.add(indicator)) {
+                        metadata += "indicatorNode phrase=" + indicator +
+                            " class=" + (node.className ?: "null") +
+                            " viewId=" + (node.viewIdResourceName ?: "null") +
+                            " visible=" + node.isVisibleToUser +
+                            " enabled=" + node.isEnabled +
+                            " bounds=[" + bounds.left + "," + bounds.top + "," +
+                            bounds.right + "," + bounds.bottom + "]"
+                    }
                 }
             }
         }
+
         for (index in 0 until node.childCount) {
             if (budget[0] <= 0) return
             val child = node.getChild(index) ?: continue
-            try { visit(child, depth + 1, budget, found, metadata) }
-            finally { child.recycle() }
+            try {
+                visit(child, depth + 1, budget, found, metadata, state)
+            } finally {
+                child.recycle()
+            }
         }
     }
 }
