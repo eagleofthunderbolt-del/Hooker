@@ -138,9 +138,9 @@ class HookerAccessibilityService : AccessibilityService() {
 
  
     /**
-     * Arms a bounded poll. Capture only after ChatGPT itself is the active window
-     * and a visible, focused editable control is present. A visible EditText alone
-     * is not treated as proof that the keyboard is open.
+     * Arms a bounded poll. Capture when ChatGPT is active and either a visible,
+     * focused editable control or a visible known context-limit indicator is found.
+     * Focus is a composer-activation proxy, not proof that the software keyboard is open.
      */
     private fun armChatGptCaptureInternal(lastMessageOnly: Boolean): Boolean {
         val packageName = configuredChatGptPackage
