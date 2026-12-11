@@ -273,14 +273,26 @@ class MainActivity : Activity() {
             }
         }
         detectedTargets = found.keys
-        detectedChatGptPackage = found.entries.firstOrNull {
+        val chatGptMatches = found.entries.filter {
             it.value.contains("ChatGPT", ignoreCase = true)
-        }?.key
-        packages.text = if (found.isEmpty()) {
-            "No launchable apps named ChatGPT or DeepSeek were detected."
-        } else {
-            "Detected target applications:\n" +
-                found.entries.joinToString("\n") { (pkg, label) -> "$label ($pkg)" }
+        }
+        // Never silently choose between multiple apps with a ChatGPT-like label.
+        detectedChatGptPackage = chatGptMatches.singleOrNull()?.key
+        packages.text = buildString {
+            if (found.isEmpty()) {
+                append("No launchable apps named ChatGPT or DeepSeek were detected.")
+            } else {
+                append("Detected target applications:\\n")
+                append(found.entries.joinToString("\\n") { (pkg, label) -> "$label ($pkg)" })
+            }
+            append("\\nChatGPT diagnostic target: ")
+            append(
+                when (chatGptMatches.size) {
+                    0 -> "not detected"
+                    1 -> chatGptMatches.single().key
+                    else -> "ambiguous (" + chatGptMatches.size + " matching launchable apps); capture disabled"
+                }
+            )
         }
         HookerAccessibilityService.configureTargetPackages(detectedTargets, detectedChatGptPackage)
     }
