@@ -157,7 +157,7 @@ class MainActivity : Activity() {
                 refreshTargets()
                 HookerAccessibilityService.configureTargetPackages(detectedTargets, detectedChatGptPackage)
                 if (HookerAccessibilityService.armChatGptSafetyGateTest()) {
-                    status.text = "Safety test armed. Switch to the already-open ChatGPT conversation. Hooker waits for a stable ChatGPT window, runs a read-only structural check, and performs no composer or Send actions."
+                    status.text = "Launching ChatGPT. Hooker waits for its foreground window-change event, then runs a read-only structural check. No composer or Send actions are performed."
                 } else {
                     status.text = HookerAccessibilityService.latestChatGptSafetyGateStatus
                         ?: "FAILED_SERVICE_DISCONNECTED"
