@@ -26,12 +26,7 @@ No overlay, click automation, text insertion, app launching, or message submissi
 
 ### Package checks
 
-The build checks these package IDs at runtime:
-
-- ChatGPT: `com.openai.chatgpt`
-- Gemini: `com.google.android.apps.bard`
-
-The second identifier is retained only as a candidate for runtime verification, not treated as proof that Gemini is installed. If it is not visible/installed, the UI reports that fact. The installed package must be established from the tablet's runtime result before writing app-specific selectors.
+Hooker queries launchable apps and matches their displayed application labels against "ChatGPT" and "Gemini". It reports the actual package IDs discovered on the tablet and passes those IDs to the diagnostic service. No package ID is assumed to be current or installed.
 
 ### Reading Logcat
 
