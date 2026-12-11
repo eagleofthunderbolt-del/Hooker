@@ -156,7 +156,12 @@ class HookerAccessibilityService : AccessibilityService() {
         chatGptCaptureDeadline = SystemClock.elapsedRealtime() + 60_000L
         latestChatGptCaptureStatus = "ARMED_WAITING_FOR_COMPOSER_OR_CONTEXT_INDICATOR"
         DiagnosticLogger.i(TAG, "ChatGPT diagnostic armed for package=" + packageName + "; polling every 500ms for up to 60s")
-        mainHandler.post(chatGptCapturePoll)
+        if (!mainHandler.post(chatGptCapturePoll)) {
+            chatGptCaptureMode = null
+            latestChatGptCaptureStatus = "FAILED_POLL_SCHEDULING"
+            DiagnosticLogger.e(TAG, "ChatGPT diagnostic poll could not be scheduled")
+            return false
+        }
         return true
     }
 
@@ -237,7 +242,11 @@ class HookerAccessibilityService : AccessibilityService() {
             }
         }
 
-        mainHandler.postDelayed(chatGptCapturePoll, 500L)
+        if (!mainHandler.postDelayed(chatGptCapturePoll, 500L)) {
+            chatGptCaptureMode = null
+            latestChatGptCaptureStatus = "FAILED_POLL_SCHEDULING"
+            DiagnosticLogger.e(TAG, "Next ChatGPT diagnostic poll could not be scheduled")
+        }
     }
 
     private fun startDeepSeekTestInternal(): Boolean {
@@ -375,8 +384,10 @@ class HookerAccessibilityService : AccessibilityService() {
     }
 
     override fun onInterrupt() {
+        chatGptCaptureMode = null
+        mainHandler.removeCallbacks(chatGptCapturePoll)
         transferEngine?.cancel()
-        DiagnosticLogger.w(TAG, "Accessibility service interrupted")
+        DiagnosticLogger.w(TAG, "Accessibility service interrupted; pending ChatGPT diagnostic capture cancelled")
     }
 
     override fun onDestroy() {
