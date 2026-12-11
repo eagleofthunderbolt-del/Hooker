@@ -64,8 +64,16 @@ internal object ChatGptSafetyGate {
             if (state.incomplete) {
                 return Result(Status.FAILED_SAFETY_CHECK, "TREE_TRAVERSAL_INCOMPLETE")
             }
-            if (state.scrollableContainerCount == 0) {
-                return Result(Status.FAILED_SAFETY_CHECK, "MESSAGE_LIST_CONTAINER_NOT_IDENTIFIED")
+            if (state.scrollableContainerCount != 1) {
+                return Result(
+                    Status.FAILED_SAFETY_CHECK,
+                    if (state.scrollableContainerCount == 0) {
+                        "MESSAGE_LIST_CONTAINER_NOT_IDENTIFIED"
+                    } else {
+                        "AMBIGUOUS_SCROLLABLE_CONTAINER"
+                    },
+                    scrollableContainerCount = state.scrollableContainerCount
+                )
             }
             if (composers.size != 1) {
                 return Result(
@@ -142,15 +150,14 @@ internal object ChatGptSafetyGate {
         }
         budget[0]--
 
-        val scrollableHere = node.isScrollable
-        if (scrollableHere && node.isVisibleToUser) {
-            state.scrollableContainerCount++
-        }
-        val insideScrollable = insideScrollableSubtree || scrollableHere
-
         val className = node.className?.toString().orEmpty()
         val bounds = Rect().also(node::getBoundsInScreen)
         val visible = node.isVisibleToUser && !bounds.isEmpty
+        val scrollableHere = node.isScrollable && visible
+        if (scrollableHere) {
+            state.scrollableContainerCount++
+        }
+        val insideScrollable = insideScrollableSubtree || scrollableHere
 
         if (visible && className == "android.widget.EditText") {
             composers += AccessibilityNodeInfo.obtain(node)
