@@ -12,6 +12,10 @@ class HookerAccessibilityService : AccessibilityService() {
         @Volatile private var activeService: HookerAccessibilityService? = null
         @Volatile private var targetPackages: Set<String> = emptySet()
 
+        @Volatile
+        var latestDump: String? = null
+            private set
+
         fun configureTargetPackages(packages: Set<String>) {
             targetPackages = packages.toSet()
         }
@@ -33,6 +37,7 @@ class HookerAccessibilityService : AccessibilityService() {
             Log.w(TAG, "No installed ChatGPT/DeepSeek launcher packages detected")
             return false
         }
+        latestDump = null
         dumpArmed = true
         Log.i(TAG, "Tree dump armed. Target packages=$targetPackages. Switch to ChatGPT or DeepSeek.")
         return true
@@ -47,7 +52,8 @@ class HookerAccessibilityService : AccessibilityService() {
 
         dumpArmed = false
         Log.i(TAG, "Capturing read-only tree package=$packageName event=${event.eventType}")
-        AccessibilityTreeDumper.dump(packageName, rootInActiveWindow)
+        latestDump = AccessibilityTreeDumper.dump(packageName, rootInActiveWindow)
+        Log.i(TAG, "Diagnostic tree captured in memory; chars=${latestDump?.length ?: 0}")
     }
 
     override fun onInterrupt() {
