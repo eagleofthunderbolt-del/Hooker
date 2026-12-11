@@ -39,6 +39,7 @@ jobs:
           path: ~/.android/debug.keystore
           key: hooker-debug-signing-key-v1
 
+      # Generate the first key once; subsequent builds restore the cached key above.
       - name: Ensure persistent Android debug signing key
         run: |
           mkdir -p "$HOME/.android"
