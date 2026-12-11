@@ -325,8 +325,8 @@ internal object ChatGptSafetyGate {
             }.thenByDescending { it.second.centerY() }
         )
 
-        for ((child, _) in orderedChildren) {
-            try {
+        try {
+            for ((child, _) in orderedChildren) {
                 if (budget[0] <= 0) {
                     state.incomplete = true
                     if (state.exhaustedBy == "NONE") state.exhaustedBy = "NODES"
@@ -336,8 +336,12 @@ internal object ChatGptSafetyGate {
                     child, depth + 1, window, composers, editTextBounds, indicatorsFound,
                     scrollableNodes, diagnostics, budget, state
                 )
-            } finally {
-                child.recycle()
+            }
+        } finally {
+            // Every obtained child is owned by this frame, including siblings
+            // not visited after a fail-closed budget/depth condition.
+            children.forEach { (child, _) ->
+                try { child.recycle() } catch (_: Exception) { }
             }
         }
     }
