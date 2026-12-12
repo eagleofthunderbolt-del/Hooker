@@ -40,7 +40,10 @@ internal class ChatGptInsertionDiagnostic(
         val composer: AccessibilityNodeInfo?,
         val sendLabelCount: Int,
         val visitedNodes: Int,
-        val incomplete: Boolean
+        val incomplete: Boolean,
+        val maxDepthReached: Int,
+        val incompleteReason: String,
+        val maxChildIndexReached: Int
     )
 
     private val handler = Handler(Looper.getMainLooper())
@@ -268,7 +271,10 @@ internal class ChatGptInsertionDiagnostic(
             TAG,
             "ChatGPT $phase verification deadline expired; composerCount=" + scan.composerCount +
                 "; traversalIncomplete=" + scan.incomplete +
-                "; visitedNodes=" + scan.visitedNodes
+                "; incompleteReason=" + scan.incompleteReason +
+                "; visitedNodes=" + scan.visitedNodes +
+                "; maxDepthReached=" + scan.maxDepthReached +
+                "; maxChildIndexReached=" + scan.maxChildIndexReached
         )
         finish(failureResult)
     }
@@ -276,7 +282,9 @@ internal class ChatGptInsertionDiagnostic(
     /** Complete bounded traversal. Incomplete scans never authorize text actions. */
     private fun scan(root: AccessibilityNodeInfo): Scan {
         val windowBounds = Rect().also(root::getBoundsInScreen)
-        if (windowBounds.isEmpty) return Scan(0, null, 0, 0, true)
+        if (windowBounds.isEmpty) {
+            return Scan(0, null, 0, 0, true, 0, "WINDOW_BOUNDS_UNAVAILABLE", -1)
+        }
         val composerTopThreshold = windowBounds.top + windowBounds.height() * MIN_COMPOSER_TOP_FRACTION
         val queue = ArrayDeque<Entry>()
         queue.addLast(Entry(AccessibilityNodeInfo.obtain(root), 0))
@@ -285,16 +293,26 @@ internal class ChatGptInsertionDiagnostic(
         var sendCount = 0
         var composer: AccessibilityNodeInfo? = null
         var incomplete = false
+        var incompleteReason = "NONE"
+        var maxDepthReached = 0
+        var maxChildIndexReached = -1
         try {
             while (queue.isNotEmpty()) {
                 val entry = queue.removeFirst()
                 val node = entry.node
                 try {
                     visited++
-                    if (visited > MAX_NODES || entry.depth > MAX_DEPTH) {
+                    if (visited > MAX_NODES) {
                         incomplete = true
+                        incompleteReason = "NODE_BUDGET"
                         break
                     }
+                    if (entry.depth > MAX_DEPTH) {
+                        incomplete = true
+                        incompleteReason = "DEPTH_LIMIT"
+                        break
+                    }
+                    maxDepthReached = maxOf(maxDepthReached, entry.depth)
                     val nodeBounds = Rect().also(node::getBoundsInScreen)
                     val plausibleComposerBounds = !nodeBounds.isEmpty &&
                         nodeBounds.top >= composerTopThreshold &&
@@ -312,9 +330,24 @@ internal class ChatGptInsertionDiagnostic(
                     if (node.contentDescription?.toString() == SEND_LABEL) sendCount++
                     val count = node.childCount
                     for (index in 0 until count) {
-                        if (visited + queue.size >= MAX_NODES) { incomplete = true; break }
-                        val child = try { node.getChild(index) } catch (_: Exception) { null }
-                        if (child == null) { incomplete = true; break }
+                        maxChildIndexReached = maxOf(maxChildIndexReached, index)
+                        if (visited + queue.size >= MAX_NODES) {
+                            incomplete = true
+                            incompleteReason = "NODE_BUDGET"
+                            break
+                        }
+                        val child = try {
+                            node.getChild(index)
+                        } catch (_: Exception) {
+                            incomplete = true
+                            incompleteReason = "EXCEPTION"
+                            break
+                        }
+                        if (child == null) {
+                            incomplete = true
+                            incompleteReason = "CHILD_UNAVAILABLE"
+                            break
+                        }
                         queue.addLast(Entry(child, entry.depth + 1))
                     }
                     if (incomplete) break
@@ -324,6 +357,7 @@ internal class ChatGptInsertionDiagnostic(
             }
         } catch (_: Exception) {
             incomplete = true
+            incompleteReason = "EXCEPTION"
         } finally {
             while (queue.isNotEmpty()) {
                 try { queue.removeFirst().node.recycle() } catch (_: Exception) { }
@@ -333,7 +367,16 @@ internal class ChatGptInsertionDiagnostic(
             composer?.recycle()
             composer = null
         }
-        return Scan(composerCount, composer, sendCount, visited, incomplete)
+        return Scan(
+            composerCount,
+            composer,
+            sendCount,
+            visited,
+            incomplete,
+            maxDepthReached,
+            incompleteReason,
+            maxChildIndexReached
+        )
     }
 
     private fun finish(result: String) {
