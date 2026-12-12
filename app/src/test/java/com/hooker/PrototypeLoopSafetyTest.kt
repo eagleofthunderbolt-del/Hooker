@@ -24,21 +24,21 @@ class PrototypeLoopSafetyTest {
     }
 
     @Test fun generationMustBeObservedBeforeAbsenceCanMeanComplete() {
-        val gate = GenerationCompletionGate(requiredAbsentPolls = 3)
+        val gate = GenerationCompletionGate(requiredIdlePolls = 3)
         assertEquals(GenerationCompletionGate.State.WAITING_FOR_GENERATION, gate.observe(GenerationObservation.IDLE_CONFIRMED))
         assertEquals(GenerationCompletionGate.State.GENERATING, gate.observe(GenerationObservation.GENERATING_CONFIRMED))
-        assertEquals(GenerationCompletionGate.State.SETTLING, gate.observe(false))
-        assertEquals(GenerationCompletionGate.State.SETTLING, gate.observe(false))
-        assertEquals(GenerationCompletionGate.State.COMPLETE, gate.observe(false))
+        assertEquals(GenerationCompletionGate.State.SETTLING, gate.observe(GenerationObservation.IDLE_CONFIRMED))
+        assertEquals(GenerationCompletionGate.State.SETTLING, gate.observe(GenerationObservation.IDLE_CONFIRMED))
+        assertEquals(GenerationCompletionGate.State.COMPLETE, gate.observe(GenerationObservation.IDLE_CONFIRMED))
     }
 
     @Test fun reappearingStopControlResetsTheAbsenceStreak() {
-        val gate = GenerationCompletionGate(requiredAbsentPolls = 2)
-        gate.observe(true)
-        assertEquals(GenerationCompletionGate.State.SETTLING, gate.observe(false))
-        assertEquals(GenerationCompletionGate.State.GENERATING, gate.observe(true))
-        assertEquals(GenerationCompletionGate.State.SETTLING, gate.observe(false))
-        assertEquals(GenerationCompletionGate.State.COMPLETE, gate.observe(false))
+        val gate = GenerationCompletionGate(requiredIdlePolls = 2)
+        gate.observe(GenerationObservation.GENERATING_CONFIRMED)
+        assertEquals(GenerationCompletionGate.State.SETTLING, gate.observe(GenerationObservation.IDLE_CONFIRMED))
+        assertEquals(GenerationCompletionGate.State.GENERATING, gate.observe(GenerationObservation.GENERATING_CONFIRMED))
+        assertEquals(GenerationCompletionGate.State.SETTLING, gate.observe(GenerationObservation.IDLE_CONFIRMED))
+        assertEquals(GenerationCompletionGate.State.COMPLETE, gate.observe(GenerationObservation.IDLE_CONFIRMED))
     }
 
 
@@ -83,6 +83,104 @@ class PrototypeLoopSafetyTest {
             GenerationObservation.IDLE_CONFIRMED,
             GenerationStateObserver.classify(GenerationControlCounts(0, 1, 0))
         )
+    }
+
+    @Test fun contextLimitScanMustBeCompleteAndIndicatorFree() {
+        assertTrue(
+            ContextLimitIndicatorScanner.Result(
+                hasIndicator = false,
+                hasFocusedVisibleEditable = true,
+                truncated = false,
+                report = "complete"
+            ).safeToProceed
+        )
+        assertFalse(
+            ContextLimitIndicatorScanner.Result(
+                hasIndicator = true,
+                hasFocusedVisibleEditable = true,
+                truncated = false,
+                report = "indicator"
+            ).safeToProceed
+        )
+        assertFalse(
+            ContextLimitIndicatorScanner.Result(
+                hasIndicator = false,
+                hasFocusedVisibleEditable = true,
+                truncated = true,
+                report = "truncated"
+            ).safeToProceed
+        )
+        assertFalse(
+            ContextLimitIndicatorScanner.Result(
+                hasIndicator = false,
+                hasFocusedVisibleEditable = false,
+                truncated = true,
+                report = "missing root"
+            ).safeToProceed
+        )
+    }
+
+    @Test fun exactPayloadVisibilityAloneCannotAuthorizeNextHop() {
+        val evidence = UiAcceptanceEvidence(
+            composerEmpty = true,
+            newOutgoingMessageObserved = false,
+            exactPayloadVisible = true
+        )
+        assertFalse(evidence.isPositive)
+    }
+
+    @Test fun explicitlyAuthorizedGeometricEvidenceCanQualifyWithoutBecomingSemantic() {
+        val window = AdapterWindow(
+            packageName = "com.openai.chatgpt",
+            windowId = 12,
+            left = 0,
+            top = 0,
+            right = 1200,
+            bottom = 900
+        )
+        val candidate = ExtractedMessage(
+            text = "candidate",
+            sourceWindow = window,
+            roleEvidence = RoleEvidence.GEOMETRIC_EXPERIMENTAL
+        )
+        assertFalse(candidate.roleVerified)
+        assertTrue(candidate.eligibleForTransfer)
+    }
+
+    @Test fun unknownRoleEvidenceStillFailsClosed() {
+        val window = AdapterWindow(
+            packageName = "com.deepseek.chat",
+            windowId = 14,
+            left = 0,
+            top = 0,
+            right = 1200,
+            bottom = 900
+        )
+        val candidate = ExtractedMessage(
+            text = "candidate",
+            sourceWindow = window,
+            roleEvidence = RoleEvidence.UNKNOWN
+        )
+        assertFalse(candidate.roleVerified)
+        assertFalse(candidate.eligibleForTransfer)
+    }
+
+    @Test fun semanticEvidenceIsTheOnlyRoleVerifiedState() {
+        val window = AdapterWindow(
+            packageName = "com.deepseek.chat",
+            windowId = 13,
+            left = 0,
+            top = 0,
+            right = 1200,
+            bottom = 900
+        )
+        val candidate = ExtractedMessage(
+            text = "candidate",
+            sourceWindow = window,
+            roleEvidence = RoleEvidence.SEMANTIC
+        )
+        assertTrue(candidate.roleVerified)
+        assertTrue(candidate.eligibleForTransfer)
     }
 
     @Test fun cancellationDoesNotInterruptAnActiveMutation() {

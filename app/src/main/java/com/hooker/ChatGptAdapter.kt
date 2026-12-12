@@ -6,6 +6,7 @@ import android.graphics.Path
 import android.graphics.Rect
 import android.os.Bundle
 import android.view.accessibility.AccessibilityNodeInfo
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.math.abs
 
@@ -46,8 +47,18 @@ internal class ChatGptAdapter(
         val runId: String,
         val destinationWindow: AdapterWindow,
         val payloadChars: Int,
-        val sendBounds: Rect
+        val sendBounds: Rect,
+        val baselineTextViewCount: Int,
+        val baselineExactPayloadCount: Int
     )
+
+    private data class ExpectedUiEvidence(
+        val payload: String,
+        val baselineTextViewCount: Int,
+        val baselineExactPayloadCount: Int
+    )
+
+    private val expectedUiEvidence = ConcurrentHashMap<String, ExpectedUiEvidence>()
 
     override fun inspectWindow(): AdapterResult<AdapterWindow> {
         return when (val result = AccessibilityWindowResolver.resolve(service, packageName)) {
@@ -96,7 +107,26 @@ internal class ChatGptAdapter(
             is AdapterResult.Failed -> return result
             is AdapterResult.Unknown -> return result
         }
+        var baselineTextViewCount = 0
+        var baselineExactPayloadCount = 0
         try {
+            when (val safety = checkContextLimitPreflight(initial.root, initial.window)) {
+                is AdapterResult.Ready -> Unit
+                is AdapterResult.Failed -> return safety
+                is AdapterResult.Unknown -> return safety
+            }
+            val baseline = when (
+                val result = VisibleTextEvidence.capture(initial.root, initial.window, payload)
+            ) {
+                is AdapterResult.Ready -> result.value
+                is AdapterResult.Failed -> return result
+                is AdapterResult.Unknown -> return result
+            }
+            baselineTextViewCount = baseline.textViewCount
+            baselineExactPayloadCount = baseline.exactPayloadCount
+            if (baselineExactPayloadCount != 0) {
+                return AdapterResult.Failed("PAYLOAD_ALREADY_VISIBLE_BEFORE_SEND")
+            }
             val controls = findControls(initial.root, initial.window)
             try {
                 controls.failure?.let { return AdapterResult.Unknown(it) }
@@ -131,6 +161,13 @@ internal class ChatGptAdapter(
             is AdapterResult.Unknown -> return result
         }
         try {
+            // Re-scan after insertion: a context-limit banner can appear only
+            // once the payload has been placed in the composer.
+            when (val safety = checkContextLimitPreflight(refreshed.root, refreshed.window)) {
+                is AdapterResult.Ready -> Unit
+                is AdapterResult.Failed -> return safety
+                is AdapterResult.Unknown -> return safety
+            }
             val controls = findControls(refreshed.root, refreshed.window)
             try {
                 controls.failure?.let { return AdapterResult.Unknown("POST_INSERTION_$it") }
@@ -151,12 +188,19 @@ internal class ChatGptAdapter(
                     return AdapterResult.Unknown("SEND_BOUNDS_OUTSIDE_DESTINATION_WINDOW")
                 }
 
+                expectedUiEvidence[runId] = ExpectedUiEvidence(
+                    payload = payload,
+                    baselineTextViewCount = baselineTextViewCount,
+                    baselineExactPayloadCount = baselineExactPayloadCount
+                )
                 return AdapterResult.Ready(
                     PreparedSubmission(
                         runId = runId,
                         destinationWindow = refreshed.window,
                         payloadChars = payload.length,
-                        sendBounds = Rect(sendBounds)
+                        sendBounds = Rect(sendBounds),
+                        baselineTextViewCount = baselineTextViewCount,
+                        baselineExactPayloadCount = baselineExactPayloadCount
                     )
                 )
             } finally {
@@ -178,6 +222,7 @@ internal class ChatGptAdapter(
         val bounds = prepared.sendBounds
         val windowBounds = prepared.destinationWindow.asRect()
         if (bounds.isEmpty || !windowBounds.contains(bounds)) {
+            expectedUiEvidence.remove(prepared.runId)
             callback(AdapterResult.Unknown("SEND_GESTURE_BOUNDS_INVALID"))
             return
         }
@@ -199,6 +244,7 @@ internal class ChatGptAdapter(
                 )
                 .build()
         } catch (_: Exception) {
+            expectedUiEvidence.remove(prepared.runId)
             callback(AdapterResult.Unknown("SEND_GESTURE_BUILD_FAILED"))
             return
         }
@@ -213,7 +259,7 @@ internal class ChatGptAdapter(
                                 runId = prepared.runId,
                                 destinationWindow = prepared.destinationWindow,
                                 payloadChars = prepared.payloadChars,
-                                sendGestureCompleted = true
+                                sendActionCompleted = true
                             )
                         )
                     )
@@ -222,6 +268,7 @@ internal class ChatGptAdapter(
 
             override fun onCancelled(gestureDescription: GestureDescription) {
                 if (callbackDelivered.compareAndSet(false, true)) {
+                    expectedUiEvidence.remove(prepared.runId)
                     callback(AdapterResult.Unknown("SEND_GESTURE_CANCELLED"))
                 }
             }
@@ -233,6 +280,7 @@ internal class ChatGptAdapter(
             false
         }
         if (!dispatched && callbackDelivered.compareAndSet(false, true)) {
+            expectedUiEvidence.remove(prepared.runId)
             callback(AdapterResult.Unknown("SEND_GESTURE_NOT_DISPATCHED"))
         }
     }
@@ -240,11 +288,13 @@ internal class ChatGptAdapter(
     override fun verifyUiAcceptance(
         attempt: SubmissionAttempt
     ): AdapterResult<UiAcceptanceEvidence> {
-        if (!attempt.sendGestureCompleted ||
+        if (!attempt.sendActionCompleted ||
             attempt.destinationWindow.packageName != packageName
         ) {
             return AdapterResult.Failed("INVALID_SUBMISSION_ATTEMPT")
         }
+        val expected = expectedUiEvidence.remove(attempt.runId)
+            ?: return AdapterResult.Unknown("POST_SEND_EXPECTED_PAYLOAD_EVIDENCE_MISSING")
         val resolved = when (
             val result = AccessibilityWindowResolver.matches(service, attempt.destinationWindow)
         ) {
@@ -261,13 +311,28 @@ internal class ChatGptAdapter(
                 if (text.isNotEmpty()) {
                     return AdapterResult.Unknown("COMPOSER_NOT_CLEARED")
                 }
-                // Composer clearing alone is not proof that a message appeared.
-                // This adapter currently lacks a validated ChatGPT message-list
-                // selector, so it must not authorize the next hop.
+                val visible = when (
+                    val result = VisibleTextEvidence.capture(
+                        resolved.root,
+                        resolved.window,
+                        expected.payload
+                    )
+                ) {
+                    is AdapterResult.Ready -> result.value
+                    is AdapterResult.Failed -> return result
+                    is AdapterResult.Unknown -> return result
+                }
+                val exactPayloadVisible =
+                    visible.exactPayloadCount > expected.baselineExactPayloadCount &&
+                    visible.textViewCount > expected.baselineTextViewCount
+                // The exact payload is visible, but the current ChatGPT
+                // hierarchy has no validated outgoing-message container.
+                // Do not mislabel a window-wide TextView match as an outgoing message.
                 return AdapterResult.Ready(
                     UiAcceptanceEvidence(
                         composerEmpty = true,
-                        newOutgoingMessageObserved = false
+                        newOutgoingMessageObserved = false,
+                        exactPayloadVisible = exactPayloadVisible
                     )
                 )
             } finally {
@@ -276,6 +341,25 @@ internal class ChatGptAdapter(
         } finally {
             resolved.root.recycle()
         }
+    }
+
+    private fun checkContextLimitPreflight(
+        root: AccessibilityNodeInfo,
+        window: AdapterWindow
+    ): AdapterResult<Unit> {
+        val scan = try {
+            ContextLimitIndicatorScanner.scan(root, window.asRect())
+        } catch (_: Exception) {
+            return AdapterResult.Unknown("CHATGPT_CONTEXT_SCAN_EXCEPTION")
+        }
+        if (!scan.safeToProceed) {
+            return if (scan.hasIndicator) {
+                AdapterResult.Failed("FAILED_CONTEXT_LIMIT")
+            } else {
+                AdapterResult.Unknown("CHATGPT_CONTEXT_SCAN_INCOMPLETE")
+            }
+        }
+        return AdapterResult.Ready(Unit)
     }
 
     private fun findControls(
@@ -373,6 +457,7 @@ internal class ChatGptAdapter(
     }
 
     override fun cancel() {
-        // dispatchGesture has no operation handle; its completion callback remains authoritative.
+        // dispatchGesture has no operation handle; clear retained payload evidence.
+        expectedUiEvidence.clear()
     }
 }

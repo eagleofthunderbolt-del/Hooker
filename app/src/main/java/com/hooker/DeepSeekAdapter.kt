@@ -5,12 +5,12 @@ import android.graphics.Rect
 import android.view.accessibility.AccessibilityNodeInfo
 
 /**
- * One-way prototype source adapter: DeepSeek -> ChatGPT.
+ * DeepSeek source adapter.
  *
- * The current ExtractionEngine selects the final direct child of chat_message_list,
- * but does not prove that the child is authored by the assistant. The adapter
- * therefore exposes roleVerified=false. A transfer coordinator MUST reject it
- * until semantic sender identification is implemented and validated.
+ * The final direct child of the unique chat_message_list is classified with
+ * CenterX as explicitly authorized experimental evidence. It is not semantic
+ * sender proof. Candidates that overlap/touch CenterX, are clipped, stale, or
+ * otherwise ambiguous return UNKNOWN.
  */
 internal class DeepSeekAdapter(
     private val service: AccessibilityService
@@ -177,13 +177,58 @@ internal class DeepSeekAdapter(
         try {
             val text = ExtractionEngine.extractLatestAssistantMessage(resolved.root)
                 ?: return AdapterResult.Unknown("LATEST_MESSAGE_CANDIDATE_UNAVAILABLE")
-            return AdapterResult.Ready(
-                ExtractedMessage(
-                    text = text,
-                    sourceWindow = resolved.window,
-                    roleVerified = false
-                )
-            )
+
+            // Re-identify the same unique chat_message_list used by ExtractionEngine
+            // and inspect only its final direct child. CenterX is experimental
+            // candidate evidence, not semantic authorship proof.
+            val lists = when (val found = AccessibilityTree.findAll(resolved.root) { node ->
+                val id = node.viewIdResourceName
+                (id == "chat_message_list" || id == "$packageName:id/chat_message_list") &&
+                    node.isVisibleToUser
+            }) {
+                is AdapterResult.Ready -> found.value
+                is AdapterResult.Failed -> return found
+                is AdapterResult.Unknown -> return found
+            }
+            try {
+                if (lists.size != 1) {
+                    return AdapterResult.Unknown("DEEPSEEK_MESSAGE_LIST_NOT_UNIQUE")
+                }
+                val list = lists.single()
+                if (list.childCount == 0) {
+                    return AdapterResult.Unknown("DEEPSEEK_MESSAGE_LIST_EMPTY")
+                }
+                val candidate = try { list.getChild(list.childCount - 1) } catch (_: Exception) { null }
+                    ?: return AdapterResult.Unknown("DEEPSEEK_LATEST_MESSAGE_NODE_UNAVAILABLE")
+                try {
+                    val bounds = Rect().also(candidate::getBoundsInScreen)
+                    val windowBounds = resolved.window.asRect()
+                    if (!candidate.isVisibleToUser || bounds.isEmpty ||
+                        !windowBounds.contains(bounds)
+                    ) {
+                        return AdapterResult.Unknown("DEEPSEEK_LATEST_MESSAGE_GEOMETRY_INVALID")
+                    }
+                    val centerX = windowBounds.centerX()
+                    val evidence = when {
+                        bounds.right < centerX -> RoleEvidence.GEOMETRIC_EXPERIMENTAL
+                        else -> RoleEvidence.UNKNOWN
+                    }
+                    if (evidence == RoleEvidence.UNKNOWN) {
+                        return AdapterResult.Unknown("DEEPSEEK_CENTERX_CLASSIFICATION_UNKNOWN")
+                    }
+                    return AdapterResult.Ready(
+                        ExtractedMessage(
+                            text = text,
+                            sourceWindow = resolved.window,
+                            roleEvidence = evidence
+                        )
+                    )
+                } finally {
+                    candidate.recycle()
+                }
+            } finally {
+                lists.forEach { it.recycle() }
+            }
         } finally {
             resolved.root.recycle()
         }

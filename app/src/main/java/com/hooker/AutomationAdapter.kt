@@ -23,16 +23,31 @@ internal data class AdapterWindow(
     fun asRect(): Rect = Rect(left, top, right, bottom)
 }
 
+internal enum class RoleEvidence {
+    SEMANTIC,
+    GEOMETRIC_EXPERIMENTAL,
+    UNKNOWN
+}
+
 internal data class ExtractedMessage(
     val text: String,
     val sourceWindow: AdapterWindow,
-    val roleVerified: Boolean,
+    val roleEvidence: RoleEvidence = RoleEvidence.UNKNOWN,
     /** True only after a Stop control was observed and then stably disappeared. */
     val generationCycleObserved: Boolean = false
 ) {
+    /**
+     * Semantic verification is derived from the evidence type. It cannot be
+     * independently set true while the evidence remains geometric or unknown.
+     */
+    val roleVerified: Boolean
+        get() = roleEvidence == RoleEvidence.SEMANTIC
+
     // Generation correlation is operational evidence, not semantic sender metadata.
     val eligibleForTransfer: Boolean
-        get() = text.isNotBlank() && roleVerified && sourceWindow.hasValidBounds
+        get() = text.isNotBlank() &&
+            roleEvidence in setOf(RoleEvidence.SEMANTIC, RoleEvidence.GEOMETRIC_EXPERIMENTAL) &&
+            sourceWindow.hasValidBounds
 }
 
 internal data class ScrollEvidence(
@@ -44,12 +59,18 @@ internal data class SubmissionAttempt(
     val runId: String,
     val destinationWindow: AdapterWindow,
     val payloadChars: Int,
-    val sendGestureCompleted: Boolean
+    val sendActionCompleted: Boolean
 )
 
 internal data class UiAcceptanceEvidence(
     val composerEmpty: Boolean,
-    val newOutgoingMessageObserved: Boolean = false
+    /**
+     * True only when the exact payload is observed inside a validated outgoing
+     * message item, not merely somewhere in the app's visible TextViews.
+     */
+    val newOutgoingMessageObserved: Boolean = false,
+    /** Diagnostic evidence; this alone must never authorize the next hop. */
+    val exactPayloadVisible: Boolean = false
 ) {
     val isPositive: Boolean get() = composerEmpty && newOutgoingMessageObserved
 }

@@ -8,8 +8,10 @@ import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
 
 /**
- * Pure read-only decision logic for Hooker's manually triggered automation dry run.
- * This class receives metadata only; it never receives or stores message contents.
+ * User-triggered one-shot DeepSeek -> ChatGPT coordinator.
+ * The coordinator can invoke destination insertion and one Send attempt only
+ * after semantic source-role verification and all destination gates pass.
+ * The separate evaluate() helper is pure metadata-only dry-run logic.
  */
 internal object HookerAutomationLoop {
     data class Snapshot(
@@ -43,144 +45,20 @@ internal object HookerAutomationLoop {
      * The final message is correlated with that cycle, not semantically tagged
      * by DeepSeek; the status deliberately says so.
      */
+    /**
+     * Public coordinator facade used by the AccessibilityService.
+     * The five-hop state machine is implemented in FiveHopAutomationCoordinator.
+     */
     class Coordinator(
-        private val source: SourceAutomationAdapter,
-        private val destination: DestinationAutomationAdapter,
-        private val onFinished: (String) -> Unit
+        sources: List<SourceAutomationAdapter>,
+        destinations: List<DestinationAutomationAdapter>,
+        onFinished: (String) -> Unit
     ) {
-        private val cancellation = GracefulCancellationToken()
-        private val started = AtomicBoolean(false)
-        private val executor = Executors.newSingleThreadExecutor { runnable ->
-            Thread(runnable, "Hooker-Automation-Loop").apply { isDaemon = true }
-        }
+        private val delegate = FiveHopAutomationCoordinator(sources, destinations, onFinished)
 
-        fun start(): Boolean {
-            if (!started.compareAndSet(false, true)) return false
-            return try {
-                executor.execute {
-                    val status = try {
-                        executeRun()
-                    } catch (_: InterruptedException) {
-                        Thread.currentThread().interrupt()
-                        "CANCELLED"
-                    } catch (failure: Exception) {
-                        "FAILED_" + failure.javaClass.simpleName
-                    }
-                    try { onFinished(status) } catch (_: Exception) { }
-                    executor.shutdown()
-                }
-                true
-            } catch (_: Exception) {
-                try { onFinished("FAILED_EXECUTOR_REJECTED") } catch (_: Exception) { }
-                false
-            }
-        }
+        fun start(): Boolean = delegate.start()
 
-        fun cancel() {
-            cancellation.requestCancel()
-            source.cancel()
-            destination.cancel()
-        }
-
-        private fun executeRun(): String {
-            if (cancellation.shouldStopBetweenOperations()) return "CANCELLED"
-
-            val sourceWindow = when (val result = source.inspectWindow()) {
-                is AdapterResult.Ready -> result.value
-                is AdapterResult.Failed -> return "FAILED_SOURCE_WINDOW:" + result.reason
-                is AdapterResult.Unknown -> return "UNKNOWN_SOURCE_WINDOW:" + result.reason
-            }
-            if (sourceWindow.packageName != source.packageName || !sourceWindow.hasValidBounds) {
-                return "FAILED_SOURCE_WINDOW_IDENTITY"
-            }
-
-            // An unaccepted forward scroll can mean the list is already at its end;
-            // extraction independently fails closed if the final child is unavailable.
-            when (val scroll = source.scrollToLatest(sourceWindow)) {
-                is AdapterResult.Ready -> Unit
-                is AdapterResult.Failed -> return "FAILED_SOURCE_SCROLL:" + scroll.reason
-                is AdapterResult.Unknown -> if (
-                    scroll.reason != "SOURCE_SCROLL_ACTION_NOT_ACCEPTED"
-                ) return "UNKNOWN_SOURCE_SCROLL:" + scroll.reason
-            }
-
-            val generation = PrototypeUiPoller.awaitGenerationComplete(
-                cancellation = cancellation,
-                timeoutMillis = 120_000L,
-                pollIntervalMillis = 300L,
-                requiredAbsentPolls = 3
-            ) {
-                when (val observation = source.observeGenerationState()) {
-                    is AdapterResult.Ready -> observation.value
-                    is AdapterResult.Failed, is AdapterResult.Unknown -> GenerationObservation.UNKNOWN
-                }
-            }
-            when (generation) {
-                PollResult.COMPLETE -> Unit
-                PollResult.CANCELLED -> return "CANCELLED"
-                PollResult.TIMED_OUT_WAITING_FOR_START -> return "FAILED_SOURCE_GENERATION_NOT_OBSERVED"
-                PollResult.TIMED_OUT_WAITING_FOR_COMPLETION -> return "FAILED_SOURCE_GENERATION_DID_NOT_SETTLE"
-                PollResult.TIMED_OUT_WAITING_FOR_UI_ACCEPTANCE -> return "FAILED_UNEXPECTED_POLL_STATE"
-            }
-
-            if (cancellation.shouldStopBetweenOperations()) return "CANCELLED"
-            val extracted = when (val result = source.extractLatestAssistantMessage(sourceWindow)) {
-                is AdapterResult.Ready -> result.value.copy(generationCycleObserved = true)
-                is AdapterResult.Failed -> return "FAILED_SOURCE_EXTRACTION:" + result.reason
-                is AdapterResult.Unknown -> return "UNKNOWN_SOURCE_EXTRACTION:" + result.reason
-            }
-            if (!extracted.roleVerified) return "FAILED_SOURCE_ROLE_NOT_VERIFIED"
-            if (!extracted.eligibleForTransfer) return "FAILED_SOURCE_CANDIDATE_NOT_ELIGIBLE"
-            if (extracted.text.isBlank()) return "FAILED_EMPTY_SOURCE_CANDIDATE"
-
-            val targetWindow = when (val result = destination.inspectWindow()) {
-                is AdapterResult.Ready -> result.value
-                is AdapterResult.Failed -> return "FAILED_DESTINATION_WINDOW:" + result.reason
-                is AdapterResult.Unknown -> return "UNKNOWN_DESTINATION_WINDOW:" + result.reason
-            }
-            if (targetWindow.packageName != destination.packageName || !targetWindow.hasValidBounds) {
-                return "FAILED_DESTINATION_WINDOW_IDENTITY"
-            }
-
-            if (cancellation.shouldStopBetweenOperations()) return "CANCELLED"
-            val callbackResult = AtomicReference<AdapterResult<SubmissionAttempt>?>(null)
-            val callbackLatch = CountDownLatch(1)
-            if (!cancellation.beginUiMutation()) return "CANCELLED"
-            try {
-                // Exactly one call. A timeout is an unknown outcome and is never retried.
-                destination.injectAndSend(extracted.text, UUID.randomUUID().toString()) { result ->
-                    callbackResult.set(result)
-                    callbackLatch.countDown()
-                }
-                if (!callbackLatch.await(20, TimeUnit.SECONDS)) {
-                    return "UNKNOWN_SEND_CALLBACK_TIMEOUT_NO_RETRY"
-                }
-            } finally {
-                cancellation.endUiMutation()
-            }
-
-            val attempt = when (val result = callbackResult.get()) {
-                is AdapterResult.Ready -> result.value
-                is AdapterResult.Failed -> return "FAILED_SEND_ATTEMPT:" + result.reason
-                is AdapterResult.Unknown -> return "UNKNOWN_SEND_ATTEMPT:" + result.reason
-                null -> return "UNKNOWN_SEND_CALLBACK_MISSING_NO_RETRY"
-            }
-            if (!attempt.sendGestureCompleted) return "UNKNOWN_SEND_GESTURE_NOT_COMPLETED"
-
-            try { Thread.sleep(300L) } catch (_: InterruptedException) {
-                Thread.currentThread().interrupt()
-                return "UNKNOWN_AFTER_SEND_INTERRUPTED_NO_RETRY"
-            }
-            return when (val accepted = destination.verifyUiAcceptance(attempt)) {
-                is AdapterResult.Ready -> if (accepted.value.isPositive) {
-                    "UI_ACCEPTED_NEW_OUTGOING_MESSAGE_BACKEND_UNCONFIRMED"
-                } else {
-                    "UNKNOWN_UI_ACCEPTANCE_INCOMPLETE_EVIDENCE_NO_NEXT_HOP"
-                }
-                is AdapterResult.Failed -> "FAILED_UI_ACCEPTANCE:" + accepted.reason
-                is AdapterResult.Unknown -> "UNKNOWN_UI_ACCEPTANCE:" + accepted.reason
-            }
-        }
+        fun cancel() = delegate.cancel()
     }
 
     fun evaluate(snapshot: Snapshot): Result {
