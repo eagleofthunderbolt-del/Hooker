@@ -1451,6 +1451,21 @@ internal object ChatGptWindowResolver {
             return Resolution("TARGET_PACKAGE_IS_HOOKER", null, -1, null)
         }
 
+        val displayMetrics = service.resources.displayMetrics
+        val screenWidth = displayMetrics.widthPixels
+        val screenHeight = displayMetrics.heightPixels
+        if (screenWidth <= 0 || screenHeight <= 0) {
+            DiagnosticLogger.e("Hooker", "Window resolver rejected invalid display dimensions")
+            return Resolution("DISPLAY_DIMENSIONS_UNAVAILABLE", null, -1, null)
+        }
+
+        // Reject tiny application popups before inspecting their roots. Ratios are
+        // relative to the current logical display, not hard-coded physical pixels.
+        // A normal half-screen split window passes both dimension and area limits.
+        val minimumWidth = (screenWidth * 0.20f).toInt().coerceAtLeast(1)
+        val minimumHeight = (screenHeight * 0.20f).toInt().coerceAtLeast(1)
+        val minimumArea = screenWidth.toLong() * screenHeight.toLong() / 10L
+
         val availableWindows = try {
             service.windows
         } catch (error: Exception) {
@@ -1467,6 +1482,7 @@ internal object ChatGptWindowResolver {
         var selectedRoot: AccessibilityNodeInfo? = null
         var selectedWindowId = -1
         var selectedBounds: Rect? = null
+        val matchingWindowDescriptions = mutableListOf<String>()
 
         try {
             for (window in availableWindows) {
@@ -1474,27 +1490,63 @@ internal object ChatGptWindowResolver {
                 try {
                     val bounds = Rect().also(window::getBoundsInScreen)
                     val windowType = window.type
+                    if (windowType != android.view.accessibility.AccessibilityWindowInfo.TYPE_APPLICATION) {
+                        continue
+                    }
+
+                    val area = bounds.width().toLong() * bounds.height().toLong()
+                    val sizePlausible = !bounds.isEmpty &&
+                        bounds.width() >= minimumWidth &&
+                        bounds.height() >= minimumHeight &&
+                        area >= minimumArea
+                    if (!sizePlausible) {
+                        DiagnosticLogger.i(
+                            "Hooker",
+                            "Window resolver ignored undersized application window; windowId=" + window.id +
+                                "; bounds=[" + bounds.left + "," + bounds.top + "," +
+                                bounds.right + "," + bounds.bottom + "]" +
+                                "; minimumWidth=" + minimumWidth +
+                                "; minimumHeight=" + minimumHeight +
+                                "; minimumArea=" + minimumArea
+                        )
+                        continue
+                    }
+
                     root = try {
                         window.root
                     } catch (error: Exception) {
                         DiagnosticLogger.w(
                             "Hooker",
-                            "Window enumeration root access failed; windowId=" + window.id +
-                                "; type=" + windowType +
-                                "; exception=" + error.javaClass.name +
+                            "Window resolver root access failed; windowId=" + window.id +
                                 "; bounds=[" + bounds.left + "," + bounds.top + "," +
-                                bounds.right + "," + bounds.bottom + "]"
+                                bounds.right + "," + bounds.bottom + "]" +
+                                "; exception=" + error.javaClass.name
                         )
                         null
                     }
 
+                    // A null root has no package identity, so it is impossible to
+                    // prove that this large application window is not the target.
+                    // Abort this poll instead of accepting another candidate.
+                    if (root == null) {
+                        DiagnosticLogger.w(
+                            "Hooker",
+                            "Window resolver deferred: plausible application window has null root; " +
+                                "windowId=" + window.id +
+                                "; bounds=[" + bounds.left + "," + bounds.top + "," +
+                                bounds.right + "," + bounds.bottom + "]" +
+                                "; no fallback candidate will be accepted"
+                        )
+                        return Resolution("TARGET_WINDOW_ROOT_UNAVAILABLE", null, -1, null)
+                    }
+
                     val rootPackage = try {
-                        root?.packageName?.toString()
+                        root.packageName?.toString()
                     } catch (_: Exception) {
                         null
                     }
                     val rootVisible = try {
-                        root?.isVisibleToUser
+                        root.isVisibleToUser
                     } catch (_: Exception) {
                         null
                     }
@@ -1508,18 +1560,20 @@ internal object ChatGptWindowResolver {
                             bounds.right + "," + bounds.bottom + "]"
                     )
 
-                    if (windowType != android.view.accessibility.AccessibilityWindowInfo.TYPE_APPLICATION) {
-                        continue
-                    }
-                    if (root == null || rootPackage != packageName) continue
+                    if (rootPackage != packageName) continue
 
                     matchingWindows++
+                    val description = "windowId=" + window.id +
+                        ";bounds=[" + bounds.left + "," + bounds.top + "," +
+                        bounds.right + "," + bounds.bottom + "]"
+                    matchingWindowDescriptions.add(description)
+
                     val identityValid = try {
                         root.windowId == window.id
                     } catch (_: Exception) {
                         false
                     }
-                    val boundsValid = !bounds.isEmpty && bounds.width() > 0 && bounds.height() > 0
+                    val boundsValid = !bounds.isEmpty
                     val visibleValid = rootVisible == true
                     if (!identityValid || !boundsValid || !visibleValid) invalidMatch = true
                     if (!visibleValid) hiddenMatch = true
@@ -1547,6 +1601,12 @@ internal object ChatGptWindowResolver {
         if (matchingWindows == 0) return Resolution("TARGET_WINDOW_NOT_FOUND", null, -1, null)
         if (matchingWindows != 1) {
             try { selectedRoot?.recycle() } catch (_: Exception) { }
+            DiagnosticLogger.w(
+                "Hooker",
+                "Target window ambiguity; targetPackage=" + packageName +
+                    "; matchingCount=" + matchingWindows +
+                    "; candidates=" + matchingWindowDescriptions.joinToString(" | ")
+            )
             return Resolution("TARGET_WINDOW_AMBIGUOUS", null, -1, null)
         }
         if (invalidMatch || selectedRoot == null || selectedBounds == null) {
