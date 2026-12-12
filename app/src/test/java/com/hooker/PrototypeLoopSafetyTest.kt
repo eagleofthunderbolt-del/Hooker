@@ -85,6 +85,41 @@ class PrototypeLoopSafetyTest {
         )
     }
 
+    @Test fun contextLimitScanMustBeCompleteAndIndicatorFree() {
+        assertTrue(
+            ContextLimitIndicatorScanner.Result(
+                hasIndicator = false,
+                hasFocusedVisibleEditable = true,
+                truncated = false,
+                report = "complete"
+            ).safeToProceed
+        )
+        assertFalse(
+            ContextLimitIndicatorScanner.Result(
+                hasIndicator = true,
+                hasFocusedVisibleEditable = true,
+                truncated = false,
+                report = "indicator"
+            ).safeToProceed
+        )
+        assertFalse(
+            ContextLimitIndicatorScanner.Result(
+                hasIndicator = false,
+                hasFocusedVisibleEditable = true,
+                truncated = true,
+                report = "truncated"
+            ).safeToProceed
+        )
+        assertFalse(
+            ContextLimitIndicatorScanner.Result(
+                hasIndicator = false,
+                hasFocusedVisibleEditable = false,
+                truncated = true,
+                report = "missing root"
+            ).safeToProceed
+        )
+    }
+
     @Test fun exactPayloadVisibilityAloneCannotAuthorizeNextHop() {
         val evidence = UiAcceptanceEvidence(
             composerEmpty = true,
