@@ -107,6 +107,12 @@ object AccessibilityTreeDumper {
                     }
 
                     for (childIndex in 0 until childCount) {
+                        // Bound the combined processed + queued count, not just
+                        // the processed count, so a wide node cannot flood memory.
+                        if (state.visited + queue.size >= MAX_NODES) {
+                            state.truncated = true
+                            break
+                        }
                         val child = node.getChild(childIndex) ?: continue
                         queue.addLast(
                             PendingNode(
