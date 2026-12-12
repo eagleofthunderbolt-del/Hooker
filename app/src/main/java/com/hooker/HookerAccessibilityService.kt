@@ -115,6 +115,7 @@ class HookerAccessibilityService : AccessibilityService() {
     }
     private val diagnosticGeneration = AtomicInteger(0)
     @Volatile private var captureScanInProgress = false
+    @Volatile private var diagnosticWorkerThread: Thread? = null
     private var activeDiagnosticGeneration = -1
     @Volatile private var safetyGateTestArmed = false
     @Volatile private var chatGptDiscoveryTestArmed = false
@@ -608,8 +609,22 @@ class HookerAccessibilityService : AccessibilityService() {
 
         try {
             diagnosticExecutor.execute {
+                diagnosticWorkerThread = Thread.currentThread()
                 val inspection = try {
-                    inspectChatGptTree(ownedRoot, ownedBounds, targetText)
+                    if (generation != diagnosticGeneration.get()) {
+                        ChatGptTreeInspection(
+                            ready = false,
+                            contextLimitDetected = false,
+                            scanTruncated = true,
+                            dump = null,
+                            contextReport = "CONTEXT_LIMIT_SCAN failure=STALE_BEFORE_START",
+                            probeReport = null,
+                            probeStatus = null,
+                            failureReason = "STALE_BEFORE_START"
+                        )
+                    } else {
+                        inspectChatGptTree(ownedRoot, ownedBounds, targetText)
+                    }
                 } catch (error: Exception) {
                     val failure = if (error is InterruptedException) {
                         "WORKER_INTERRUPTED"
@@ -633,6 +648,8 @@ class HookerAccessibilityService : AccessibilityService() {
                     )
                 } finally {
                     ownedRoot.recycle()
+                    diagnosticWorkerThread = null
+                    Thread.interrupted() // clear cancellation state before the executor reuses this thread
                 }
 
                 val posted = mainHandler.post {
@@ -1011,10 +1028,15 @@ class HookerAccessibilityService : AccessibilityService() {
         }
     }
 
+    private fun cancelDiagnosticScan(reason: String) {
+        diagnosticGeneration.incrementAndGet()
+        diagnosticWorkerThread?.interrupt()
+        DiagnosticLogger.w(TAG, "Read-only diagnostic cancellation requested; reason=" + reason)
+    }
+
     override fun onInterrupt() {
         chatGptCaptureMode = null
-        diagnosticGeneration.incrementAndGet()
-        DiagnosticLogger.w(TAG, "Invalidated pending read-only diagnostic results on service interrupt")
+        cancelDiagnosticScan("SERVICE_INTERRUPTED")
         safetyGateTestArmed = false
         chatGptDiscoveryTestArmed = false
         safetyGateForegroundEventSeen = false
@@ -1034,7 +1056,7 @@ class HookerAccessibilityService : AccessibilityService() {
         lastMessageDumpArmed = false
         crossAppTransferArmed = false
         chatGptCaptureMode = null
-        diagnosticGeneration.incrementAndGet()
+        cancelDiagnosticScan("SERVICE_DESTROYED")
         diagnosticExecutor.shutdown()
         safetyGateTestArmed = false
         chatGptDiscoveryTestArmed = false
