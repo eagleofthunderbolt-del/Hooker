@@ -177,6 +177,11 @@ class MainActivity : Activity() {
             text = "Refresh installed-app check"
             setOnClickListener { refreshTargets() }
         }
+        val buildInfo = TextView(this).apply {
+            text = "Build ${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})\nCommit ${BuildConfig.GIT_COMMIT.take(12)}"
+            textSize = 12f
+            typeface = Typeface.MONOSPACE
+        }
 
         val layout = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -201,6 +206,7 @@ class MainActivity : Activity() {
             addView(save)
             addView(refresh)
             addView(status)
+            addView(buildInfo)
         }
         setContentView(layout)
         refreshTargets()

@@ -2,6 +2,9 @@ plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
 }
+
+val hookerCommit = providers.gradleProperty("hookerCommit").orElse("unknown").get()
+
 android {
     namespace = "com.hooker"
     compileSdk = 35
@@ -11,6 +14,7 @@ android {
         targetSdk = 35
         versionCode = providers.gradleProperty("versionCode").orNull?.toInt() ?: 1
         versionName = "0.1.0"
+        buildConfigField("String", "GIT_COMMIT", "\"$hookerCommit\"")
     }
     signingConfigs {
         getByName("debug") {

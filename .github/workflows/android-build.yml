@@ -35,7 +35,7 @@ jobs:
         run: keytool -list -keystore app/debug.keystore -storepass android -alias androiddebugkey
 
       - name: Build debug APK
-        run: ./gradlew assembleDebug -PversionCode=${{ github.run_number }}
+        run: ./gradlew assembleDebug -PversionCode=${{ github.run_number }} -PhookerCommit=${{ github.sha }}
 
       - name: Upload debug APK
         if: success()

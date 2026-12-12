@@ -21,7 +21,9 @@ object AccessibilityTreeDumper {
     private data class TraversalState(
         var visited: Int = 0,
         var emitted: Int = 0,
-        var truncated: Boolean = false
+        var maxVisitedDepth: Int = 0,
+        var truncated: Boolean = false,
+        val truncationReasons: MutableSet<String> = linkedSetOf()
     )
 
     private data class PendingNode(
@@ -52,6 +54,7 @@ object AccessibilityTreeDumper {
             return "HOOKER_DUMP_BEGIN\npackage=$packageName\nroot=null\nHOOKER_DUMP_END"
         }
 
+        val rootPackageName = root.packageName?.toString()
         val state = TraversalState()
         val records = mutableListOf<NodeSnapshot>()
         val childrenByRecord = mutableListOf<MutableList<Int>>()
@@ -62,6 +65,7 @@ object AccessibilityTreeDumper {
             while (queue.isNotEmpty()) {
                 if (state.visited >= MAX_NODES) {
                     state.truncated = true
+                    state.truncationReasons.add("MAX_NODES")
                     break
                 }
 
@@ -69,6 +73,7 @@ object AccessibilityTreeDumper {
                 val node = pending.node
                 try {
                     state.visited++
+                    state.maxVisitedDepth = maxOf(state.maxVisitedDepth, pending.depth)
 
                     val rawDescription = node.contentDescription?.toString()
                     val hasDescription = !rawDescription.isNullOrBlank()
@@ -102,7 +107,10 @@ object AccessibilityTreeDumper {
                     }
 
                     if (pending.depth >= MAX_DEPTH) {
-                        if (childCount > 0) state.truncated = true
+                        if (childCount > 0) {
+                            state.truncated = true
+                            state.truncationReasons.add("MAX_DEPTH")
+                        }
                         continue
                     }
 
@@ -111,6 +119,7 @@ object AccessibilityTreeDumper {
                         // the processed count, so a wide node cannot flood memory.
                         if (state.visited + queue.size >= MAX_NODES) {
                             state.truncated = true
+                            state.truncationReasons.add("MAX_NODES_PENDING_QUEUE")
                             break
                         }
                         val child = node.getChild(childIndex) ?: continue
@@ -177,7 +186,10 @@ object AccessibilityTreeDumper {
         return buildString {
             appendLine("HOOKER_DUMP_BEGIN")
             appendLine("package=$packageName")
+            appendLine("rootPackage=$rootPackageName")
             appendLine("visitedNodes=${state.visited}")
+            appendLine("maxVisitedDepth=${state.maxVisitedDepth}")
+            appendLine("truncationReasons=${state.truncationReasons.joinToString(",").ifEmpty { "none" }}")
             appendLine("emittedNodes=${state.emitted}")
             appendLine("truncated=${state.truncated}")
             appendLine("FILTER: editable, clickable, scrollable, resource-ID, or described nodes; required ancestors retained")
