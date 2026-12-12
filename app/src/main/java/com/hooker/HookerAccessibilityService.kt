@@ -492,15 +492,6 @@ class HookerAccessibilityService : AccessibilityService() {
 
     private fun pollForChatGptCapture() {
         val mode = chatGptCaptureMode ?: return
-        if (captureScanInProgress) {
-            if (!mainHandler.postDelayed(chatGptCapturePoll, 250L)) {
-                chatGptCaptureMode = null
-                latestChatGptCaptureStatus = "FAILED_POLL_SCHEDULING"
-                chatGptCaptureLastPollReason = "POLL_SCHEDULING_FAILED_WHILE_WORKER_ACTIVE"
-                DiagnosticLogger.e(TAG, "ChatGPT capture poll scheduling failed while diagnostic worker remained active")
-            }
-            return
-        }
         val packageName = configuredChatGptPackage
         if (packageName.isNullOrBlank()) {
             chatGptCaptureMode = null
@@ -511,6 +502,7 @@ class HookerAccessibilityService : AccessibilityService() {
         }
 
         if (SystemClock.elapsedRealtime() >= chatGptCaptureDeadline) {
+            cancelDiagnosticScan("CAPTURE_DEADLINE_EXPIRED")
             chatGptCaptureMode = null
             latestChatGptCaptureStatus = "FAILED_TIMEOUT_WAITING_FOR_VISIBLE_CHATGPT_WINDOW_OR_SCAN"
             DiagnosticLogger.w(
@@ -522,6 +514,17 @@ class HookerAccessibilityService : AccessibilityService() {
             )
             HookerNotifications.postOutcome(this, "ChatGPT capture", "FAILED_TIMEOUT_WAITING_FOR_VISIBLE_CHATGPT_WINDOW_OR_SCAN")
             LongToastNotifier.show(this, "Hooker: ChatGPT capture timed out")
+            return
+        }
+
+        if (captureScanInProgress) {
+            if (!mainHandler.postDelayed(chatGptCapturePoll, 250L)) {
+                cancelDiagnosticScan("POLL_SCHEDULING_FAILED_WHILE_WORKER_ACTIVE")
+                chatGptCaptureMode = null
+                latestChatGptCaptureStatus = "FAILED_POLL_SCHEDULING"
+                chatGptCaptureLastPollReason = "POLL_SCHEDULING_FAILED_WHILE_WORKER_ACTIVE"
+                DiagnosticLogger.e(TAG, "ChatGPT capture poll scheduling failed while diagnostic worker remained active")
+            }
             return
         }
 
