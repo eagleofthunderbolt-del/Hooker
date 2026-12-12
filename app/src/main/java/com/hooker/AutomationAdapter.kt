@@ -41,14 +41,14 @@ internal data class SubmissionAttempt(
     val runId: String,
     val destinationWindow: AdapterWindow,
     val payloadChars: Int,
-    val sendActionAccepted: Boolean
+    val sendGestureCompleted: Boolean
 )
 
 internal data class UiAcceptanceEvidence(
     val composerEmpty: Boolean
 )
 
-/** Synchronous, single-operation adapter contracts. No callbacks or implicit threads. */
+/** Window-scoped adapter contracts. Destination submission completes asynchronously. */
 internal interface AutomationAdapter {
     val packageName: String
     fun inspectWindow(): AdapterResult<AdapterWindow>
@@ -63,8 +63,9 @@ internal interface SourceAutomationAdapter : AutomationAdapter {
 internal interface DestinationAutomationAdapter : AutomationAdapter {
     fun injectAndSend(
         payload: String,
-        runId: String
-    ): AdapterResult<SubmissionAttempt>
+        runId: String,
+        callback: (AdapterResult<SubmissionAttempt>) -> Unit
+    )
 
     fun verifyUiAcceptance(
         attempt: SubmissionAttempt
