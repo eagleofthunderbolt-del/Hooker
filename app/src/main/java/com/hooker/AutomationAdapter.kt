@@ -51,7 +51,7 @@ internal data class SubmissionAttempt(
     val runId: String,
     val destinationWindow: AdapterWindow,
     val payloadChars: Int,
-    val sendGestureCompleted: Boolean
+    val sendActionCompleted: Boolean
 )
 
 internal data class UiAcceptanceEvidence(
