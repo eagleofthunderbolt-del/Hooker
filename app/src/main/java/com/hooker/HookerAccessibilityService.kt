@@ -86,6 +86,7 @@ class HookerAccessibilityService : AccessibilityService() {
     private var safetyGateWindowId = -1
     private var safetyGateWindowSince = 0L
     private var transferEngine: TransferEngine? = null
+    private var chatGptDestinationAdapter: ChatGptDestinationAdapter? = null
 
     private enum class ChatGptCaptureMode { TREE, LAST_MESSAGE }
 
@@ -512,11 +513,21 @@ class HookerAccessibilityService : AccessibilityService() {
                 event.eventType != AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED) return
             val root = rootInActiveWindow
             try {
-                val result = ChatGptDestinationAdapter.send(root, pendingChatGPTPayload.orEmpty())
-                pendingChatGPTPayload = null
-                latestCrossAppStatus = result
-                DiagnosticLogger.i(TAG, "Cross-app transfer stopped safely: " + result)
-                Toast.makeText(this, "Hooker: " + result, Toast.LENGTH_LONG).show()
+                if (root?.packageName?.toString() != ChatGptDestinationAdapter.PACKAGE_NAME) return
+                var adapter = chatGptDestinationAdapter
+                if (adapter == null) {
+                    adapter = ChatGptDestinationAdapter(this) { result ->
+                        pendingChatGPTPayload = null
+                        latestCrossAppStatus = result
+                        chatGptDestinationAdapter = null
+                        DiagnosticLogger.i(TAG, "Cross-app transfer result=$result")
+                        Toast.makeText(this, "Hooker: " + result, Toast.LENGTH_LONG).show()
+                    }
+                    chatGptDestinationAdapter = adapter
+                }
+                if (event.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED && !adapter.isRunning) {
+                    adapter.start(pendingChatGPTPayload.orEmpty())
+                }
             } finally {
                 root?.recycle()
             }
@@ -564,7 +575,10 @@ class HookerAccessibilityService : AccessibilityService() {
         mainHandler.removeCallbacks(safetyGatePoll)
         mainHandler.removeCallbacks(chatGptCapturePoll)
         transferEngine?.cancel()
-        DiagnosticLogger.w(TAG, "Accessibility service interrupted; pending ChatGPT diagnostic capture cancelled")
+        chatGptDestinationAdapter?.cancel()
+        chatGptDestinationAdapter = null
+        pendingChatGPTPayload = null
+        DiagnosticLogger.w(TAG, "Accessibility service interrupted; pending ChatGPT work cancelled")
     }
 
     override fun onDestroy() {
@@ -578,6 +592,8 @@ class HookerAccessibilityService : AccessibilityService() {
         pendingChatGPTPayload = null
         transferEngine?.shutdown()
         transferEngine = null
+        chatGptDestinationAdapter?.shutdown()
+        chatGptDestinationAdapter = null
         if (activeService === this) activeService = null
         super.onDestroy()
     }
