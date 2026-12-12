@@ -645,7 +645,7 @@ class HookerAccessibilityService : AccessibilityService() {
                     }
                     chatGptDestinationAdapter = adapter
                 }
-                if (event.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED && !adapter.isRunning) {
+                if (!adapter.isRunning) {
                     adapter.start(pendingChatGPTPayload.orEmpty())
                 }
             } finally {
