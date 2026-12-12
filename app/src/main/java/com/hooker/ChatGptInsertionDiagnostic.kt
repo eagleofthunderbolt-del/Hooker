@@ -87,28 +87,38 @@ internal class ChatGptInsertionDiagnostic(
             finish(if (stage == Stage.VERIFY_CLEAR) "FAILED_CLEANUP_NOT_CONFIRMED" else "FAILED_DIAGNOSTIC_DEADLINE")
             return
         }
-        val root = service.rootInActiveWindow
+        // Resolve ChatGPT explicitly even when Hooker owns the active/focused window.
+        val targetWindow = ChatGptWindowResolver.resolve(service, PACKAGE_NAME)
+        val root = targetWindow.root
         if (root == null) {
-            if (stage == Stage.WAIT_FOREGROUND) schedule() else finish("FAILED_ACTIVE_WINDOW_LOST")
+            if (stage == Stage.WAIT_FOREGROUND) {
+                stableWindowId = -1
+                stableSince = 0L
+                schedule()
+            } else {
+                finish("FAILED_TARGET_WINDOW_LOST:" + targetWindow.status)
+            }
             return
         }
         try {
-            if (root.packageName?.toString() != PACKAGE_NAME) {
+            if (root.packageName?.toString() != PACKAGE_NAME ||
+                root.windowId != targetWindow.windowId
+            ) {
                 if (stage == Stage.WAIT_FOREGROUND) {
                     stableWindowId = -1
                     stableSince = 0L
                     schedule()
-                } else finish("FAILED_ACTIVE_WINDOW_PACKAGE_CHANGED")
+                } else finish("FAILED_TARGET_WINDOW_ROOT_MISMATCH")
                 return
             }
-            val bounds = Rect().also(root::getBoundsInScreen)
+            val bounds = Rect(targetWindow.bounds ?: Rect())
             if (bounds.isEmpty) {
-                finish("FAILED_ACTIVE_WINDOW_BOUNDS")
+                finish("FAILED_TARGET_WINDOW_BOUNDS")
                 return
             }
             if (stage == Stage.WAIT_FOREGROUND) {
-                if (root.windowId != stableWindowId || bounds != windowBounds) {
-                    stableWindowId = root.windowId
+                if (targetWindow.windowId != stableWindowId || bounds != windowBounds) {
+                    stableWindowId = targetWindow.windowId
                     windowBounds = Rect(bounds)
                     stableSince = SystemClock.elapsedRealtime()
                     schedule()
@@ -119,15 +129,15 @@ internal class ChatGptInsertionDiagnostic(
                     return
                 }
                 stage = Stage.INSERT
-            } else if (root.windowId != stableWindowId || bounds != windowBounds) {
-                finish("FAILED_ACTIVE_WINDOW_CHANGED")
+            } else if (targetWindow.windowId != stableWindowId || bounds != windowBounds) {
+                finish("FAILED_TARGET_WINDOW_CHANGED")
                 return
             }
             when (stage) {
-                Stage.INSERT -> insertIntoEmptyComposer(root)
-                Stage.VERIFY_INSERTION -> verifyInsertedText(root)
-                Stage.CLEAR -> clearOnlyExactTestText(root)
-                Stage.VERIFY_CLEAR -> verifyComposerCleared(root)
+                Stage.INSERT -> insertIntoEmptyComposer(root, bounds)
+                Stage.VERIFY_INSERTION -> verifyInsertedText(root, bounds)
+                Stage.CLEAR -> clearOnlyExactTestText(root, bounds)
+                Stage.VERIFY_CLEAR -> verifyComposerCleared(root, bounds)
                 else -> Unit
             }
         } catch (error: Exception) {
@@ -139,8 +149,8 @@ internal class ChatGptInsertionDiagnostic(
         if (isRunning) schedule()
     }
 
-    private fun insertIntoEmptyComposer(root: AccessibilityNodeInfo) {
-        val scan = scan(root)
+    private fun insertIntoEmptyComposer(root: AccessibilityNodeInfo, windowBounds: Rect) {
+        val scan = scan(root, windowBounds)
         try {
             if (scan.incomplete) { finish("FAILED_DISCOVERY_INCOMPLETE_BEFORE_INSERTION"); return }
             if (scan.composerCount != 1 || scan.composer == null) {
@@ -165,8 +175,8 @@ internal class ChatGptInsertionDiagnostic(
         }
     }
 
-    private fun verifyInsertedText(root: AccessibilityNodeInfo) {
-        val scan = scan(root)
+    private fun verifyInsertedText(root: AccessibilityNodeInfo, windowBounds: Rect) {
+        val scan = scan(root, windowBounds)
         try {
             if (scan.incomplete || scan.composerCount != 1 || scan.composer == null ||
                 scan.composer.text?.toString() != TEST_PAYLOAD
@@ -192,9 +202,9 @@ internal class ChatGptInsertionDiagnostic(
         }
     }
 
-    private fun clearOnlyExactTestText(root: AccessibilityNodeInfo) {
+    private fun clearOnlyExactTestText(root: AccessibilityNodeInfo, windowBounds: Rect) {
         if (cleanupAttempted) { finish("FAILED_CLEANUP_ALREADY_ATTEMPTED"); return }
-        val scan = scan(root)
+        val scan = scan(root, windowBounds)
         try {
             if (scan.incomplete || scan.composerCount != 1 || scan.composer == null) {
                 finish("FAILED_CLEANUP_PRESERVED_UNVERIFIED_COMPOSER")
@@ -219,8 +229,8 @@ internal class ChatGptInsertionDiagnostic(
         }
     }
 
-    private fun verifyComposerCleared(root: AccessibilityNodeInfo) {
-        val scan = scan(root)
+    private fun verifyComposerCleared(root: AccessibilityNodeInfo, windowBounds: Rect) {
+        val scan = scan(root, windowBounds)
         try {
             if (scan.incomplete || scan.composerCount != 1 || scan.composer == null) {
                 retryVerificationOrFinish(
@@ -280,8 +290,7 @@ internal class ChatGptInsertionDiagnostic(
     }
 
     /** Complete bounded traversal. Incomplete scans never authorize text actions. */
-    private fun scan(root: AccessibilityNodeInfo): Scan {
-        val windowBounds = Rect().also(root::getBoundsInScreen)
+    private fun scan(root: AccessibilityNodeInfo, windowBounds: Rect): Scan {
         if (windowBounds.isEmpty) {
             return Scan(0, null, 0, 0, true, 0, "WINDOW_BOUNDS_UNAVAILABLE", -1)
         }
