@@ -1529,6 +1529,8 @@ internal object ChatGptWindowResolver {
                     // prove that this large application window is not the target.
                     // Abort this poll instead of accepting another candidate.
                     if (root == null) {
+                        try { selectedRoot?.recycle() } catch (_: Exception) { }
+                        selectedRoot = null
                         DiagnosticLogger.w(
                             "Hooker",
                             "Window resolver deferred: plausible application window has null root; " +
@@ -1544,6 +1546,17 @@ internal object ChatGptWindowResolver {
                         root.packageName?.toString()
                     } catch (_: Exception) {
                         null
+                    }
+                    if (rootPackage.isNullOrBlank()) {
+                        try { selectedRoot?.recycle() } catch (_: Exception) { }
+                        selectedRoot = null
+                        DiagnosticLogger.w(
+                            "Hooker",
+                            "Window resolver deferred: plausible application window has no package identity; " +
+                                "windowId=" + window.id +
+                                "; no fallback candidate will be accepted"
+                        )
+                        return Resolution("TARGET_WINDOW_IDENTITY_UNAVAILABLE", null, -1, null)
                     }
                     val rootVisible = try {
                         root.isVisibleToUser
