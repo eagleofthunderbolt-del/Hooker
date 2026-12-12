@@ -34,7 +34,7 @@ internal data class MessageSnapshot(
     val text: String?
 )
 
-internal data class StructuralMessageEvidence(
+internal data class StructuralMessageEvidenceResult(
     val childCountIncreased: Boolean,
     val candidateAtNewestPosition: Boolean,
     val candidateInsideMessageContainer: Boolean,
@@ -70,9 +70,9 @@ internal object StructuralMessageEvidence {
     fun evaluate(
         baseline: ConversationBaseline,
         current: MessageSnapshot
-    ): StructuralMessageEvidence {
+    ): StructuralMessageEvidenceResult {
         val text = current.text?.trim().orEmpty()
-        return StructuralMessageEvidence(
+        return StructuralMessageEvidenceResult(
             childCountIncreased = current.directChildCount > baseline.directChildCount,
             candidateAtNewestPosition = current.candidateIndex == current.newestMessageIndex,
             candidateInsideMessageContainer = current.insideMessageContainer,
