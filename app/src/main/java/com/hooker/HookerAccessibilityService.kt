@@ -58,7 +58,7 @@ class HookerAccessibilityService : AccessibilityService() {
             configuredChatGptPackage = chatGptPackage
         }
 
-        fun armChatGptTreeDump(targetText: String = "test123"): Boolean =
+        fun armChatGptTreeDump(targetText: String = "Test123"): Boolean =
             activeService?.armChatGptCaptureInternal(targetText) ?: false
 
         fun armChatGptSafetyGateTest(): Boolean =
@@ -109,7 +109,7 @@ class HookerAccessibilityService : AccessibilityService() {
     private var chatGptCapturePollCount = 0
     private var chatGptCaptureLastPollReason = "NO_POLL_OBSERVATION"
     private var chatGptCaptureLastChatGptScanReason = "NO_CHATGPT_ROOT_OBSERVED"
-    private var chatGptCaptureTargetText = "test123"
+    private var chatGptCaptureTargetText = "Test123"
     private val diagnosticExecutor: ExecutorService = Executors.newSingleThreadExecutor { runnable ->
         Thread(runnable, "Hooker-ReadOnly-Diagnostics").apply { isDaemon = true }
     }
@@ -1344,13 +1344,13 @@ internal object ChatGptTextObservabilityProbe {
                             null
                         }
                         if (incompleteReason != "NONE") break
-                        if (observedText == targetText) {
+                        if (observedText?.equals(targetText, ignoreCase = true) == true) {
                             matches++
                             val isVisibleMatch = visibleToUser && intersectsWindow
                             if (isVisibleMatch) visibleMatches++ else offscreenMatches++
                             DiagnosticLogger.i(
                                 "Hooker",
-                                "Text probe exact match; bounds=[" + bounds.left + "," + bounds.top +
+                                "Text probe case-insensitive match; bounds=[" + bounds.left + "," + bounds.top +
                                     "," + bounds.right + "," + bounds.bottom + "]" +
                                     "; visibleToUser=" + visibleToUser +
                                     "; intersectsTargetWindow=" + intersectsWindow +
@@ -1459,6 +1459,21 @@ internal object ChatGptWindowResolver {
             get() = bounds.width().toLong() * bounds.height().toLong()
     }
 
+    private fun overlapsAtLeastHalfOfSmaller(first: Rect, second: Rect): Boolean {
+        val intersection = Rect(first)
+        if (!intersection.intersect(second)) return false
+
+        val intersectionArea =
+            intersection.width().toLong() * intersection.height().toLong()
+        val firstArea = first.width().toLong() * first.height().toLong()
+        val secondArea = second.width().toLong() * second.height().toLong()
+        val smallerArea = minOf(firstArea, secondArea)
+
+        // Compare against ceil(smallerArea / 2) without multiplying and risking overflow.
+        val minimumOverlap = smallerArea / 2L + smallerArea % 2L
+        return smallerArea > 0L && intersectionArea >= minimumOverlap
+    }
+
     fun resolve(
         service: android.accessibilityservice.AccessibilityService,
         packageName: String
@@ -1559,11 +1574,19 @@ internal object ChatGptWindowResolver {
         val ranked = targetCandidates.sortedByDescending { it.area }
         val largest = ranked.first()
         val tiedLargest = ranked.count { it.area == largest.area } > 1
-        val unresolvedCouldOutrank = unresolvedWindows.any { it.area >= largest.area }
+        val unresolvedCouldOutrank = unresolvedWindows.any { unresolved ->
+            targetCandidates.any { candidate ->
+                overlapsAtLeastHalfOfSmaller(unresolved.bounds, candidate.bounds)
+            }
+        }
 
         if (unresolvedCouldOutrank) {
             targetCandidates.forEach { try { it.root.recycle() } catch (_: Exception) { } }
-            val blockers = unresolvedWindows.filter { it.area >= largest.area }
+            val blockers = unresolvedWindows.filter { unresolved ->
+                targetCandidates.any { candidate ->
+                    overlapsAtLeastHalfOfSmaller(unresolved.bounds, candidate.bounds)
+                }
+            }
                 .joinToString(" | ") {
                     "windowId=" + it.windowId + ";area=" + it.area + ";bounds=[" +
                         it.bounds.left + "," + it.bounds.top + "," + it.bounds.right + "," + it.bounds.bottom + "]"
