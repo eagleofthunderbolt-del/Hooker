@@ -821,10 +821,14 @@ class HookerAccessibilityService : AccessibilityService() {
 /**
  * Read-only, exact-text observability probe for a single explicitly supplied test string.
  *
- * It first identifies one visible scrollable container and one visible editable composer
- * below the observed lower-screen threshold. It then traverses only that scrollable
- * container, skipping the composer subtree, and compares visible TextView.text values.
- * It never logs or stores the text it reads.
+ * The composer and history region are discovered independently from the full window tree.
+ * Among visible scrollable nodes, the candidate with the largest screen-bounds area is
+ * selected. Equal-largest candidates are ambiguous and fail closed.
+ *
+ * Composer exclusion is based only on accessibility-tree paths. If the composer is a
+ * descendant of the selected scrollable, its subtree is skipped. If it is a sibling,
+ * it is naturally outside the selected subtree and does not invalidate discovery.
+ * No screen-rectangle intersection is used to infer tree membership.
  */
 internal object ChatGptTextObservabilityProbe {
     private const val PACKAGE_NAME = "com.openai.chatgpt"
@@ -879,6 +883,8 @@ internal object ChatGptTextObservabilityProbe {
         queue.addLast(Entry(AccessibilityNodeInfo.obtain(root), 0, emptyList()))
         var visited = 0
         var scrollableCount = 0
+        var largestArea = -1L
+        var largestCandidateCount = 0
         var scrollablePath: List<Int>? = null
         var scrollableNode: AccessibilityNodeInfo? = null
         val composerPaths = mutableListOf<List<Int>>()
@@ -898,13 +904,22 @@ internal object ChatGptTextObservabilityProbe {
                         incompleteReason = "DEPTH_LIMIT"
                         break
                     }
-                    val bounds = android.graphics.Rect().also(node::getBoundsInScreen)
 
+                    val bounds = android.graphics.Rect().also(node::getBoundsInScreen)
                     if (node.isScrollable && node.isVisibleToUser && !bounds.isEmpty) {
                         scrollableCount++
-                        if (scrollableCount == 1) {
-                            scrollablePath = entry.path
-                            scrollableNode = AccessibilityNodeInfo.obtain(node)
+                        val area = bounds.width().toLong() * bounds.height().toLong()
+                        when {
+                            area > largestArea -> {
+                                scrollableNode?.recycle()
+                                scrollableNode = AccessibilityNodeInfo.obtain(node)
+                                scrollablePath = entry.path
+                                largestArea = area
+                                largestCandidateCount = 1
+                            }
+                            area == largestArea -> {
+                                largestCandidateCount++
+                            }
                         }
                     }
 
@@ -955,29 +970,51 @@ internal object ChatGptTextObservabilityProbe {
 
         if (incompleteReason != "NONE") {
             scrollableNode?.recycle()
-            return Result("UNKNOWN_INCOMPLETE_TREE", scrollableCount, 0, 0, visited, incompleteReason)
-        }
-        if (scrollableCount != 1 || scrollableNode == null || scrollablePath == null) {
-            scrollableNode?.recycle()
-            return Result("FAILED_SCROLLABLE_NOT_UNIQUE", scrollableCount, 0, 0, visited, "NONE")
+            return Result(
+                "UNKNOWN_INCOMPLETE_TREE",
+                scrollableCount,
+                composerPaths.size,
+                0,
+                visited,
+                incompleteReason
+            )
         }
 
-        val composerCandidates = composerPaths.filter {
-            it.size > scrollablePath.size && isPrefix(scrollablePath, it)
-        }
-        if (composerCandidates.size != 1) {
-            scrollableNode.recycle()
+        if (scrollableNode == null || scrollablePath == null) {
             return Result(
-                "FAILED_COMPOSER_NOT_UNIQUE",
+                "FAILED_SCROLLABLE_NOT_FOUND",
                 scrollableCount,
-                composerCandidates.size,
+                composerPaths.size,
                 0,
                 visited,
                 "NONE"
             )
         }
-        val composerRelativePath = composerCandidates.single().drop(scrollablePath.size)
+        if (largestCandidateCount != 1) {
+            scrollableNode.recycle()
+            return Result(
+                "FAILED_SCROLLABLE_LARGEST_TIE",
+                scrollableCount,
+                composerPaths.size,
+                0,
+                visited,
+                "NONE"
+            )
+        }
+        if (composerPaths.size != 1) {
+            scrollableNode.recycle()
+            return Result(
+                "FAILED_COMPOSER_NOT_UNIQUE",
+                scrollableCount,
+                composerPaths.size,
+                0,
+                visited,
+                "NONE"
+            )
+        }
 
+        val selectedScrollablePath = scrollablePath
+        val composerPath = composerPaths.single()
         val contentQueue = java.util.ArrayDeque<Entry>()
         contentQueue.addLast(Entry(AccessibilityNodeInfo.obtain(scrollableNode), 0, emptyList()))
         scrollableNode.recycle()
@@ -990,7 +1027,11 @@ internal object ChatGptTextObservabilityProbe {
                 val entry = contentQueue.removeFirst()
                 val node = entry.node
                 try {
-                    if (isPrefix(composerRelativePath, entry.path)) continue
+                    val absolutePath = selectedScrollablePath + entry.path
+                    // Exclude only the composer branch when its actual tree path is
+                    // inside the selected scrollable. A sibling composer is not a match.
+                    if (isPrefix(composerPath, absolutePath)) continue
+
                     contentVisited++
                     if (contentVisited > MAX_NODES) {
                         incompleteReason = "NODE_BUDGET"
@@ -1058,7 +1099,7 @@ internal object ChatGptTextObservabilityProbe {
         return Result(
             status,
             scrollableCount,
-            composerCandidates.size,
+            composerPaths.size,
             matches,
             visited + contentVisited,
             incompleteReason
