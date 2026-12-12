@@ -34,7 +34,7 @@ jobs:
         run: keytool -list -keystore app/debug.keystore -storepass android -alias androiddebugkey
 
       - name: Run unit tests and build APK
-        run: ./gradlew testDebugUnitTest assembleDebug -PversionCode=${{ github.run_number }} -PhookerCommit=${{ github.sha }}
+        run: ./gradlew testDebugUnitTest assembleDebug -PversionCode=$((1000000 + ${{ github.run_number }})) -PhookerCommit=${{ github.sha }}
 
       - name: Publish APK to GitHub Releases
         uses: softprops/action-gh-release@v2
