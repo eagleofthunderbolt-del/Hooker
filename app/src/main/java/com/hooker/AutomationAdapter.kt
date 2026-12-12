@@ -26,10 +26,14 @@ internal data class AdapterWindow(
 internal data class ExtractedMessage(
     val text: String,
     val sourceWindow: AdapterWindow,
-    val roleVerified: Boolean
+    val roleVerified: Boolean,
+    /** True only after a Stop control was observed and then stably disappeared. */
+    val generationCycleObserved: Boolean = false
 ) {
+    // Generation correlation is operational evidence, not semantic sender metadata.
     val eligibleForTransfer: Boolean
-        get() = text.isNotBlank() && roleVerified && sourceWindow.hasValidBounds
+        get() = text.isNotBlank() && (roleVerified || generationCycleObserved) &&
+            sourceWindow.hasValidBounds
 }
 
 internal data class ScrollEvidence(
@@ -56,6 +60,8 @@ internal interface AutomationAdapter {
 }
 
 internal interface SourceAutomationAdapter : AutomationAdapter {
+    /** Fresh snapshot: true while the source app exposes its generation Stop control. */
+    fun isGenerationInProgress(): AdapterResult<Boolean>
     fun scrollToLatest(window: AdapterWindow): AdapterResult<ScrollEvidence>
     fun extractLatestAssistantMessage(window: AdapterWindow): AdapterResult<ExtractedMessage>
 }

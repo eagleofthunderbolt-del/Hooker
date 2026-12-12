@@ -33,6 +33,41 @@ internal class DeepSeekAdapter(
         }
     }
 
+    override fun isGenerationInProgress(): AdapterResult<Boolean> {
+        val resolved = when (val result = AccessibilityWindowResolver.resolve(service, packageName)) {
+            is AdapterResult.Ready -> result.value
+            is AdapterResult.Failed -> return result
+            is AdapterResult.Unknown -> return result
+        }
+        try {
+            val stopLabels = setOf(
+                "stop", "stop generating", "stop generating response",
+                "stop response", "stop generation"
+            )
+            return when (val found = AccessibilityTree.findAll(resolved.root) { node ->
+                node.isVisibleToUser &&
+                    node.contentDescription?.toString()?.trim()?.lowercase() in stopLabels
+            }) {
+                is AdapterResult.Ready -> {
+                    val nodes = found.value
+                    try {
+                        when (nodes.size) {
+                            0 -> AdapterResult.Ready(false)
+                            1 -> AdapterResult.Ready(true)
+                            else -> AdapterResult.Unknown("SOURCE_STOP_CONTROL_AMBIGUOUS")
+                        }
+                    } finally {
+                        nodes.forEach { it.recycle() }
+                    }
+                }
+                is AdapterResult.Failed -> found
+                is AdapterResult.Unknown -> found
+            }
+        } finally {
+            resolved.root.recycle()
+        }
+    }
+
     override fun scrollToLatest(window: AdapterWindow): AdapterResult<ScrollEvidence> {
         if (window.packageName != packageName || !window.hasValidBounds) {
             return AdapterResult.Failed("INVALID_SOURCE_WINDOW")

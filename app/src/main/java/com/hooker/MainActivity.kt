@@ -109,12 +109,12 @@ class MainActivity : Activity() {
             setOnClickListener { copyExtractedResponse() }
         }
         val runAutomationLoop = Button(this).apply {
-            text = "RUN AUTOMATION LOOP"
+            text = "START AUTOMATION LOOP"
             setOnClickListener {
                 refreshTargets()
                 HookerAccessibilityService.configureTargetPackages(detectedTargets, detectedChatGptPackage)
                 if (HookerAccessibilityService.runAutomationLoop()) {
-                    status.text = "DRY_RUN_READY: DeepSeek extraction and ChatGPT window verified. No transfer was executed."
+                    status.text = "Automation loop started. Keep DeepSeek visible while it is generating; Hooker waits for its Stop control to disappear before extracting and sending once."
                 } else {
                     status.text = HookerAccessibilityService.latestAutomationLoopStatus
                         ?: "FAILED_AUTOMATION_LOOP"
@@ -234,6 +234,9 @@ class MainActivity : Activity() {
         }
         HookerAccessibilityService.latestChatGptInsertionStatus?.let { result ->
             status.text = "ChatGPT insertion diagnostic: " + result
+        }
+        HookerAccessibilityService.latestAutomationLoopStatus?.let { result ->
+            status.text = "Automation loop: " + result
         }
         val currentDump = HookerAccessibilityService.latestDump
         if (currentDump != null && currentDump !== displayedDump) {

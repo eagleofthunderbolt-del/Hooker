@@ -18,8 +18,8 @@ android {
         versionCode = providers.gradleProperty("versionCode").orNull?.toInt() ?: 1
         versionName = "0.1.0"
         buildConfigField("String", "GIT_COMMIT", "\"$hookerCommit\"")
-        buildConfigField("boolean", "DIAGNOSTIC_ONLY", "true")
-        buildConfigField("boolean", "SEND_ENABLED", "false")
+        buildConfigField("boolean", "DIAGNOSTIC_ONLY", "false")
+        buildConfigField("boolean", "SEND_ENABLED", "true")
     }
     signingConfigs {
         getByName("debug") {
