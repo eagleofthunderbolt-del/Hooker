@@ -25,6 +25,8 @@ internal class ChatGptInsertionDiagnostic(
         private const val DEADLINE_MS = 15_000L
         private const val STABLE_WINDOW_MS = 750L
         private const val POLL_INTERVAL_MS = 100L
+        private const val VERIFY_INSERTION_DEADLINE_MS = 2_500L
+        private const val VERIFY_CLEANUP_DEADLINE_MS = 2_500L
         private const val MAX_NODES = 512
         private const val MAX_DEPTH = 50
         private const val MIN_COMPOSER_TOP_FRACTION = 0.60f
@@ -50,6 +52,7 @@ internal class ChatGptInsertionDiagnostic(
     private var poll: Runnable? = null
     private var insertionState = "FAILED_UI_STATE_UNKNOWN_OR_BUSY"
     private var cleanupAttempted = false
+    private var stageDeadlineAt = 0L
 
     val isRunning: Boolean get() = stage != Stage.FINISHED
 
@@ -153,6 +156,7 @@ internal class ChatGptInsertionDiagnostic(
                 "; payloadChars=" + TEST_PAYLOAD.length)
             if (!accepted) { finish("FAILED_INSERTION_ACTION_REJECTED"); return }
             stage = Stage.VERIFY_INSERTION
+            stageDeadlineAt = SystemClock.elapsedRealtime() + VERIFY_INSERTION_DEADLINE_MS
         } finally {
             scan.composer?.recycle()
         }
@@ -161,13 +165,14 @@ internal class ChatGptInsertionDiagnostic(
     private fun verifyInsertedText(root: AccessibilityNodeInfo) {
         val scan = scan(root)
         try {
-            if (scan.incomplete) { finish("FAILED_DISCOVERY_INCOMPLETE_AFTER_INSERTION"); return }
-            if (scan.composerCount != 1 || scan.composer == null) {
-                finish("FAILED_COMPOSER_NOT_UNIQUE_AFTER_INSERTION")
-                return
-            }
-            if (scan.composer.text?.toString() != TEST_PAYLOAD) {
-                finish("FAILED_INSERTION_NOT_CONFIRMED")
+            if (scan.incomplete || scan.composerCount != 1 || scan.composer == null ||
+                scan.composer.text?.toString() != TEST_PAYLOAD
+            ) {
+                retryVerificationOrFinish(
+                    "FAILED_INSERTION_NOT_CONFIRMED",
+                    "insertion",
+                    scan
+                )
                 return
             }
             insertionState = if (scan.sendLabelCount == 1) {
@@ -205,6 +210,7 @@ internal class ChatGptInsertionDiagnostic(
                 "; no Send or Stop action")
             if (!accepted) { finish("FAILED_CLEANUP_ACTION_REJECTED"); return }
             stage = Stage.VERIFY_CLEAR
+            stageDeadlineAt = SystemClock.elapsedRealtime() + VERIFY_CLEANUP_DEADLINE_MS
         } finally {
             scan.composer?.recycle()
         }
@@ -213,12 +219,14 @@ internal class ChatGptInsertionDiagnostic(
     private fun verifyComposerCleared(root: AccessibilityNodeInfo) {
         val scan = scan(root)
         try {
-            if (scan.incomplete || scan.composerCount != 1 || scan.composer == null) {
-                finish("FAILED_CLEANUP_NOT_VERIFIED_COMPOSER_UNAVAILABLE")
-                return
-            }
-            if (scan.composer.text?.toString().orEmpty().isNotEmpty()) {
-                finish("FAILED_CLEANUP_NOT_CONFIRMED")
+            if (scan.incomplete || scan.composerCount != 1 || scan.composer == null ||
+                scan.composer.text?.toString().orEmpty().isNotEmpty()
+            ) {
+                retryVerificationOrFinish(
+                    "FAILED_CLEANUP_NOT_CONFIRMED",
+                    "cleanup",
+                    scan
+                )
                 return
             }
             finish(if (insertionState == "FAILED_UI_STATE_UNKNOWN_OR_BUSY") {
@@ -229,6 +237,25 @@ internal class ChatGptInsertionDiagnostic(
         } finally {
             scan.composer?.recycle()
         }
+    }
+
+    /**
+     * Verification scans may observe a transient accessibility-tree gap after Compose updates.
+     * Retry within a short stage deadline; never repeat insertion or cleanup actions here.
+     */
+    private fun retryVerificationOrFinish(
+        failureResult: String,
+        phase: String,
+        scan: Scan
+    ) {
+        if (SystemClock.elapsedRealtime() < stageDeadlineAt) return
+        DiagnosticLogger.w(
+            TAG,
+            "ChatGPT $phase verification deadline expired; composerCount=" + scan.composerCount +
+                "; traversalIncomplete=" + scan.incomplete +
+                "; visitedNodes=" + scan.visitedNodes
+        )
+        finish(failureResult)
     }
 
     /** Complete bounded traversal. Incomplete scans never authorize text actions. */
