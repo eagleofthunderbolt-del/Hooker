@@ -20,6 +20,19 @@ internal object HookerNotifications {
         Build.VERSION.SDK_INT < 33 ||
             context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
 
+    /** True only when the app can currently publish a durable outcome notification. */
+    fun canReportOutcomes(context: Context): Boolean {
+        ensureChannel(context)
+        if (!hasPermission(context)) return false
+        val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        if (!manager.areNotificationsEnabled()) return false
+        if (Build.VERSION.SDK_INT >= 26) {
+            val channel = manager.getNotificationChannel(CHANNEL_ID) ?: return false
+            if (channel.importance == NotificationManager.IMPORTANCE_NONE) return false
+        }
+        return true
+    }
+
     fun ensureChannel(context: Context) {
         if (Build.VERSION.SDK_INT < 26) return
         val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
@@ -33,8 +46,7 @@ internal object HookerNotifications {
     }
 
     fun postOutcome(context: Context, title: String, result: String): Boolean {
-        ensureChannel(context)
-        if (!hasPermission(context)) {
+        if (!canReportOutcomes(context)) {
             DiagnosticLogger.w("Hooker", "Outcome notification unavailable: POST_NOTIFICATIONS permission not granted")
             return false
         }

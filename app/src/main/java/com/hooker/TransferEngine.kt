@@ -553,22 +553,19 @@ internal class TransferEngine(
         if (composerLookupDuration >= 100L) {
             DiagnosticLogger.w(TAG, "WAIT_CLEAR composer tree lookup durationMs=$composerLookupDuration")
         }
+        var composerPositivelyEmpty = false
         if (composer != null) {
             try {
                 val text = composer.text?.toString().orEmpty().trim()
                 val hint = composer.hintText?.toString().orEmpty().trim()
-                // DeepSeek may expose its empty-state placeholder as node text.
-                // Treat only an identified composer with an empty/hint/known-placeholder
-                // value as positive UI evidence. A missing node is never success.
-                val positivelyEmpty = text.isEmpty() ||
+                // Clearing is necessary but not sufficient: the destination must
+                // also expose a newly added message containing this exact payload.
+                composerPositivelyEmpty = text.isEmpty() ||
                     (hint.isNotEmpty() && text == hint) ||
                     text == "Type a message"
-                if (positivelyEmpty) {
-                    DiagnosticLogger.i(TAG, "WAIT_CLEAR positive evidence=identified_empty_composer")
-                    finish("SUCCEEDED")
-                    return
+                if (!composerPositivelyEmpty) {
+                    logWaiting("WAIT_CLEAR: identified composer still contains text")
                 }
-                logWaiting("WAIT_CLEAR: identified composer still contains text")
             } finally {
                 composer.recycle()
             }
@@ -576,8 +573,8 @@ internal class TransferEngine(
             return
         }
 
-        // A missing composer is inconclusive. Check the message list at a bounded
-        // frequency, and only accept a count increase over the pre-send snapshot.
+        // Require both an identified empty composer and a new exact-payload message.
+        // This prevents a pre-existing empty composer from being mistaken for success.
         val now = SystemClock.uptimeMillis()
         if (now - lastMessageEvidenceCheckAt >= 500L) {
             lastMessageEvidenceCheckAt = now
@@ -587,20 +584,23 @@ internal class TransferEngine(
             val baseline = payloadOccurrenceBaseline
             DiagnosticLogger.i(
                 TAG,
-                "WAIT_CLEAR message evidence baseline=$baseline current=$currentCount scanDurationMs=$messageScanDuration"
+                "WAIT_CLEAR message evidence baseline=$baseline current=$currentCount " +
+                    "composerEmpty=$composerPositivelyEmpty scanDurationMs=$messageScanDuration"
             )
-            if (baseline != null && currentCount != null && currentCount > baseline) {
-                DiagnosticLogger.i(TAG, "WAIT_CLEAR positive evidence=new_payload_message_node")
-                finish("SUCCEEDED")
+            if (composerPositivelyEmpty && baseline != null &&
+                currentCount != null && currentCount > baseline
+            ) {
+                DiagnosticLogger.i(TAG, "WAIT_CLEAR positive evidence=new_payload_message_and_composer_cleared")
+                finish("UI_ACCEPTED_NEW_MESSAGE_COMPOSER_CLEARED_BACKEND_UNCONFIRMED")
                 return
             }
         }
 
         logWaiting(
-            if (composer == null) {
-                "WAIT_CLEAR: composer temporarily unavailable; waiting for positive evidence"
-            } else {
-                "WAIT_CLEAR: no positive submission evidence yet"
+            when {
+                composer == null -> "WAIT_CLEAR: composer temporarily unavailable; waiting for positive evidence"
+                !composerPositivelyEmpty -> "WAIT_CLEAR: composer is not positively empty"
+                else -> "WAIT_CLEAR: no new exact-payload message evidence yet"
             }
         )
     }

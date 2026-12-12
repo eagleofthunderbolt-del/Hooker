@@ -129,6 +129,7 @@ internal object HookerAutomationLoop {
                 is AdapterResult.Failed -> return "FAILED_SOURCE_EXTRACTION:" + result.reason
                 is AdapterResult.Unknown -> return "UNKNOWN_SOURCE_EXTRACTION:" + result.reason
             }
+            if (!extracted.roleVerified) return "FAILED_SOURCE_ROLE_NOT_VERIFIED"
             if (!extracted.eligibleForTransfer) return "FAILED_SOURCE_CANDIDATE_NOT_ELIGIBLE"
             if (extracted.text.isBlank()) return "FAILED_EMPTY_SOURCE_CANDIDATE"
 

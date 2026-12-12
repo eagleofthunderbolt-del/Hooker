@@ -884,6 +884,10 @@ class HookerAccessibilityService : AccessibilityService() {
      * launches an app, reads ChatGPT conversation text, inserts, clicks, or sends.
      */
     private fun runAutomationLoopInternal(): Boolean {
+        if (!HookerNotifications.canReportOutcomes(this)) {
+            latestAutomationLoopStatus = "FAILED_OUTCOME_NOTIFICATION_UNAVAILABLE"
+            return false
+        }
         if (!BuildConfig.SEND_ENABLED || BuildConfig.DIAGNOSTIC_ONLY) {
             latestAutomationLoopStatus = "FAILED_SEND_DISABLED_BY_BUILD_CONFIGURATION"
             return false
@@ -943,6 +947,10 @@ class HookerAccessibilityService : AccessibilityService() {
     }
 
     private fun startDeepSeekTestInternal(): Boolean {
+        if (!HookerNotifications.canReportOutcomes(this)) {
+            latestTransferStatus = "FAILED_OUTCOME_NOTIFICATION_UNAVAILABLE"
+            return false
+        }
         if (!BuildConfig.SEND_ENABLED || BuildConfig.DIAGNOSTIC_ONLY) {
             latestTransferStatus = "FAILED_SEND_DISABLED"
             DiagnosticLogger.w(TAG, "DeepSeek send test blocked by build safety flags")
