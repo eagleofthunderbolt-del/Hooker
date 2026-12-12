@@ -7,10 +7,11 @@ import android.view.accessibility.AccessibilityNodeInfo
 /**
  * Experimental ChatGPT source adapter.
  *
- * CenterX is candidate-ranking evidence only. It never sets roleVerified=true,
- * and the current coordinator must not use this candidate to authorize Send.
- * Generation and scroll observations remain UNKNOWN until ChatGPT-specific
- * control and message-list selectors are validated from fresh device trees.
+ * The user's explicit prototype authorization permits an unambiguous
+ * GEOMETRIC_EXPERIMENTAL candidate to qualify for Send; it is never semantic
+ * role proof. Generation and scroll observations remain UNKNOWN until
+ * ChatGPT-specific control and message-list selectors are validated from
+ * fresh device trees.
  */
 internal class ChatGptSourceAdapter(
     private val service: AccessibilityService
