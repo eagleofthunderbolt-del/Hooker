@@ -536,8 +536,21 @@ class HookerAccessibilityService : AccessibilityService() {
                     capturedRoot,
                     applyFilter = false
                 )
+                // Read-only observability probe: compare only against the user-provided
+                // harmless target. Raw conversation text is never logged or appended.
+                val textProbe = ChatGptTextObservabilityProbe.evaluate(capturedRoot, "test123")
+                val probeReport = textProbe.toReport()
+                DiagnosticLogger.i(
+                    TAG,
+                    "ChatGPT read-only text probe result=" + textProbe.status +
+                        "; scrollableCount=" + textProbe.scrollableCount +
+                        "; composerCount=" + textProbe.composerCount +
+                        "; matchedTextViews=" + textProbe.matchedTextViews +
+                        "; visitedNodes=" + textProbe.visitedNodes +
+                        "; incompleteReason=" + textProbe.incompleteReason
+                )
                 val contextReport = contextScan?.report ?: "CONTEXT_LIMIT_SCAN unavailable"
-                latestDump = dump + "\n\n" + contextReport
+                latestDump = dump + "\n\n" + contextReport + "\n\n" + probeReport
                 latestChatGptCaptureStatus = when {
                     contextLimitDetected -> "CAPTURED_CONTEXT_LIMIT_INDICATOR"
                     contextScan?.truncated == true -> "CAPTURED_SCAN_TRUNCATED"
@@ -801,5 +814,262 @@ class HookerAccessibilityService : AccessibilityService() {
         chatGptInsertionDiagnostic = null
         if (activeService === this) activeService = null
         super.onDestroy()
+    }
+}
+
+
+/**
+ * Read-only, exact-text observability probe for a single explicitly supplied test string.
+ *
+ * It first identifies one visible scrollable container and one visible editable composer
+ * below the observed lower-screen threshold. It then traverses only that scrollable
+ * container, skipping the composer subtree, and compares visible TextView.text values.
+ * It never logs or stores the text it reads.
+ */
+internal object ChatGptTextObservabilityProbe {
+    private const val PACKAGE_NAME = "com.openai.chatgpt"
+    private const val MAX_NODES = 3_000
+    private const val MAX_DEPTH = 60
+    private const val COMPOSER_TOP_FRACTION = 0.60f
+
+    data class Result(
+        val status: String,
+        val scrollableCount: Int,
+        val composerCount: Int,
+        val matchedTextViews: Int,
+        val visitedNodes: Int,
+        val incompleteReason: String
+    ) {
+        fun toReport(): String = buildString {
+            appendLine("HOOKER_TEXT_PROBE_BEGIN")
+            appendLine("status=$status")
+            appendLine("targetChars=7")
+            appendLine("scrollableCount=$scrollableCount")
+            appendLine("composerCount=$composerCount")
+            appendLine("matchedTextViews=$matchedTextViews")
+            appendLine("visitedNodes=$visitedNodes")
+            appendLine("incompleteReason=$incompleteReason")
+            appendLine("rawTextLogged=false")
+            appendLine("HOOKER_TEXT_PROBE_END")
+        }
+    }
+
+    private data class Entry(
+        val node: AccessibilityNodeInfo,
+        val depth: Int,
+        val path: List<Int>
+    )
+
+    fun evaluate(root: AccessibilityNodeInfo, targetText: String): Result {
+        if (root.packageName?.toString() != PACKAGE_NAME) {
+            return Result("FAILED_WRONG_PACKAGE", 0, 0, 0, 0, "WRONG_PACKAGE")
+        }
+        if (targetText.isEmpty()) {
+            return Result("FAILED_EMPTY_TARGET", 0, 0, 0, 0, "EMPTY_TARGET")
+        }
+
+        val windowBounds = android.graphics.Rect().also(root::getBoundsInScreen)
+        if (windowBounds.isEmpty) {
+            return Result("FAILED_WINDOW_BOUNDS", 0, 0, 0, 0, "WINDOW_BOUNDS_UNAVAILABLE")
+        }
+        val composerTop = windowBounds.top +
+            (windowBounds.height() * COMPOSER_TOP_FRACTION).toInt()
+
+        val queue = java.util.ArrayDeque<Entry>()
+        queue.addLast(Entry(AccessibilityNodeInfo.obtain(root), 0, emptyList()))
+        var visited = 0
+        var scrollableCount = 0
+        var scrollablePath: List<Int>? = null
+        var scrollableNode: AccessibilityNodeInfo? = null
+        val composerPaths = mutableListOf<List<Int>>()
+        var incompleteReason = "NONE"
+
+        try {
+            while (queue.isNotEmpty()) {
+                val entry = queue.removeFirst()
+                val node = entry.node
+                try {
+                    visited++
+                    if (visited > MAX_NODES) {
+                        incompleteReason = "NODE_BUDGET"
+                        break
+                    }
+                    if (entry.depth > MAX_DEPTH) {
+                        incompleteReason = "DEPTH_LIMIT"
+                        break
+                    }
+                    val bounds = android.graphics.Rect().also(node::getBoundsInScreen)
+
+                    if (node.isScrollable && node.isVisibleToUser && !bounds.isEmpty) {
+                        scrollableCount++
+                        if (scrollableCount == 1) {
+                            scrollablePath = entry.path
+                            scrollableNode = AccessibilityNodeInfo.obtain(node)
+                        }
+                    }
+
+                    if (node.className?.toString() == "android.widget.EditText" &&
+                        node.isEditable && node.isClickable && node.isEnabled &&
+                        node.isVisibleToUser && !bounds.isEmpty &&
+                        bounds.top >= composerTop &&
+                        bounds.left >= windowBounds.left && bounds.right <= windowBounds.right &&
+                        bounds.bottom <= windowBounds.bottom
+                    ) {
+                        composerPaths.add(entry.path)
+                    }
+
+                    val childCount = node.childCount
+                    if (entry.depth >= MAX_DEPTH && childCount > 0) {
+                        incompleteReason = "DEPTH_LIMIT"
+                        break
+                    }
+                    for (index in 0 until childCount) {
+                        if (visited + queue.size >= MAX_NODES) {
+                            incompleteReason = "NODE_BUDGET"
+                            break
+                        }
+                        val child = try {
+                            node.getChild(index)
+                        } catch (_: Exception) {
+                            incompleteReason = "CHILD_ACCESS_EXCEPTION"
+                            break
+                        }
+                        if (child == null) {
+                            incompleteReason = "CHILD_UNAVAILABLE"
+                            break
+                        }
+                        queue.addLast(Entry(child, entry.depth + 1, entry.path + index))
+                    }
+                    if (incompleteReason != "NONE") break
+                } finally {
+                    node.recycle()
+                }
+            }
+        } catch (_: Exception) {
+            incompleteReason = "TRAVERSAL_EXCEPTION"
+        } finally {
+            while (queue.isNotEmpty()) {
+                try { queue.removeFirst().node.recycle() } catch (_: Exception) { }
+            }
+        }
+
+        if (incompleteReason != "NONE") {
+            scrollableNode?.recycle()
+            return Result("UNKNOWN_INCOMPLETE_TREE", scrollableCount, 0, 0, visited, incompleteReason)
+        }
+        if (scrollableCount != 1 || scrollableNode == null || scrollablePath == null) {
+            scrollableNode?.recycle()
+            return Result("FAILED_SCROLLABLE_NOT_UNIQUE", scrollableCount, 0, 0, visited, "NONE")
+        }
+
+        val composerCandidates = composerPaths.filter {
+            it.size > scrollablePath.size && isPrefix(scrollablePath, it)
+        }
+        if (composerCandidates.size != 1) {
+            scrollableNode.recycle()
+            return Result(
+                "FAILED_COMPOSER_NOT_UNIQUE",
+                scrollableCount,
+                composerCandidates.size,
+                0,
+                visited,
+                "NONE"
+            )
+        }
+        val composerRelativePath = composerCandidates.single().drop(scrollablePath.size)
+
+        val contentQueue = java.util.ArrayDeque<Entry>()
+        contentQueue.addLast(Entry(AccessibilityNodeInfo.obtain(scrollableNode), 0, emptyList()))
+        scrollableNode.recycle()
+        var contentVisited = 0
+        var matches = 0
+        incompleteReason = "NONE"
+
+        try {
+            while (contentQueue.isNotEmpty()) {
+                val entry = contentQueue.removeFirst()
+                val node = entry.node
+                try {
+                    if (isPrefix(composerRelativePath, entry.path)) continue
+                    contentVisited++
+                    if (contentVisited > MAX_NODES) {
+                        incompleteReason = "NODE_BUDGET"
+                        break
+                    }
+                    if (entry.depth > MAX_DEPTH) {
+                        incompleteReason = "DEPTH_LIMIT"
+                        break
+                    }
+
+                    if (node.className?.toString() == "android.widget.TextView" &&
+                        node.isVisibleToUser
+                    ) {
+                        val observedText = try {
+                            node.text?.toString()
+                        } catch (_: Exception) {
+                            incompleteReason = "TEXT_READ_EXCEPTION"
+                            null
+                        }
+                        if (incompleteReason != "NONE") break
+                        if (observedText == targetText) matches++
+                    }
+
+                    val childCount = node.childCount
+                    if (entry.depth >= MAX_DEPTH && childCount > 0) {
+                        incompleteReason = "DEPTH_LIMIT"
+                        break
+                    }
+                    for (index in 0 until childCount) {
+                        if (contentVisited + contentQueue.size >= MAX_NODES) {
+                            incompleteReason = "NODE_BUDGET"
+                            break
+                        }
+                        val child = try {
+                            node.getChild(index)
+                        } catch (_: Exception) {
+                            incompleteReason = "CHILD_ACCESS_EXCEPTION"
+                            break
+                        }
+                        if (child == null) {
+                            incompleteReason = "CHILD_UNAVAILABLE"
+                            break
+                        }
+                        contentQueue.addLast(Entry(child, entry.depth + 1, entry.path + index))
+                    }
+                    if (incompleteReason != "NONE") break
+                } finally {
+                    node.recycle()
+                }
+            }
+        } catch (_: Exception) {
+            incompleteReason = "TRAVERSAL_EXCEPTION"
+        } finally {
+            while (contentQueue.isNotEmpty()) {
+                try { contentQueue.removeFirst().node.recycle() } catch (_: Exception) { }
+            }
+        }
+
+        val status = when {
+            incompleteReason != "NONE" -> "UNKNOWN_INCOMPLETE_CONTENT_TREE"
+            matches == 1 -> "MATCHED_EXACTLY_ONCE"
+            matches > 1 -> "AMBIGUOUS_MULTIPLE_MATCHES"
+            else -> "TARGET_NOT_OBSERVED"
+        }
+        return Result(
+            status,
+            scrollableCount,
+            composerCandidates.size,
+            matches,
+            visited + contentVisited,
+            incompleteReason
+        )
+    }
+
+    private fun isPrefix(prefix: List<Int>, path: List<Int>): Boolean {
+        if (prefix.size > path.size) return false
+        for (index in prefix.indices) {
+            if (prefix[index] != path[index]) return false
+        }
+        return true
     }
 }
