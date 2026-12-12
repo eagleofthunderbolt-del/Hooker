@@ -120,7 +120,10 @@ class MainActivity : Activity() {
                 HookerAccessibilityService.configureTargetPackages(detectedTargets, detectedChatGptPackage)
                 if (HookerAccessibilityService.armTreeDump()) {
                     displayedDump = null
-                    status.text = "Dump armed. Switch to ChatGPT or DeepSeek. The next accessibility update from a detected app will be captured once."
+                    status.text =
+                        "Unfiltered structural dump armed. Switch to ChatGPT full-screen. " +
+                        "All visited nodes are emitted within the 3000-node / 60-depth limits; " +
+                        "node text is never read and content descriptions remain redacted except safe control labels."
                 } else {
                     status.text = "No detected target app or Accessibility Service disconnected. Refresh and enable Hooker in Accessibility settings."
                 }

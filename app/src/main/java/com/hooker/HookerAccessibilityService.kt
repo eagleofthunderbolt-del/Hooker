@@ -57,7 +57,7 @@ class HookerAccessibilityService : AccessibilityService() {
         fun armChatGptTreeDump(): Boolean =
             activeService?.armChatGptCaptureInternal() ?: false
 
-                fun armChatGptSafetyGateTest(): Boolean =
+        fun armChatGptSafetyGateTest(): Boolean =
             activeService?.armChatGptSafetyGateTestInternal() ?: false
 
         fun startChatGptDiscoveryTest(): Boolean {
@@ -530,8 +530,7 @@ class HookerAccessibilityService : AccessibilityService() {
             try {
                 val contextScan = scanResult
                 val contextLimitDetected = contextScan?.hasIndicator == true
-                // A context-limit capture is structural only. Do not collect chat text
-                // from LastMessageDumper when the reason for capture is a warning banner.
+                // This capture is structural-only. Raw node text is never collected.
                 val dump = AccessibilityTreeDumper.dump(
                     packageName,
                     capturedRoot,
