@@ -80,6 +80,9 @@ class HookerAccessibilityService : AccessibilityService() {
     private val mainHandler = Handler(Looper.getMainLooper())
     private var chatGptCaptureMode: ChatGptCaptureMode? = null
     private var chatGptCaptureDeadline = 0L
+    private var chatGptCapturePollCount = 0
+    private var chatGptCaptureLastPollReason = "NO_POLL_OBSERVATION"
+    private var chatGptCaptureLastChatGptScanReason = "NO_CHATGPT_ROOT_OBSERVED"
     @Volatile private var safetyGateTestArmed = false
     private var safetyGateTestDeadline = 0L
     @Volatile private var safetyGateForegroundEventSeen = false
@@ -313,6 +316,9 @@ class HookerAccessibilityService : AccessibilityService() {
         latestDump = null
         chatGptCaptureMode = if (lastMessageOnly) ChatGptCaptureMode.LAST_MESSAGE else ChatGptCaptureMode.TREE
         chatGptCaptureDeadline = SystemClock.elapsedRealtime() + 60_000L
+        chatGptCapturePollCount = 0
+        chatGptCaptureLastPollReason = "NO_POLL_OBSERVATION"
+        chatGptCaptureLastChatGptScanReason = "NO_CHATGPT_ROOT_OBSERVED"
         latestChatGptCaptureStatus = "ARMED_WAITING_FOR_COMPOSER_OR_CONTEXT_INDICATOR"
         DiagnosticLogger.i(TAG, "ChatGPT diagnostic armed for package=" + packageName + "; polling every 500ms for up to 60s")
         if (!mainHandler.post(chatGptCapturePoll)) {
@@ -330,29 +336,51 @@ class HookerAccessibilityService : AccessibilityService() {
         if (packageName.isNullOrBlank()) {
             chatGptCaptureMode = null
             latestChatGptCaptureStatus = "FAILED_CHATGPT_PACKAGE_NOT_DETECTED"
+            chatGptCaptureLastPollReason = "CHATGPT_PACKAGE_UNAVAILABLE"
+            DiagnosticLogger.e(TAG, "ChatGPT capture poll stopped; TIMEOUT_REASON=CHATGPT_PACKAGE_UNAVAILABLE")
             return
         }
 
         if (SystemClock.elapsedRealtime() >= chatGptCaptureDeadline) {
             chatGptCaptureMode = null
             latestChatGptCaptureStatus = "FAILED_TIMEOUT_WAITING_FOR_COMPOSER_OR_CONTEXT_INDICATOR"
-            DiagnosticLogger.w(TAG, "ChatGPT diagnostic polling timed out; no visible context-limit indicator or focused editable composer was found")
+            DiagnosticLogger.w(
+                TAG,
+                "ChatGPT diagnostic polling timed out" +
+                    "; TIMEOUT_REASON=" + chatGptCaptureLastPollReason +
+                    "; LAST_CHATGPT_SCAN_REASON=" + chatGptCaptureLastChatGptScanReason +
+                    "; pollCount=" + chatGptCapturePollCount
+            )
             Toast.makeText(this, "Hooker: ChatGPT capture timed out", Toast.LENGTH_LONG).show()
             return
         }
 
         var capturedRoot: AccessibilityNodeInfo? = null
         var scanResult: ContextLimitIndicatorScanner.Result? = null
+        var activePackage = "<null>"
+        var pollReason = "NULL_ROOT"
         val root = rootInActiveWindow
         try {
-            if (root?.packageName?.toString() == packageName) {
-                scanResult = ContextLimitIndicatorScanner.scan(root)
-                // Capture either when the composer is focused/visible, or when a known
-                // context-limit banner is visible. The latter works even with no focus.
-                if (scanResult?.hasFocusedVisibleEditable == true ||
-                    scanResult?.hasIndicator == true
-                ) {
-                    capturedRoot = AccessibilityNodeInfo.obtain(root)
+            if (root != null) {
+                activePackage = root.packageName?.toString() ?: "<null-package>"
+                if (activePackage != packageName) {
+                    pollReason = "WRONG_PACKAGE"
+                } else {
+                    scanResult = ContextLimitIndicatorScanner.scan(root)
+                    val result = scanResult
+                    chatGptCaptureLastChatGptScanReason = when {
+                        result?.hasFocusedVisibleEditable == true -> "FOCUSED_VISIBLE_EDITABLE_FOUND"
+                        result?.hasIndicator == true -> "CONTEXT_INDICATOR_FOUND"
+                        result?.truncated == true -> "SCAN_TRUNCATED_NO_MATCH"
+                        else -> "NO_FOCUSED_EDITABLE_OR_CONTEXT_INDICATOR"
+                    }
+                    pollReason = chatGptCaptureLastChatGptScanReason
+                    // Capture either when the composer is focused/visible, or when a known
+                    // context-limit banner is visible. The latter works even with no focus.
+                    if (result?.hasFocusedVisibleEditable == true || result?.hasIndicator == true) {
+                        capturedRoot = AccessibilityNodeInfo.obtain(root)
+                        pollReason = "CAPTURE_READY"
+                    }
                 }
             }
         } finally {
@@ -360,6 +388,14 @@ class HookerAccessibilityService : AccessibilityService() {
         }
 
         if (capturedRoot != null) {
+            chatGptCaptureLastPollReason = "CAPTURE_READY"
+            DiagnosticLogger.i(
+                TAG,
+                "ChatGPT capture poll ready; pollCount=" + chatGptCapturePollCount +
+                    "; TIMEOUT_REASON=CAPTURE_READY" +
+                    "; LAST_CHATGPT_SCAN_REASON=" + chatGptCaptureLastChatGptScanReason +
+                    "; activePackage=" + activePackage
+            )
             try {
                 val contextScan = scanResult
                 val contextLimitDetected = contextScan?.hasIndicator == true
@@ -401,10 +437,21 @@ class HookerAccessibilityService : AccessibilityService() {
             }
         }
 
+        chatGptCapturePollCount++
+        chatGptCaptureLastPollReason = pollReason
+        DiagnosticLogger.i(
+            TAG,
+            "ChatGPT capture poll=" + chatGptCapturePollCount +
+                " TIMEOUT_REASON=" + pollReason +
+                " activePackage=" + activePackage +
+                " scanTruncated=" + (scanResult?.truncated ?: false)
+        )
+
         if (!mainHandler.postDelayed(chatGptCapturePoll, 500L)) {
             chatGptCaptureMode = null
             latestChatGptCaptureStatus = "FAILED_POLL_SCHEDULING"
-            DiagnosticLogger.e(TAG, "Next ChatGPT diagnostic poll could not be scheduled")
+            chatGptCaptureLastPollReason = "POLL_SCHEDULING_FAILED"
+            DiagnosticLogger.e(TAG, "ChatGPT capture poll scheduling failed; TIMEOUT_REASON=POLL_SCHEDULING_FAILED")
         }
     }
 
