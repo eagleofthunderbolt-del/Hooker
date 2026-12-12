@@ -59,7 +59,7 @@ internal class ChatGptDestinationAdapter(
         expired.set(false)
         scheduler.schedule({
             expired.set(true)
-            handler.post { if (isRunning) finish("FAILED_GLOBAL_TIMEOUT") }
+            handler.post { if (isRunning) finish(timeoutResult()) }
         }, DEADLINE, TimeUnit.MILLISECONDS)
         DiagnosticLogger.i(TAG, "ChatGPT transfer started; payloadChars=${value.length}; deadlineMs=$DEADLINE")
         schedule(0L)
@@ -76,7 +76,7 @@ internal class ChatGptDestinationAdapter(
 
     private fun deadline(): Boolean {
         if (!expired.get() && SystemClock.uptimeMillis() - startUptime < DEADLINE) return false
-        if (isRunning) finish("FAILED_GLOBAL_TIMEOUT")
+        if (isRunning) finish(timeoutResult())
         return true
     }
 
@@ -278,7 +278,7 @@ internal class ChatGptDestinationAdapter(
         return found.single()
     }
 
-    private inline fun walk(node: AccessibilityNodeInfo, depth: Int, scan: Scan, visit: (AccessibilityNodeInfo) -> Unit) {
+    private fun walk(node: AccessibilityNodeInfo, depth: Int, scan: Scan, visit: (AccessibilityNodeInfo) -> Unit) {
         if (depth > MAX_DEPTH || scan.count >= MAX_NODES) { scan.incomplete = true; return }
         scan.count++
         try {
@@ -291,6 +291,8 @@ internal class ChatGptDestinationAdapter(
         } catch (_: Exception) { scan.incomplete = true }
     }
 
+    private fun timeoutResult(): String = if (stage == Stage.VERIFY) "FAILED_SEND_UNCONFIRMED" else "FAILED_GLOBAL_TIMEOUT"
+
     private fun finish(result: String) {
         if (!isRunning) return
         stage = Stage.FINISHED
@@ -298,6 +300,7 @@ internal class ChatGptDestinationAdapter(
         poll = null
         payload = ""
         composerBounds = null
+        scheduler.shutdownNow()
         DiagnosticLogger.i(TAG, "ChatGPT transfer finished result=$result")
         onFinished(result)
     }
