@@ -1077,15 +1077,20 @@ internal object ChatGptTextObservabilityProbe {
         val composerCount: Int,
         val matchedTextViews: Int,
         val visitedNodes: Int,
-        val incompleteReason: String
+        val incompleteReason: String,
+        val visibleMatches: Int = 0,
+        val offscreenMatches: Int = 0
     ) {
-        fun toReport(): String = buildString {
+        fun toReport(targetChars: Int, windowBounds: Rect): String = buildString {
             appendLine("HOOKER_TEXT_PROBE_BEGIN")
             appendLine("status=$status")
-            appendLine("targetChars=7")
+            appendLine("targetChars=$targetChars")
+            appendLine("windowBounds=[${windowBounds.left},${windowBounds.top},${windowBounds.right},${windowBounds.bottom}]")
             appendLine("scrollableCount=$scrollableCount")
             appendLine("composerCount=$composerCount")
             appendLine("matchedTextViews=$matchedTextViews")
+            appendLine("visibleMatches=$visibleMatches")
+            appendLine("offscreenMatches=$offscreenMatches")
             appendLine("visitedNodes=$visitedNodes")
             appendLine("incompleteReason=$incompleteReason")
             appendLine("rawTextLogged=false")
@@ -1100,7 +1105,17 @@ internal object ChatGptTextObservabilityProbe {
     )
 
     fun evaluate(root: AccessibilityNodeInfo, targetText: String, windowBounds: Rect): Result {
-        if (root.packageName?.toString() != PACKAGE_NAME) {
+        val rootPackage = root.packageName?.toString()
+        val rootWindowId = root.windowId
+        DiagnosticLogger.i(
+            "Hooker",
+            "Text probe starting; thread=" + Thread.currentThread().name +
+                "; rootPackage=" + (rootPackage ?: "<null>") +
+                "; rootWindowId=" + rootWindowId +
+                "; windowBounds=[" + windowBounds.left + "," + windowBounds.top + "," +
+                windowBounds.right + "," + windowBounds.bottom + "]"
+        )
+        if (rootPackage != PACKAGE_NAME) {
             return Result("FAILED_WRONG_PACKAGE", 0, 0, 0, 0, "WRONG_PACKAGE")
         }
         if (targetText.isEmpty()) {
@@ -1112,6 +1127,12 @@ internal object ChatGptTextObservabilityProbe {
         }
         val composerTop = windowBounds.top +
             (windowBounds.height() * COMPOSER_TOP_FRACTION).toInt()
+        DiagnosticLogger.i(
+            "Hooker",
+            "Text probe geometry; windowBounds=[" + windowBounds.left + "," +
+                windowBounds.top + "," + windowBounds.right + "," + windowBounds.bottom +
+                "]; composerTopThreshold=" + composerTop
+        )
 
         val queue = java.util.ArrayDeque<Entry>()
         queue.addLast(Entry(AccessibilityNodeInfo.obtain(root), 0, emptyList()))
@@ -1129,6 +1150,7 @@ internal object ChatGptTextObservabilityProbe {
                 val entry = queue.removeFirst()
                 val node = entry.node
                 try {
+                    if (Thread.currentThread().isInterrupted) throw InterruptedException("text probe interrupted")
                     visited++
                     if (visited > MAX_NODES) {
                         incompleteReason = "NODE_BUDGET"
@@ -1173,6 +1195,7 @@ internal object ChatGptTextObservabilityProbe {
                         break
                     }
                     for (index in 0 until childCount) {
+                        if (Thread.currentThread().isInterrupted) throw InterruptedException("text probe interrupted")
                         if (visited + queue.size >= MAX_NODES) {
                             incompleteReason = "NODE_BUDGET"
                             break
@@ -1194,8 +1217,12 @@ internal object ChatGptTextObservabilityProbe {
                     node.recycle()
                 }
             }
-        } catch (_: Exception) {
-            incompleteReason = "TRAVERSAL_EXCEPTION"
+        } catch (error: Exception) {
+            incompleteReason = if (error is InterruptedException || Thread.currentThread().isInterrupted) {
+                "CANCELLED"
+            } else {
+                "TRAVERSAL_EXCEPTION:" + error.javaClass.simpleName
+            }
         } finally {
             while (queue.isNotEmpty()) {
                 try { queue.removeFirst().node.recycle() } catch (_: Exception) { }
@@ -1254,6 +1281,8 @@ internal object ChatGptTextObservabilityProbe {
         scrollableNode.recycle()
         var contentVisited = 0
         var matches = 0
+        var visibleMatches = 0
+        var offscreenMatches = 0
         incompleteReason = "NONE"
 
         try {
@@ -1261,6 +1290,7 @@ internal object ChatGptTextObservabilityProbe {
                 val entry = contentQueue.removeFirst()
                 val node = entry.node
                 try {
+                    if (Thread.currentThread().isInterrupted) throw InterruptedException("text probe interrupted")
                     val absolutePath = selectedScrollablePath + entry.path
                     // Exclude only the composer branch when its actual tree path is
                     // inside the selected scrollable. A sibling composer is not a match.
@@ -1276,17 +1306,30 @@ internal object ChatGptTextObservabilityProbe {
                         break
                     }
 
-                    if (node.className?.toString() == "android.widget.TextView" &&
-                        node.isVisibleToUser
-                    ) {
+                    if (node.className?.toString() == "android.widget.TextView") {
+                        val bounds = Rect().also(node::getBoundsInScreen)
+                        val visibleToUser = node.isVisibleToUser
+                        val intersectsWindow = !bounds.isEmpty && Rect.intersects(windowBounds, bounds)
                         val observedText = try {
                             node.text?.toString()
-                        } catch (_: Exception) {
-                            incompleteReason = "TEXT_READ_EXCEPTION"
+                        } catch (error: Exception) {
+                            incompleteReason = "TEXT_READ_EXCEPTION:" + error.javaClass.simpleName
                             null
                         }
                         if (incompleteReason != "NONE") break
-                        if (observedText == targetText) matches++
+                        if (observedText == targetText) {
+                            matches++
+                            val isVisibleMatch = visibleToUser && intersectsWindow
+                            if (isVisibleMatch) visibleMatches++ else offscreenMatches++
+                            DiagnosticLogger.i(
+                                "Hooker",
+                                "Text probe exact match; bounds=[" + bounds.left + "," + bounds.top +
+                                    "," + bounds.right + "," + bounds.bottom + "]" +
+                                    "; visibleToUser=" + visibleToUser +
+                                    "; intersectsTargetWindow=" + intersectsWindow +
+                                    "; classification=" + if (isVisibleMatch) "VISIBLE" else "OFFSCREEN_OR_HIDDEN"
+                            )
+                        }
                     }
 
                     val childCount = node.childCount
@@ -1295,6 +1338,7 @@ internal object ChatGptTextObservabilityProbe {
                         break
                     }
                     for (index in 0 until childCount) {
+                        if (Thread.currentThread().isInterrupted) throw InterruptedException("text probe interrupted")
                         if (contentVisited + contentQueue.size >= MAX_NODES) {
                             incompleteReason = "NODE_BUDGET"
                             break
@@ -1316,8 +1360,12 @@ internal object ChatGptTextObservabilityProbe {
                     node.recycle()
                 }
             }
-        } catch (_: Exception) {
-            incompleteReason = "TRAVERSAL_EXCEPTION"
+        } catch (error: Exception) {
+            incompleteReason = if (error is InterruptedException || Thread.currentThread().isInterrupted) {
+                "CANCELLED"
+            } else {
+                "TRAVERSAL_EXCEPTION:" + error.javaClass.simpleName
+            }
         } finally {
             while (contentQueue.isNotEmpty()) {
                 try { contentQueue.removeFirst().node.recycle() } catch (_: Exception) { }
@@ -1336,7 +1384,9 @@ internal object ChatGptTextObservabilityProbe {
             composerPaths.size,
             matches,
             visited + contentVisited,
-            incompleteReason
+            incompleteReason,
+            visibleMatches,
+            offscreenMatches
         )
     }
 
