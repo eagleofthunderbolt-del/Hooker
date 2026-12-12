@@ -34,6 +34,9 @@ class HookerAccessibilityService : AccessibilityService() {
             private set
 
         @Volatile
+        private var latestExtractedAtElapsedRealtime: Long = 0L
+
+        @Volatile
         var latestCrossAppStatus: String? = null
             private set
 
@@ -180,6 +183,7 @@ class HookerAccessibilityService : AccessibilityService() {
             return false
         }
         latestExtractedMessage = null
+        latestExtractedAtElapsedRealtime = 0L
         latestDump = null
         latestCrossAppStatus = "WAITING_FOR_DEEPSEEK_SOURCE"
         dumpArmed = false
@@ -896,6 +900,17 @@ class HookerAccessibilityService : AccessibilityService() {
             return false
         }
 
+        val sourceAgeMillis = SystemClock.elapsedRealtime() - latestExtractedAtElapsedRealtime
+        if (latestExtractedAtElapsedRealtime <= 0L || sourceAgeMillis !in 0L..300_000L) {
+            latestAutomationLoopStatus = "FAILED_SOURCE_EXTRACTION_STALE_OR_UNTIMED"
+            DiagnosticLogger.w(
+                TAG,
+                "Automation dry run rejected stale or untimed extraction; sourceAgeMs=" +
+                    sourceAgeMillis + "; maximumAgeMs=300000"
+            )
+            return false
+        }
+
         val packageName = configuredChatGptPackage
         if (packageName.isNullOrBlank() || packageName !in targetPackages) {
             latestAutomationLoopStatus = "FAILED_CHATGPT_PACKAGE_NOT_DETECTED"
@@ -909,6 +924,7 @@ class HookerAccessibilityService : AccessibilityService() {
             HookerAutomationLoop.evaluate(
                 HookerAutomationLoop.Snapshot(
                     sourceChars = source.length,
+                    sourceAgeMillis = sourceAgeMillis,
                     expectedPackage = packageName,
                     resolverStatus = resolution.status,
                     rootPackage = try { root?.packageName?.toString() } catch (_: Exception) { null },
@@ -930,6 +946,8 @@ class HookerAccessibilityService : AccessibilityService() {
             TAG,
             "Hooker automation dry-run result=" + result.status +
                 "; sourceChars=" + result.sourceChars +
+                "; sourceAgeMs=" + sourceAgeMillis +
+                "; sourceRole=UNVERIFIED" +
                 "; targetPackage=" + packageName +
                 "; targetWindowId=" + (result.targetWindowId?.toString() ?: "none") +
                 "; intendedTransfer=" + result.intendedTransfer +
@@ -977,6 +995,7 @@ class HookerAccessibilityService : AccessibilityService() {
 
         crossAppTransferArmed = false
         latestExtractedMessage = extracted
+        latestExtractedAtElapsedRealtime = SystemClock.elapsedRealtime()
         latestCrossAppStatus = "SOURCE_EXTRACTED_LAUNCHING_CHATGPT"
         pendingChatGPTPayload = extracted
         DiagnosticLogger.i(TAG, "Latest DeepSeek message extracted; chars=" + extracted.length + "; content omitted from logs")

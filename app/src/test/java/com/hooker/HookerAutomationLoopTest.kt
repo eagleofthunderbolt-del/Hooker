@@ -8,6 +8,7 @@ import org.junit.Test
 class HookerAutomationLoopTest {
     private fun validSnapshot() = HookerAutomationLoop.Snapshot(
         sourceChars = 42,
+        sourceAgeMillis = 1_000L,
         expectedPackage = "com.openai.chatgpt",
         resolverStatus = "FOUND",
         rootPackage = "com.openai.chatgpt",
@@ -32,6 +33,13 @@ class HookerAutomationLoopTest {
     fun missingSourceFailsClosed() {
         val result = HookerAutomationLoop.evaluate(validSnapshot().copy(sourceChars = 0))
         assertEquals("FAILED_SOURCE_EXTRACTION_UNAVAILABLE", result.status)
+        assertFalse(result.intendedTransfer)
+    }
+
+    @Test
+    fun staleSourceExtractionFailsClosed() {
+        val result = HookerAutomationLoop.evaluate(validSnapshot().copy(sourceAgeMillis = 300_001L))
+        assertEquals("FAILED_SOURCE_EXTRACTION_STALE_OR_UNTIMED", result.status)
         assertFalse(result.intendedTransfer)
     }
 

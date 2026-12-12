@@ -7,6 +7,7 @@ package com.hooker
 internal object HookerAutomationLoop {
     data class Snapshot(
         val sourceChars: Int,
+        val sourceAgeMillis: Long,
         val expectedPackage: String?,
         val resolverStatus: String,
         val rootPackage: String?,
@@ -38,6 +39,9 @@ internal object HookerAutomationLoop {
 
         if (snapshot.sourceChars <= 0) {
             return failed("FAILED_SOURCE_EXTRACTION_UNAVAILABLE", "SOURCE_EMPTY")
+        }
+        if (snapshot.sourceAgeMillis < 0L || snapshot.sourceAgeMillis > 300_000L) {
+            return failed("FAILED_SOURCE_EXTRACTION_STALE_OR_UNTIMED", "SOURCE_AGE_OUTSIDE_5_MINUTE_WINDOW")
         }
         if (snapshot.expectedPackage != "com.openai.chatgpt") {
             return failed("FAILED_CHATGPT_PACKAGE_NOT_DETECTED", "UNEXPECTED_TARGET_PACKAGE")
@@ -72,7 +76,7 @@ internal object HookerAutomationLoop {
             sourceChars = snapshot.sourceChars,
             targetWindowId = snapshot.resolvedWindowId,
             intendedTransfer = true,
-            reason = "SOURCE_AVAILABLE_AND_CHATGPT_WINDOW_VERIFIED_NO_ACTION_TAKEN"
+            reason = "SOURCE_AVAILABLE_WITHIN_5_MINUTES_ROLE_UNVERIFIED_AND_CHATGPT_WINDOW_VERIFIED_NO_ACTION_TAKEN"
         )
     }
 }
