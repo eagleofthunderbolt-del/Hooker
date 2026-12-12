@@ -342,7 +342,7 @@ internal class ChatGptDestinationAdapter(
             composerCount > 1 -> "FAILED_COMPOSER_AMBIGUOUS"
             sendLabelCount > 1 -> "FAILED_SEND_LABEL_AMBIGUOUS"
             !composerValid -> "FAILED_COMPOSER_NOT_FOUND"
-            !sendValid -> "FAILED_SEND_CONTROL_NOT_FOUND"
+            !sendValid -> "FAILED_UI_STATE_UNKNOWN_OR_BUSY"
             else -> "DIAGNOSTIC_ONLY_COMPOSER_AND_SEND_FOUND"
         }
         finish(result)

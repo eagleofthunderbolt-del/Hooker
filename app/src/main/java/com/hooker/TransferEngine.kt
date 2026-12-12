@@ -507,15 +507,15 @@ internal class TransferEngine(
         val send = findSingleSend(root)
         if (send == null) {
             if (isAmbiguousOrFinished()) return
-            if (stageExpired(INSERTION_TIMEOUT_MS)) {
-                finish("FAILED_SEND_NOT_FOUND_AFTER_INSERTION")
-            } else {
-                logWaiting("WAIT_INSERTION: Send node not exposed yet")
-            }
+            finish("FAILED_UI_STATE_UNKNOWN_OR_BUSY")
             return
         }
 
         try {
+            if (!BuildConfig.SEND_ENABLED || BuildConfig.DIAGNOSTIC_ONLY) {
+                finish("FAILED_SEND_DISABLED")
+                return
+            }
             if (!send.isEnabled || !send.isVisibleToUser || !send.isClickable) {
                 finish("FAILED_SEND_UNAVAILABLE_AFTER_INSERTION")
                 return
@@ -766,7 +766,7 @@ internal class TransferEngine(
         val matches = findNodesByResourceId(root, SEND_VIEW_ID)
         if (matches.size > 1) {
             matches.forEach { it.recycle() }
-            finish("FAILED_AMBIGUOUS_SEND")
+            finish("FAILED_UI_STATE_UNKNOWN_OR_BUSY")
             return null
         }
         return matches.singleOrNull()

@@ -592,6 +592,11 @@ class HookerAccessibilityService : AccessibilityService() {
     }
 
     private fun startDeepSeekTestInternal(): Boolean {
+        if (!BuildConfig.SEND_ENABLED || BuildConfig.DIAGNOSTIC_ONLY) {
+            latestTransferStatus = "FAILED_SEND_DISABLED"
+            DiagnosticLogger.w(TAG, "DeepSeek send test blocked by build safety flags")
+            return false
+        }
         if (transferEngine?.isRunning == true) {
             latestTransferStatus = "FAILED_TRANSFER_ALREADY_RUNNING"
             return false
