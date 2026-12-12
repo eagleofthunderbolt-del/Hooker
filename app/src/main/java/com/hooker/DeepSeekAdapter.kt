@@ -5,12 +5,12 @@ import android.graphics.Rect
 import android.view.accessibility.AccessibilityNodeInfo
 
 /**
- * One-way prototype source adapter: DeepSeek -> ChatGPT.
+ * DeepSeek source adapter.
  *
- * The current ExtractionEngine selects the final direct child of chat_message_list,
- * but does not prove that the child is authored by the assistant. The adapter
- * therefore exposes roleVerified=false. A transfer coordinator MUST reject it
- * until semantic sender identification is implemented and validated.
+ * The final direct child of the unique chat_message_list is classified with
+ * CenterX as explicitly authorized experimental evidence. It is not semantic
+ * sender proof. Candidates that overlap/touch CenterX, are clipped, stale, or
+ * otherwise ambiguous return UNKNOWN.
  */
 internal class DeepSeekAdapter(
     private val service: AccessibilityService
