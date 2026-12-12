@@ -912,9 +912,26 @@ class HookerAccessibilityService : AccessibilityService() {
             return false
         }
 
-        val coordinator = HookerAutomationLoop.Coordinator(
-            source = DeepSeekAdapter(this),
-            destination = ChatGptAdapter(this)
+        val deepSeekSource = DeepSeekAdapter(this)
+        val chatGptSource = ChatGptSourceAdapter(this)
+        val chatGptDestination = ChatGptAdapter(this)
+        val deepSeekDestination = DeepSeekDestinationAdapter(this)
+        val coordinator = FiveHopAutomationCoordinator(
+            sources = listOf(
+                deepSeekSource,
+                chatGptSource,
+                deepSeekSource,
+                chatGptSource,
+                deepSeekSource,
+                chatGptSource
+            ),
+            destinations = listOf(
+                chatGptDestination,
+                deepSeekDestination,
+                chatGptDestination,
+                deepSeekDestination,
+                chatGptDestination
+            )
         ) { result ->
             automationCoordinator = null
             latestAutomationLoopStatus = result
