@@ -111,7 +111,6 @@ internal class ChatGptSourceAdapter(
                     ExtractedMessage(
                         text = text,
                         sourceWindow = resolved.window,
-                        roleVerified = false,
                         roleEvidence = RoleEvidence.GEOMETRIC_EXPERIMENTAL
                     )
                 )
