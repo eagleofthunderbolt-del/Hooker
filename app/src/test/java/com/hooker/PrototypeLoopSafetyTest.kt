@@ -85,6 +85,15 @@ class PrototypeLoopSafetyTest {
         )
     }
 
+    @Test fun exactPayloadVisibilityAloneCannotAuthorizeNextHop() {
+        val evidence = UiAcceptanceEvidence(
+            composerEmpty = true,
+            newOutgoingMessageObserved = false,
+            exactPayloadVisible = true
+        )
+        assertFalse(evidence.isPositive)
+    }
+
     @Test fun geometricEvidenceNeverBecomesSemanticRoleVerification() {
         val window = AdapterWindow(
             packageName = "com.openai.chatgpt",
