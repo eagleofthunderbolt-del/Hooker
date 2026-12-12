@@ -11,19 +11,23 @@ import java.util.Locale
  */
 internal object ContextLimitIndicatorScanner {
     private val indicators = listOf("Continue in a new chat", "Message too long", "Context limit")
-    private const val MAX_NODES = 3_000
-    private const val MAX_DEPTH = 40
+    private const val MAX_NODES = 4_000
+    private const val MAX_DEPTH = 60
 
     data class Result(
         val hasIndicator: Boolean,
         val hasFocusedVisibleEditable: Boolean,
         val truncated: Boolean,
         val report: String
-    )
+    ) {
+        /** A missing root, truncated tree, or detected indicator must block injection. */
+        val safeToProceed: Boolean
+            get() = !truncated && !hasIndicator
+    }
 
     fun scan(root: AccessibilityNodeInfo?, windowBounds: Rect? = null): Result {
         if (root == null) {
-            return Result(false, false, false, "CONTEXT_LIMIT_SCAN root=null")
+            return Result(false, false, true, "CONTEXT_LIMIT_SCAN root=null;incomplete=true")
         }
 
         val found = linkedSetOf<String>()
@@ -113,7 +117,16 @@ internal object ContextLimitIndicatorScanner {
                 truncatedState[0] = true
                 return
             }
-            val child = node.getChild(index) ?: continue
+            val child = try {
+                node.getChild(index)
+            } catch (_: Exception) {
+                truncatedState[0] = true
+                return
+            }
+            if (child == null) {
+                truncatedState[0] = true
+                return
+            }
             try {
                 visit(child, depth + 1, budget, found, metadata, state, truncatedState, windowBounds)
             } finally {
