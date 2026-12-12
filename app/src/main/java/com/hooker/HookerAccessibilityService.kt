@@ -69,6 +69,12 @@ class HookerAccessibilityService : AccessibilityService() {
             return service.runAutomationLoopInternal()
         }
 
+        fun stopAutomationLoop(): Boolean {
+            val service = activeService ?: return false
+            service.stopAutomationLoopInternal()
+            return true
+        }
+
         fun configureTargetPackages(packages: Set<String>, chatGptPackage: String?) {
             targetPackages = packages.toSet()
             configuredChatGptPackage = chatGptPackage
@@ -923,6 +929,17 @@ class HookerAccessibilityService : AccessibilityService() {
             "Automation loop started; waiting for a visible DeepSeek Stop control, then stable completion; payloads are not logged"
         )
         return true
+    }
+
+    private fun stopAutomationLoopInternal() {
+        val coordinator = automationCoordinator
+        if (coordinator == null) {
+            latestAutomationLoopStatus = "NO_ACTIVE_AUTOMATION_LOOP"
+            return
+        }
+        latestAutomationLoopStatus = "CANCELLATION_REQUESTED"
+        DiagnosticLogger.i(TAG, "Automation loop cancellation requested by user")
+        coordinator.cancel()
     }
 
     private fun startDeepSeekTestInternal(): Boolean {

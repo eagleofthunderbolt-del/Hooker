@@ -10,6 +10,8 @@ import android.content.pm.ResolveInfo
 import android.graphics.Typeface
 import android.os.Build
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.content.pm.PackageManager
 import android.provider.Settings
 import android.widget.Button
@@ -30,6 +32,9 @@ class MainActivity : Activity() {
     private var detectedTargets: Set<String> = emptySet()
     private var detectedChatGptPackage: String? = null
     private var displayedDump: String? = null
+    private val countdownHandler = Handler(Looper.getMainLooper())
+    private var countdownRunnable: Runnable? = null
+    private var countdownRemaining = 0
 
     private fun isDarkModeEnabled(): Boolean =
         getSharedPreferences(THEME_PREFERENCES, MODE_PRIVATE)
@@ -109,16 +114,17 @@ class MainActivity : Activity() {
             setOnClickListener { copyExtractedResponse() }
         }
         val runAutomationLoop = Button(this).apply {
-            text = "START AUTOMATION LOOP"
+            text = "START FIVE-HOP LOOP"
+            textSize = 18f
+            setOnClickListener { beginAutomationCountdown() }
+        }
+        val stopAutomationLoop = Button(this).apply {
+            text = "STOP LOOP"
+            textSize = 18f
             setOnClickListener {
-                refreshTargets()
-                HookerAccessibilityService.configureTargetPackages(detectedTargets, detectedChatGptPackage)
-                if (HookerAccessibilityService.runAutomationLoop()) {
-                    status.text = "Automation loop started. Keep DeepSeek visible while it is generating; Hooker waits for its Stop control to disappear before extracting and sending once."
-                } else {
-                    status.text = HookerAccessibilityService.latestAutomationLoopStatus
-                        ?: "FAILED_AUTOMATION_LOOP"
-                }
+                cancelAutomationCountdown("Countdown cancelled.")
+                HookerAccessibilityService.stopAutomationLoop()
+                status.text = HookerAccessibilityService.latestAutomationLoopStatus ?: "STOP_REQUESTED"
             }
         }
         val diagnostics = Button(this).apply {
@@ -194,25 +200,82 @@ class MainActivity : Activity() {
                 textSize = 24f
             })
             addView(packages)
+            addView(runAutomationLoop)
+            addView(stopAutomationLoop)
+            addView(status)
             addView(settings)
             addView(enableNotifications)
             addView(toggleDarkMode)
-            addView(testSend)
-            addView(crossAppTransfer)
-            addView(copyExtracted)
-            addView(runAutomationLoop)
-            addView(diagnostics)
-            addView(dump)
-            addView(armChatGptDump)
-            addView(testChatGptInsertion)
-            addView(copy)
-            addView(save)
-            addView(refresh)
-            addView(status)
+            val developerDiagnostics = LinearLayout(this@MainActivity).apply {
+                orientation = LinearLayout.VERTICAL
+                visibility = android.view.View.GONE
+                addView(testSend)
+                addView(crossAppTransfer)
+                addView(copyExtracted)
+                addView(diagnostics)
+                addView(dump)
+                addView(armChatGptDump)
+                addView(testChatGptInsertion)
+                addView(copy)
+                addView(save)
+                addView(refresh)
+            }
+            val diagnosticsToggle = Button(this@MainActivity).apply {
+                text = "Developer Diagnostics  ▼"
+                setOnClickListener {
+                    val expanded = developerDiagnostics.visibility != android.view.View.VISIBLE
+                    developerDiagnostics.visibility = if (expanded) android.view.View.VISIBLE else android.view.View.GONE
+                    text = if (expanded) "Developer Diagnostics  ▲" else "Developer Diagnostics  ▼"
+                }
+            }
+            addView(diagnosticsToggle)
+            addView(developerDiagnostics)
             addView(buildInfo)
         }
         setContentView(layout)
         refreshTargets()
+    }
+
+    private fun beginAutomationCountdown() {
+        cancelAutomationCountdown(null)
+        refreshTargets()
+        HookerAccessibilityService.configureTargetPackages(detectedTargets, detectedChatGptPackage)
+        countdownRemaining = 5
+        status.text = "Starting in 5 seconds. Switch to split-screen with DeepSeek and ChatGPT visible."
+        Toast.makeText(this, "Hooker starts in 5 seconds. Switch to split-screen now.", Toast.LENGTH_LONG).show()
+        val task = object : Runnable {
+            override fun run() {
+                if (countdownRemaining > 1) {
+                    countdownRemaining--
+                    status.text = "Starting in $countdownRemaining seconds. Keep both target apps visible."
+                    countdownHandler.postDelayed(this, 1_000L)
+                } else {
+                    countdownRunnable = null
+                    status.text = "Checking target windows and starting the loop…"
+                    refreshTargets()
+                    HookerAccessibilityService.configureTargetPackages(detectedTargets, detectedChatGptPackage)
+                    if (HookerAccessibilityService.runAutomationLoop()) {
+                        status.text = "Automation loop started."
+                    } else {
+                        status.text = HookerAccessibilityService.latestAutomationLoopStatus ?: "FAILED_AUTOMATION_LOOP"
+                    }
+                }
+            }
+        }
+        countdownRunnable = task
+        countdownHandler.postDelayed(task, 1_000L)
+    }
+
+    private fun cancelAutomationCountdown(message: String?) {
+        countdownRunnable?.let(countdownHandler::removeCallbacks)
+        countdownRunnable = null
+        countdownRemaining = 0
+        if (message != null) status.text = message
+    }
+
+    override fun onDestroy() {
+        cancelAutomationCountdown(null)
+        super.onDestroy()
     }
 
     override fun onResume() {

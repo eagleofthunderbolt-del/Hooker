@@ -32,8 +32,7 @@ internal data class ExtractedMessage(
 ) {
     // Generation correlation is operational evidence, not semantic sender metadata.
     val eligibleForTransfer: Boolean
-        get() = text.isNotBlank() && (roleVerified || generationCycleObserved) &&
-            sourceWindow.hasValidBounds
+        get() = text.isNotBlank() && roleVerified && sourceWindow.hasValidBounds
 }
 
 internal data class ScrollEvidence(
