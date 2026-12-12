@@ -53,6 +53,19 @@ class HookerAccessibilityService : AccessibilityService() {
         var latestChatGptInsertionStatus: String? = null
             private set
 
+        @Volatile
+        var latestAutomationLoopStatus: String? = null
+            private set
+
+        fun runAutomationLoop(): Boolean {
+            val service = activeService
+            if (service == null) {
+                latestAutomationLoopStatus = "FAILED_SERVICE_DISCONNECTED"
+                return false
+            }
+            return service.runAutomationLoopInternal()
+        }
+
         fun configureTargetPackages(packages: Set<String>, chatGptPackage: String?) {
             targetPackages = packages.toSet()
             configuredChatGptPackage = chatGptPackage
@@ -852,6 +865,80 @@ class HookerAccessibilityService : AccessibilityService() {
             probeStatus = probe.status,
             failureReason = "NONE"
         )
+    }
+
+    /**
+     * One-shot, user-triggered read-only dry run. It consumes only the already
+     * extracted source snapshot and resolves the ChatGPT window. It never
+     * launches an app, reads ChatGPT conversation text, inserts, clicks, or sends.
+     */
+    private fun runAutomationLoopInternal(): Boolean {
+        if (!BuildConfig.DIAGNOSTIC_ONLY || BuildConfig.SEND_ENABLED) {
+            latestAutomationLoopStatus = "FAILED_UNSAFE_BUILD_CONFIGURATION"
+            return false
+        }
+        if (transferEngine?.isRunning == true ||
+            chatGptDestinationAdapter?.isRunning == true ||
+            chatGptInsertionDiagnostic?.isRunning == true ||
+            safetyGateTestArmed || chatGptDiscoveryTestArmed ||
+            chatGptCaptureMode != null || crossAppTransferArmed ||
+            pendingChatGPTPayload != null
+        ) {
+            latestAutomationLoopStatus = "FAILED_OTHER_OPERATION_ACTIVE"
+            DiagnosticLogger.w(TAG, "Automation dry run rejected because another Hooker operation is active")
+            return false
+        }
+
+        val source = latestExtractedMessage
+        if (source.isNullOrBlank()) {
+            latestAutomationLoopStatus = "FAILED_SOURCE_EXTRACTION_UNAVAILABLE"
+            DiagnosticLogger.w(TAG, "Automation dry run requires a previously extracted DeepSeek message; no content logged")
+            return false
+        }
+
+        val packageName = configuredChatGptPackage
+        if (packageName.isNullOrBlank() || packageName !in targetPackages) {
+            latestAutomationLoopStatus = "FAILED_CHATGPT_PACKAGE_NOT_DETECTED"
+            DiagnosticLogger.w(TAG, "Automation dry run cannot resolve ChatGPT because its launcher package is not configured")
+            return false
+        }
+
+        val resolution = ChatGptWindowResolver.resolve(this, packageName)
+        val root = resolution.root
+        val result = try {
+            HookerAutomationLoop.evaluate(
+                HookerAutomationLoop.Snapshot(
+                    sourceChars = source.length,
+                    expectedPackage = packageName,
+                    resolverStatus = resolution.status,
+                    rootPackage = try { root?.packageName?.toString() } catch (_: Exception) { null },
+                    rootWindowId = try { root?.windowId } catch (_: Exception) { null },
+                    resolvedWindowId = resolution.windowId,
+                    rootVisible = try { root?.isVisibleToUser == true } catch (_: Exception) { false },
+                    left = resolution.bounds?.left,
+                    top = resolution.bounds?.top,
+                    right = resolution.bounds?.right,
+                    bottom = resolution.bounds?.bottom
+                )
+            )
+        } finally {
+            try { root?.recycle() } catch (_: Exception) { }
+        }
+
+        latestAutomationLoopStatus = result.status
+        DiagnosticLogger.i(
+            TAG,
+            "Hooker automation dry-run result=" + result.status +
+                "; sourceChars=" + result.sourceChars +
+                "; targetPackage=" + packageName +
+                "; targetWindowId=" + (result.targetWindowId?.toString() ?: "none") +
+                "; intendedTransfer=" + result.intendedTransfer +
+                "; reason=" + result.reason +
+                "; action=NO_OP"
+        )
+        HookerNotifications.postOutcome(this, "Hooker automation dry run", result.status)
+        LongToastNotifier.show(this, "Hooker automation: " + result.status)
+        return result.status == "DRY_RUN_READY"
     }
 
     private fun startDeepSeekTestInternal(): Boolean {

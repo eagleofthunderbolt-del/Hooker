@@ -108,6 +108,19 @@ class MainActivity : Activity() {
             text = "Copy Extracted Response"
             setOnClickListener { copyExtractedResponse() }
         }
+        val runAutomationLoop = Button(this).apply {
+            text = "RUN AUTOMATION LOOP"
+            setOnClickListener {
+                refreshTargets()
+                HookerAccessibilityService.configureTargetPackages(detectedTargets, detectedChatGptPackage)
+                if (HookerAccessibilityService.runAutomationLoop()) {
+                    status.text = "DRY_RUN_READY: DeepSeek extraction and ChatGPT window verified. No transfer was executed."
+                } else {
+                    status.text = HookerAccessibilityService.latestAutomationLoopStatus
+                        ?: "FAILED_AUTOMATION_LOOP"
+                }
+            }
+        }
         val diagnostics = Button(this).apply {
             text = "View Diagnostics"
             setOnClickListener { showDiagnostics() }
@@ -187,6 +200,7 @@ class MainActivity : Activity() {
             addView(testSend)
             addView(crossAppTransfer)
             addView(copyExtracted)
+            addView(runAutomationLoop)
             addView(diagnostics)
             addView(dump)
             addView(armChatGptDump)

@@ -34,6 +34,9 @@ jobs:
       - name: Verify committed debug signing key
         run: keytool -list -keystore app/debug.keystore -storepass android -alias androiddebugkey
 
+      - name: Run unit tests
+        run: ./gradlew testDebugUnitTest
+
       - name: Build debug APK
         run: ./gradlew assembleDebug -PversionCode=${{ github.run_number }} -PhookerCommit=${{ github.sha }}
 
