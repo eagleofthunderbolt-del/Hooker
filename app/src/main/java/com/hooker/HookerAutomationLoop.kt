@@ -110,9 +110,9 @@ internal object HookerAutomationLoop {
                 pollIntervalMillis = 300L,
                 requiredAbsentPolls = 3
             ) {
-                when (val observation = source.isGenerationInProgress()) {
+                when (val observation = source.observeGenerationState()) {
                     is AdapterResult.Ready -> observation.value
-                    is AdapterResult.Failed, is AdapterResult.Unknown -> null
+                    is AdapterResult.Failed, is AdapterResult.Unknown -> GenerationObservation.UNKNOWN
                 }
             }
             when (generation) {
