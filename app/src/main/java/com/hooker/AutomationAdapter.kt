@@ -63,7 +63,7 @@ internal interface AutomationAdapter {
 
 internal interface SourceAutomationAdapter : AutomationAdapter {
     /** Fresh snapshot: true while the source app exposes its generation Stop control. */
-    fun isGenerationInProgress(): AdapterResult<Boolean>
+    fun observeGenerationState(): AdapterResult<GenerationObservation>
     fun scrollToLatest(window: AdapterWindow): AdapterResult<ScrollEvidence>
     fun extractLatestAssistantMessage(window: AdapterWindow): AdapterResult<ExtractedMessage>
 }
