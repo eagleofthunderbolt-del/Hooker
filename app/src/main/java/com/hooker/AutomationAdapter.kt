@@ -48,8 +48,11 @@ internal data class SubmissionAttempt(
 )
 
 internal data class UiAcceptanceEvidence(
-    val composerEmpty: Boolean
-)
+    val composerEmpty: Boolean,
+    val newOutgoingMessageObserved: Boolean = false
+) {
+    val isPositive: Boolean get() = composerEmpty && newOutgoingMessageObserved
+}
 
 /** Window-scoped adapter contracts. Destination submission completes asynchronously. */
 internal interface AutomationAdapter {

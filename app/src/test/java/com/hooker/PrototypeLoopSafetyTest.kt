@@ -4,6 +4,25 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class PrototypeLoopSafetyTest {
+    @Test fun composerClearingAloneCannotAuthorizeTheNextHop() {
+        assertFalse(UiAcceptanceEvidence(composerEmpty = true).isPositive)
+    }
+
+    @Test fun nextHopRequiresComposerClearAndNewOutgoingMessage() {
+        assertTrue(
+            UiAcceptanceEvidence(
+                composerEmpty = true,
+                newOutgoingMessageObserved = true
+            ).isPositive
+        )
+        assertFalse(
+            UiAcceptanceEvidence(
+                composerEmpty = false,
+                newOutgoingMessageObserved = true
+            ).isPositive
+        )
+    }
+
     @Test fun generationMustBeObservedBeforeAbsenceCanMeanComplete() {
         val gate = GenerationCompletionGate(requiredAbsentPolls = 3)
         assertEquals(GenerationCompletionGate.State.WAITING_FOR_GENERATION, gate.observe(false))

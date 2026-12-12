@@ -172,10 +172,10 @@ internal object HookerAutomationLoop {
                 return "UNKNOWN_AFTER_SEND_INTERRUPTED_NO_RETRY"
             }
             return when (val accepted = destination.verifyUiAcceptance(attempt)) {
-                is AdapterResult.Ready -> if (accepted.value.composerEmpty) {
-                    "UI_SEND_GESTURE_COMPLETED_COMPOSER_CLEARED_BACKEND_UNCONFIRMED"
+                is AdapterResult.Ready -> if (accepted.value.isPositive) {
+                    "UI_ACCEPTED_NEW_OUTGOING_MESSAGE_BACKEND_UNCONFIRMED"
                 } else {
-                    "UNKNOWN_UI_ACCEPTANCE"
+                    "UNKNOWN_UI_ACCEPTANCE_INCOMPLETE_EVIDENCE_NO_NEXT_HOP"
                 }
                 is AdapterResult.Failed -> "FAILED_UI_ACCEPTANCE:" + accepted.reason
                 is AdapterResult.Unknown -> "UNKNOWN_UI_ACCEPTANCE:" + accepted.reason

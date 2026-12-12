@@ -261,8 +261,15 @@ internal class ChatGptAdapter(
                 if (text.isNotEmpty()) {
                     return AdapterResult.Unknown("COMPOSER_NOT_CLEARED")
                 }
-                // This is UI-level evidence only, not backend delivery proof.
-                return AdapterResult.Ready(UiAcceptanceEvidence(composerEmpty = true))
+                // Composer clearing alone is not proof that a message appeared.
+                // This adapter currently lacks a validated ChatGPT message-list
+                // selector, so it must not authorize the next hop.
+                return AdapterResult.Ready(
+                    UiAcceptanceEvidence(
+                        composerEmpty = true,
+                        newOutgoingMessageObserved = false
+                    )
+                )
             } finally {
                 controls.recycle()
             }
