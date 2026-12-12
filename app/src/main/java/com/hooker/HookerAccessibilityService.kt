@@ -1417,71 +1417,117 @@ internal object ChatGptWindowResolver {
         service: android.accessibilityservice.AccessibilityService,
         packageName: String
     ): Resolution {
+        if (packageName == "com.hooker") {
+            DiagnosticLogger.e("Hooker", "Window resolver rejected Hooker's own package as a target")
+            return Resolution("TARGET_PACKAGE_IS_HOOKER", null, -1, null)
+        }
+
         val availableWindows = try {
             service.windows
-        } catch (_: Exception) {
+        } catch (error: Exception) {
+            DiagnosticLogger.e(
+                "Hooker",
+                "Window enumeration failed; exception=" + error.javaClass.name
+            )
             return Resolution("WINDOW_ENUMERATION_FAILED", null, -1, null)
         }
 
         var matchingWindows = 0
         var invalidMatch = false
+        var hiddenMatch = false
         var selectedRoot: AccessibilityNodeInfo? = null
         var selectedWindowId = -1
         var selectedBounds: Rect? = null
 
         try {
             for (window in availableWindows) {
+                var root: AccessibilityNodeInfo? = null
                 try {
-                    if (window.type != android.view.accessibility.AccessibilityWindowInfo.TYPE_APPLICATION) {
-                        continue
-                    }
-                    val root = try {
+                    val bounds = Rect().also(window::getBoundsInScreen)
+                    val windowType = window.type
+                    root = try {
                         window.root
-                    } catch (_: Exception) {
-                        invalidMatch = true
-                        continue
-                    } ?: continue
+                    } catch (error: Exception) {
+                        DiagnosticLogger.w(
+                            "Hooker",
+                            "Window enumeration root access failed; windowId=" + window.id +
+                                "; type=" + windowType +
+                                "; exception=" + error.javaClass.name +
+                                "; bounds=[" + bounds.left + "," + bounds.top + "," +
+                                bounds.right + "," + bounds.bottom + "]"
+                        )
+                        null
+                    }
 
                     val rootPackage = try {
-                        root.packageName?.toString()
+                        root?.packageName?.toString()
                     } catch (_: Exception) {
                         null
                     }
-                    if (rootPackage != packageName) {
-                        root.recycle()
+                    val rootVisible = try {
+                        root?.isVisibleToUser
+                    } catch (_: Exception) {
+                        null
+                    }
+                    DiagnosticLogger.i(
+                        "Hooker",
+                        "Window enumeration; windowId=" + window.id +
+                            "; type=" + windowType +
+                            "; rootPackage=" + (rootPackage ?: "<null>") +
+                            "; rootVisibleToUser=" + (rootVisible?.toString() ?: "<unknown>") +
+                            "; bounds=[" + bounds.left + "," + bounds.top + "," +
+                            bounds.right + "," + bounds.bottom + "]"
+                    )
+
+                    if (windowType != android.view.accessibility.AccessibilityWindowInfo.TYPE_APPLICATION) {
                         continue
                     }
+                    if (root == null || rootPackage != packageName) continue
 
                     matchingWindows++
-                    val bounds = Rect().also(window::getBoundsInScreen)
-                    val identityValid = root.windowId == window.id
+                    val identityValid = try {
+                        root.windowId == window.id
+                    } catch (_: Exception) {
+                        false
+                    }
                     val boundsValid = !bounds.isEmpty && bounds.width() > 0 && bounds.height() > 0
-                    if (!identityValid || !boundsValid) invalidMatch = true
+                    val visibleValid = rootVisible == true
+                    if (!identityValid || !boundsValid || !visibleValid) invalidMatch = true
+                    if (!visibleValid) hiddenMatch = true
 
                     if (matchingWindows == 1) {
                         selectedRoot = root
+                        root = null // ownership transferred to the resolver result
                         selectedWindowId = window.id
                         selectedBounds = bounds
-                    } else {
-                        root.recycle()
                     }
                 } finally {
+                    try { root?.recycle() } catch (_: Exception) { }
                     window.recycle()
                 }
             }
-        } catch (_: Exception) {
-            selectedRoot?.recycle()
+        } catch (error: Exception) {
+            try { selectedRoot?.recycle() } catch (_: Exception) { }
+            DiagnosticLogger.e(
+                "Hooker",
+                "Window enumeration aborted; exception=" + error.javaClass.name
+            )
             return Resolution("WINDOW_ENUMERATION_FAILED", null, -1, null)
         }
 
         if (matchingWindows == 0) return Resolution("TARGET_WINDOW_NOT_FOUND", null, -1, null)
         if (matchingWindows != 1) {
-            selectedRoot?.recycle()
+            try { selectedRoot?.recycle() } catch (_: Exception) { }
             return Resolution("TARGET_WINDOW_AMBIGUOUS", null, -1, null)
         }
         if (invalidMatch || selectedRoot == null || selectedBounds == null) {
-            selectedRoot?.recycle()
-            return Resolution("TARGET_WINDOW_INVALID", null, -1, null)
+            try { selectedRoot?.recycle() } catch (_: Exception) { }
+            return Resolution(
+                if (hiddenMatch) "TARGET_WINDOW_NOT_VISIBLE" else "TARGET_WINDOW_INVALID",
+                null,
+                -1,
+                null
+            )
         }
         return Resolution("FOUND", selectedRoot, selectedWindowId, selectedBounds)
     }
