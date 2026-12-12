@@ -114,7 +114,7 @@ class MainActivity : Activity() {
             setOnClickListener { copyExtractedResponse() }
         }
         val runAutomationLoop = Button(this).apply {
-            text = "START FIVE-HOP LOOP"
+            text = "START SAFE PROTOTYPE"
             textSize = 18f
             setOnClickListener { beginAutomationCountdown() }
         }
@@ -255,7 +255,7 @@ class MainActivity : Activity() {
                     refreshTargets()
                     HookerAccessibilityService.configureTargetPackages(detectedTargets, detectedChatGptPackage)
                     if (HookerAccessibilityService.runAutomationLoop()) {
-                        status.text = "Automation loop started."
+                        status.text = "Prototype started. Current coordinator is one-way; unverified source roles are rejected."
                     } else {
                         status.text = HookerAccessibilityService.latestAutomationLoopStatus ?: "FAILED_AUTOMATION_LOOP"
                     }
