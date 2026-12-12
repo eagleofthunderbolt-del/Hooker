@@ -255,6 +255,7 @@ internal object ChatGptSafetyGate {
         state.visitedNodes++
         state.maxDepthReached = maxOf(state.maxDepthReached, depth)
 
+        try {
         val className = node.className?.toString().orEmpty()
         val bounds = Rect().also(node::getBoundsInScreen)
         val visible = node.isVisibleToUser && !bounds.isEmpty && Rect.intersects(window, bounds)
@@ -299,6 +300,10 @@ internal object ChatGptSafetyGate {
                 child, childDepth, childPath, window, composers, editTextBounds,
                 scrollables, diagnostics, budget, state
             )
+        }
+        } catch (_: Exception) {
+            state.fail("NODE_ACCESS_EXCEPTION")
+            diagnostics += "nodeAccessExceptionAtPath=${formatPath(path)}"
         }
     }
 
@@ -408,6 +413,7 @@ internal object ChatGptSafetyGate {
         state.visitedNodes++
         state.maxDepthReached = maxOf(state.maxDepthReached, depth)
 
+        try {
         val bounds = Rect().also(node::getBoundsInScreen)
         val visible = node.isVisibleToUser && !bounds.isEmpty && Rect.intersects(window, bounds)
         if (visible) {
@@ -444,6 +450,10 @@ internal object ChatGptSafetyGate {
                 child, childDepth, childPath, window, historyToSkip,
                 found, diagnostics, budget, state
             )
+        }
+        } catch (_: Exception) {
+            state.fail("NODE_ACCESS_EXCEPTION")
+            diagnostics += "indicatorNodeAccessExceptionAtPath=${formatPath(path)}"
         }
     }
 
