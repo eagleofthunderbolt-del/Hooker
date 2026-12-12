@@ -92,9 +92,8 @@ internal enum class PollResult {
 }
 
 /**
- * Call on a dedicated worker thread. observeStopVisible must inspect a fresh
- * root/window snapshot on every invocation. Completion requires observing the
- * Stop control first, then its stable absence.
+ * Call on a dedicated worker thread. Every observation must be derived from a
+ * fresh accessibility root. Unknown is never interpreted as idle.
  */
 internal object PrototypeUiPoller {
     fun awaitGenerationComplete(
@@ -102,50 +101,33 @@ internal object PrototypeUiPoller {
         timeoutMillis: Long = 120_000L,
         pollIntervalMillis: Long = 200L,
         requiredAbsentPolls: Int = 3,
-        observeStopVisible: () -> Boolean?
+        observeGeneration: () -> GenerationObservation?
     ): PollResult {
         require(timeoutMillis > 0 && pollIntervalMillis > 0 && requiredAbsentPolls > 0)
         val deadline = System.nanoTime() + timeoutMillis * 1_000_000L
-        var sawGenerating = false
-        var absentPolls = 0
+        val gate = GenerationCompletionGate(requiredAbsentPolls)
 
         while (System.nanoTime() < deadline) {
             if (cancellation.shouldStopBetweenOperations()) return PollResult.CANCELLED
 
-            val stopObservation = try {
-                observeStopVisible()
+            val observation = try {
+                observeGeneration() ?: GenerationObservation.UNKNOWN
             } catch (_: Exception) {
-                null
+                GenerationObservation.UNKNOWN
             }
-
-            // Unknown snapshots never count as a stable absence.
-            if (stopObservation == null) {
-                try { Thread.sleep(pollIntervalMillis) } catch (_: InterruptedException) {
-                    Thread.currentThread().interrupt()
-                    return PollResult.CANCELLED
-                }
-                continue
-            }
-
-            if (stopObservation) {
-                sawGenerating = true
-                absentPolls = 0
-            } else if (sawGenerating) {
-                absentPolls++
-                if (absentPolls >= requiredAbsentPolls) return PollResult.COMPLETE
+            if (gate.observe(observation) == GenerationCompletionGate.State.COMPLETE) {
+                return PollResult.COMPLETE
             }
 
             try {
                 Thread.sleep(pollIntervalMillis)
             } catch (_: InterruptedException) {
-                // Cancellation is cooperative. Preserve interrupt status and
-                // leave any active UI mutation to its owner.
                 Thread.currentThread().interrupt()
                 return PollResult.CANCELLED
             }
         }
 
-        return if (sawGenerating) {
+        return if (gate.hasObservedGeneration()) {
             PollResult.TIMED_OUT_WAITING_FOR_COMPLETION
         } else {
             PollResult.TIMED_OUT_WAITING_FOR_START
