@@ -1,18 +1,19 @@
 package com.hooker
 
 import android.accessibilityservice.AccessibilityService
+import android.accessibilityservice.GestureDescription
+import android.graphics.Path
 import android.graphics.Rect
 import android.os.Bundle
 import android.view.accessibility.AccessibilityNodeInfo
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.math.abs
 
 /**
  * One-way prototype destination adapter: DeepSeek -> ChatGPT.
  *
- * The Send path is guarded by the existing build-time switches. It inserts only
- * into a uniquely identified empty composer, reacquires the window and verifies
- * exact insertion, then attempts exactly one ACTION_CLICK on a uniquely labelled
- * and spatially associated Send control. It never retries or claims backend delivery.
+ * Submission is asynchronous: the callback reports whether Android completed
+ * the one dispatched tap gesture. It does not claim backend delivery.
  */
 internal class ChatGptAdapter(
     private val service: AccessibilityService
@@ -25,6 +26,7 @@ internal class ChatGptAdapter(
         private const val MAX_PAYLOAD_CHARS = 20_000
         private const val COMPOSER_TOP_FRACTION = 0.60f
         private const val MAX_SEND_VERTICAL_DISTANCE_DP = 96
+        private const val SEND_TAP_DURATION_MS = 80L
     }
 
     private data class Controls(
@@ -39,6 +41,13 @@ internal class ChatGptAdapter(
             sendAction?.recycle()
         }
     }
+
+    private data class PreparedSubmission(
+        val runId: String,
+        val destinationWindow: AdapterWindow,
+        val payloadChars: Int,
+        val sendBounds: Rect
+    )
 
     override fun inspectWindow(): AdapterResult<AdapterWindow> {
         return when (val result = AccessibilityWindowResolver.resolve(service, packageName)) {
@@ -57,8 +66,24 @@ internal class ChatGptAdapter(
 
     override fun injectAndSend(
         payload: String,
+        runId: String,
+        callback: (AdapterResult<SubmissionAttempt>) -> Unit
+    ) {
+        when (val prepared = prepareSubmission(payload, runId)) {
+            is AdapterResult.Ready -> dispatchSendGesture(prepared.value, callback)
+            is AdapterResult.Failed -> callback(prepared)
+            is AdapterResult.Unknown -> callback(prepared)
+        }
+    }
+
+    /**
+     * Performs insertion and exact read-back synchronously, but does not submit.
+     * The returned Send bounds belong to the same freshly resolved window.
+     */
+    private fun prepareSubmission(
+        payload: String,
         runId: String
-    ): AdapterResult<SubmissionAttempt> {
+    ): AdapterResult<PreparedSubmission> {
         if (payload.isBlank() || payload.length > MAX_PAYLOAD_CHARS || runId.isBlank()) {
             return AdapterResult.Failed("INVALID_PAYLOAD_OR_RUN_ID")
         }
@@ -120,17 +145,18 @@ internal class ChatGptAdapter(
                 if (!send.isEnabled || !send.isVisibleToUser || !send.isClickable) {
                     return AdapterResult.Unknown("SEND_CONTROL_NOT_ACTIONABLE")
                 }
-
-                // Exactly one semantic click attempt. No coordinate guessing or retry.
-                val accepted = send.performAction(AccessibilityNodeInfo.ACTION_CLICK)
-                if (!accepted) return AdapterResult.Unknown("SEND_CLICK_NOT_ACCEPTED")
+                val sendBounds = controls.sendBounds
+                    ?: return AdapterResult.Unknown("SEND_BOUNDS_UNAVAILABLE")
+                if (sendBounds.isEmpty || !refreshed.window.asRect().contains(sendBounds)) {
+                    return AdapterResult.Unknown("SEND_BOUNDS_OUTSIDE_DESTINATION_WINDOW")
+                }
 
                 return AdapterResult.Ready(
-                    SubmissionAttempt(
+                    PreparedSubmission(
                         runId = runId,
                         destinationWindow = refreshed.window,
                         payloadChars = payload.length,
-                        sendActionAccepted = true
+                        sendBounds = Rect(sendBounds)
                     )
                 )
             } finally {
@@ -141,10 +167,80 @@ internal class ChatGptAdapter(
         }
     }
 
+    /**
+     * Dispatches one tap at the center of the positively identified Send
+     * control. Completion/cancellation is reported only from Android's callback.
+     */
+    private fun dispatchSendGesture(
+        prepared: PreparedSubmission,
+        callback: (AdapterResult<SubmissionAttempt>) -> Unit
+    ) {
+        val bounds = prepared.sendBounds
+        val windowBounds = prepared.destinationWindow.asRect()
+        if (bounds.isEmpty || !windowBounds.contains(bounds)) {
+            callback(AdapterResult.Unknown("SEND_GESTURE_BOUNDS_INVALID"))
+            return
+        }
+
+        val x = bounds.exactCenterX()
+        val y = bounds.exactCenterY()
+        val path = Path().apply {
+            moveTo(x, y)
+            lineTo(x, y)
+        }
+        val gesture = try {
+            GestureDescription.Builder()
+                .addStroke(
+                    GestureDescription.StrokeDescription(
+                        path,
+                        0L,
+                        SEND_TAP_DURATION_MS
+                    )
+                )
+                .build()
+        } catch (_: Exception) {
+            callback(AdapterResult.Unknown("SEND_GESTURE_BUILD_FAILED"))
+            return
+        }
+
+        val callbackDelivered = AtomicBoolean(false)
+        val gestureCallback = object : AccessibilityService.GestureResultCallback() {
+            override fun onCompleted(gestureDescription: GestureDescription) {
+                if (callbackDelivered.compareAndSet(false, true)) {
+                    callback(
+                        AdapterResult.Ready(
+                            SubmissionAttempt(
+                                runId = prepared.runId,
+                                destinationWindow = prepared.destinationWindow,
+                                payloadChars = prepared.payloadChars,
+                                sendGestureCompleted = true
+                            )
+                        )
+                    )
+                }
+            }
+
+            override fun onCancelled(gestureDescription: GestureDescription) {
+                if (callbackDelivered.compareAndSet(false, true)) {
+                    callback(AdapterResult.Unknown("SEND_GESTURE_CANCELLED"))
+                }
+            }
+        }
+
+        val dispatched = try {
+            service.dispatchGesture(gesture, gestureCallback, null)
+        } catch (_: Exception) {
+            false
+        }
+        if (!dispatched && callbackDelivered.compareAndSet(false, true)) {
+            callback(AdapterResult.Unknown("SEND_GESTURE_NOT_DISPATCHED"))
+        }
+    }
+
     override fun verifyUiAcceptance(
         attempt: SubmissionAttempt
     ): AdapterResult<UiAcceptanceEvidence> {
-        if (!attempt.sendActionAccepted ||
+        if (!attempt.sendGestureCompleted ||
             attempt.destinationWindow.packageName != packageName
         ) {
             return AdapterResult.Failed("INVALID_SUBMISSION_ATTEMPT")
@@ -165,7 +261,7 @@ internal class ChatGptAdapter(
                 if (text.isNotEmpty()) {
                     return AdapterResult.Unknown("COMPOSER_NOT_CLEARED")
                 }
-                // This is UI-level acceptance evidence only, not backend delivery proof.
+                // This is UI-level evidence only, not backend delivery proof.
                 return AdapterResult.Ready(UiAcceptanceEvidence(composerEmpty = true))
             } finally {
                 controls.recycle()
@@ -270,6 +366,6 @@ internal class ChatGptAdapter(
     }
 
     override fun cancel() {
-        // Synchronous operations own no scheduled work.
+        // dispatchGesture has no operation handle; its completion callback remains authoritative.
     }
 }
