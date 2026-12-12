@@ -310,13 +310,17 @@ internal class ChatGptAdapter(
                     is AdapterResult.Failed -> return result
                     is AdapterResult.Unknown -> return result
                 }
-                val newOutgoingMessageObserved =
+                val exactPayloadVisible =
                     visible.exactPayloadCount > expected.baselineExactPayloadCount &&
                     visible.textViewCount > expected.baselineTextViewCount
+                // The exact payload is visible, but the current ChatGPT
+                // hierarchy has no validated outgoing-message container.
+                // Do not mislabel a window-wide TextView match as an outgoing message.
                 return AdapterResult.Ready(
                     UiAcceptanceEvidence(
                         composerEmpty = true,
-                        newOutgoingMessageObserved = newOutgoingMessageObserved
+                        newOutgoingMessageObserved = false,
+                        exactPayloadVisible = exactPayloadVisible
                     )
                 )
             } finally {
