@@ -67,6 +67,7 @@ object AccessibilityTreeDumper {
 
         try {
             while (queue.isNotEmpty()) {
+                if (Thread.currentThread().isInterrupted) throw InterruptedException("tree dump interrupted")
                 if (state.visited >= MAX_NODES) {
                     state.truncated = true
                     state.truncationReasons.add("MAX_NODES")
@@ -119,6 +120,7 @@ object AccessibilityTreeDumper {
                     }
 
                     for (childIndex in 0 until childCount) {
+                        if (Thread.currentThread().isInterrupted) throw InterruptedException("tree dump interrupted")
                         // Bound the combined processed + queued count, not just
                         // the processed count, so a wide node cannot flood memory.
                         if (state.visited + queue.size >= MAX_NODES) {
