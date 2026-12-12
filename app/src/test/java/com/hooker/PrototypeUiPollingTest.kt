@@ -46,7 +46,7 @@ class PrototypeUiPollingTest {
     @Test fun generationMustStartAndThenStopStably() {
         val token = GracefulCancellationToken()
         var index = 0
-        val samples = listOf(true, false, false, false)
+        val samples = listOf<Boolean?>(true, null, false, false, false)
         val result = PrototypeUiPoller.awaitGenerationComplete(
             cancellation = token,
             timeoutMillis = 1_000,

@@ -102,7 +102,7 @@ internal object PrototypeUiPoller {
         timeoutMillis: Long = 120_000L,
         pollIntervalMillis: Long = 200L,
         requiredAbsentPolls: Int = 3,
-        observeStopVisible: () -> Boolean
+        observeStopVisible: () -> Boolean?
     ): PollResult {
         require(timeoutMillis > 0 && pollIntervalMillis > 0 && requiredAbsentPolls > 0)
         val deadline = System.nanoTime() + timeoutMillis * 1_000_000L
@@ -112,14 +112,22 @@ internal object PrototypeUiPoller {
         while (System.nanoTime() < deadline) {
             if (cancellation.shouldStopBetweenOperations()) return PollResult.CANCELLED
 
-            val stopVisible = try {
+            val stopObservation = try {
                 observeStopVisible()
             } catch (_: Exception) {
-                // A failed tree read is not evidence that generation stopped.
-                false
+                null
             }
 
-            if (stopVisible) {
+            // Unknown snapshots never count as a stable absence.
+            if (stopObservation == null) {
+                try { Thread.sleep(pollIntervalMillis) } catch (_: InterruptedException) {
+                    Thread.currentThread().interrupt()
+                    return PollResult.CANCELLED
+                }
+                continue
+            }
+
+            if (stopObservation) {
                 sawGenerating = true
                 absentPolls = 0
             } else if (sawGenerating) {
