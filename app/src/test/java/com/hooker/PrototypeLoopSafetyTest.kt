@@ -24,7 +24,7 @@ class PrototypeLoopSafetyTest {
     }
 
     @Test fun generationMustBeObservedBeforeAbsenceCanMeanComplete() {
-        val gate = GenerationCompletionGate(requiredAbsentPolls = 3)
+        val gate = GenerationCompletionGate(requiredIdlePolls = 3)
         assertEquals(GenerationCompletionGate.State.WAITING_FOR_GENERATION, gate.observe(GenerationObservation.IDLE_CONFIRMED))
         assertEquals(GenerationCompletionGate.State.GENERATING, gate.observe(GenerationObservation.GENERATING_CONFIRMED))
         assertEquals(GenerationCompletionGate.State.SETTLING, gate.observe(GenerationObservation.IDLE_CONFIRMED))
@@ -33,7 +33,7 @@ class PrototypeLoopSafetyTest {
     }
 
     @Test fun reappearingStopControlResetsTheAbsenceStreak() {
-        val gate = GenerationCompletionGate(requiredAbsentPolls = 2)
+        val gate = GenerationCompletionGate(requiredIdlePolls = 2)
         gate.observe(GenerationObservation.GENERATING_CONFIRMED)
         assertEquals(GenerationCompletionGate.State.SETTLING, gate.observe(GenerationObservation.IDLE_CONFIRMED))
         assertEquals(GenerationCompletionGate.State.GENERATING, gate.observe(GenerationObservation.GENERATING_CONFIRMED))
