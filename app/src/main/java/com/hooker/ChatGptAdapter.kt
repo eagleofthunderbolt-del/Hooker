@@ -281,6 +281,8 @@ internal class ChatGptAdapter(
         ) {
             return AdapterResult.Failed("INVALID_SUBMISSION_ATTEMPT")
         }
+        val expected = expectedUiEvidence.remove(attempt.runId)
+            ?: return AdapterResult.Unknown("POST_SEND_EXPECTED_PAYLOAD_EVIDENCE_MISSING")
         val resolved = when (
             val result = AccessibilityWindowResolver.matches(service, attempt.destinationWindow)
         ) {
@@ -288,11 +290,6 @@ internal class ChatGptAdapter(
             is AdapterResult.Failed -> return result
             is AdapterResult.Unknown -> return result
         }
-        val expected = expectedUiEvidence[attempt.runId]
-            ?: run {
-                resolved.root.recycle()
-                return AdapterResult.Unknown("POST_SEND_EXPECTED_PAYLOAD_EVIDENCE_MISSING")
-            }
         try {
             val controls = findControls(resolved.root, resolved.window)
             try {
@@ -326,7 +323,6 @@ internal class ChatGptAdapter(
                 controls.recycle()
             }
         } finally {
-            expectedUiEvidence.remove(attempt.runId)
             resolved.root.recycle()
         }
     }
