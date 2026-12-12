@@ -182,8 +182,13 @@ internal object AccessibilityTree {
             }
         } catch (_: Exception) {
             matches.forEach { it.recycle() }
-            while (queue.isNotEmpty()) queue.removeFirst().node.recycle()
             return AdapterResult.Unknown("ACCESSIBILITY_TREE_READ_FAILED")
+        } finally {
+            // Early returns (node/depth budget or unavailable child) must not
+            // leave queued AccessibilityNodeInfo instances unrecycled.
+            while (queue.isNotEmpty()) {
+                try { queue.removeFirst().node.recycle() } catch (_: Exception) { }
+            }
         }
         return AdapterResult.Ready(matches)
     }
