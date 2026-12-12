@@ -62,7 +62,13 @@ internal data class SubmissionAttempt(
 
 internal data class UiAcceptanceEvidence(
     val composerEmpty: Boolean,
-    val newOutgoingMessageObserved: Boolean = false
+    /**
+     * True only when the exact payload is observed inside a validated outgoing
+     * message item, not merely somewhere in the app's visible TextViews.
+     */
+    val newOutgoingMessageObserved: Boolean = false,
+    /** Diagnostic evidence; this alone must never authorize the next hop. */
+    val exactPayloadVisible: Boolean = false
 ) {
     val isPositive: Boolean get() = composerEmpty && newOutgoingMessageObserved
 }
