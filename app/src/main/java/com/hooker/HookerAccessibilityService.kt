@@ -4,6 +4,7 @@ import android.accessibilityservice.AccessibilityService
 import android.content.Intent
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
+import android.graphics.Rect
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
@@ -487,15 +488,19 @@ class HookerAccessibilityService : AccessibilityService() {
         }
 
         var capturedRoot: AccessibilityNodeInfo? = null
+        var capturedWindowBounds: Rect? = null
         var scanResult: ContextLimitIndicatorScanner.Result? = null
         var activePackage = "<null>"
-        var pollReason = "NULL_ROOT"
-        val root = rootInActiveWindow
+        var pollReason = "TARGET_WINDOW_UNAVAILABLE"
+        // Do not use rootInActiveWindow: Hooker may own the active window while
+        // ChatGPT remains visible in another split-screen application window.
+        val targetWindow = ChatGptWindowResolver.resolve(this, packageName)
+        val root = targetWindow.root
         try {
             if (root != null) {
                 activePackage = root.packageName?.toString() ?: "<null-package>"
-                if (activePackage != packageName) {
-                    pollReason = "WRONG_PACKAGE"
+                if (activePackage != packageName || root.windowId != targetWindow.windowId) {
+                    pollReason = "TARGET_WINDOW_ROOT_MISMATCH"
                 } else {
                     scanResult = ContextLimitIndicatorScanner.scan(root)
                     val result = scanResult
@@ -506,13 +511,15 @@ class HookerAccessibilityService : AccessibilityService() {
                         else -> "NO_FOCUSED_EDITABLE_OR_CONTEXT_INDICATOR"
                     }
                     pollReason = chatGptCaptureLastChatGptScanReason
-                    // Capture either when the composer is focused/visible, or when a known
-                    // context-limit banner is visible. The latter works even with no focus.
+                    // Capture within ChatGPT's own window and retain its actual bounds.
                     if (result?.hasFocusedVisibleEditable == true || result?.hasIndicator == true) {
                         capturedRoot = AccessibilityNodeInfo.obtain(root)
+                        capturedWindowBounds = Rect(targetWindow.bounds!!)
                         pollReason = "CAPTURE_READY"
                     }
                 }
+            } else {
+                pollReason = targetWindow.status
             }
         } finally {
             root?.recycle()
@@ -538,7 +545,14 @@ class HookerAccessibilityService : AccessibilityService() {
                 )
                 // Read-only observability probe: compare only against the user-provided
                 // harmless target. Raw conversation text is never logged or appended.
-                val textProbe = ChatGptTextObservabilityProbe.evaluate(capturedRoot, "test123")
+                val probeBounds = capturedWindowBounds
+                val textProbe = if (probeBounds == null) {
+                    ChatGptTextObservabilityProbe.Result(
+                        "FAILED_WINDOW_BOUNDS", 0, 0, 0, 0, "WINDOW_BOUNDS_UNAVAILABLE"
+                    )
+                } else {
+                    ChatGptTextObservabilityProbe.evaluate(capturedRoot, "test123", probeBounds)
+                }
                 val probeReport = textProbe.toReport()
                 DiagnosticLogger.i(
                     TAG,
@@ -864,7 +878,7 @@ internal object ChatGptTextObservabilityProbe {
         val path: List<Int>
     )
 
-    fun evaluate(root: AccessibilityNodeInfo, targetText: String): Result {
+    fun evaluate(root: AccessibilityNodeInfo, targetText: String, windowBounds: Rect): Result {
         if (root.packageName?.toString() != PACKAGE_NAME) {
             return Result("FAILED_WRONG_PACKAGE", 0, 0, 0, 0, "WRONG_PACKAGE")
         }
@@ -872,7 +886,6 @@ internal object ChatGptTextObservabilityProbe {
             return Result("FAILED_EMPTY_TARGET", 0, 0, 0, 0, "EMPTY_TARGET")
         }
 
-        val windowBounds = android.graphics.Rect().also(root::getBoundsInScreen)
         if (windowBounds.isEmpty) {
             return Result("FAILED_WINDOW_BOUNDS", 0, 0, 0, 0, "WINDOW_BOUNDS_UNAVAILABLE")
         }
@@ -1112,5 +1125,93 @@ internal object ChatGptTextObservabilityProbe {
             if (prefix[index] != path[index]) return false
         }
         return true
+    }
+}
+
+
+/**
+ * Resolves one current ChatGPT application window independently of window focus.
+ * A missing, invalid, or non-unique target window is never guessed.
+ * The returned root is owned by the caller and must be recycled.
+ */
+internal object ChatGptWindowResolver {
+    data class Resolution(
+        val status: String,
+        val root: AccessibilityNodeInfo?,
+        val windowId: Int,
+        val bounds: Rect?
+    )
+
+    fun resolve(
+        service: android.accessibilityservice.AccessibilityService,
+        packageName: String
+    ): Resolution {
+        val availableWindows = try {
+            service.windows
+        } catch (_: Exception) {
+            return Resolution("WINDOW_ENUMERATION_FAILED", null, -1, null)
+        }
+
+        var matchingWindows = 0
+        var invalidMatch = false
+        var selectedRoot: AccessibilityNodeInfo? = null
+        var selectedWindowId = -1
+        var selectedBounds: Rect? = null
+
+        try {
+            for (window in availableWindows) {
+                try {
+                    if (window.type != android.view.accessibility.AccessibilityWindowInfo.TYPE_APPLICATION) {
+                        continue
+                    }
+                    val root = try {
+                        window.root
+                    } catch (_: Exception) {
+                        invalidMatch = true
+                        continue
+                    } ?: continue
+
+                    val rootPackage = try {
+                        root.packageName?.toString()
+                    } catch (_: Exception) {
+                        null
+                    }
+                    if (rootPackage != packageName) {
+                        root.recycle()
+                        continue
+                    }
+
+                    matchingWindows++
+                    val bounds = Rect().also(window::getBoundsInScreen)
+                    val identityValid = root.windowId == window.id
+                    val boundsValid = !bounds.isEmpty && bounds.width() > 0 && bounds.height() > 0
+                    if (!identityValid || !boundsValid) invalidMatch = true
+
+                    if (matchingWindows == 1) {
+                        selectedRoot = root
+                        selectedWindowId = window.id
+                        selectedBounds = bounds
+                    } else {
+                        root.recycle()
+                    }
+                } finally {
+                    window.recycle()
+                }
+            }
+        } catch (_: Exception) {
+            selectedRoot?.recycle()
+            return Resolution("WINDOW_ENUMERATION_FAILED", null, -1, null)
+        }
+
+        if (matchingWindows == 0) return Resolution("TARGET_WINDOW_NOT_FOUND", null, -1, null)
+        if (matchingWindows != 1) {
+            selectedRoot?.recycle()
+            return Resolution("TARGET_WINDOW_AMBIGUOUS", null, -1, null)
+        }
+        if (invalidMatch || selectedRoot == null || selectedBounds == null) {
+            selectedRoot?.recycle()
+            return Resolution("TARGET_WINDOW_INVALID", null, -1, null)
+        }
+        return Resolution("FOUND", selectedRoot, selectedWindowId, selectedBounds)
     }
 }
