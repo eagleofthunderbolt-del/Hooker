@@ -126,6 +126,24 @@ class MainActivity : Activity() {
                 }
             }
         }
+        val unfilteredDump = Button(this).apply {
+            text = "Arm UNFILTERED Dump"
+            setOnClickListener {
+                refreshTargets()
+                HookerAccessibilityService.configureTargetPackages(detectedTargets, detectedChatGptPackage)
+                if (HookerAccessibilityService.armUnfilteredTreeDump()) {
+                    displayedDump = null
+                    status.text =
+                        "Unfiltered structural dump armed. Switch to ChatGPT full-screen. " +
+                        "All visited nodes will be emitted within the 3000-node / 60-depth limits. " +
+                        "Node text is never read and content descriptions remain redacted except safe control labels."
+                } else {
+                    status.text =
+                        "Could not arm unfiltered dump. Refresh detected apps and confirm Hooker's Accessibility Service is enabled."
+                }
+            }
+        }
+
         val dumpLastMessage = Button(this).apply {
             text = "Dump Last Message"
             setOnClickListener {
@@ -242,6 +260,7 @@ class MainActivity : Activity() {
             addView(copyExtracted)
             addView(diagnostics)
             addView(dump)
+            addView(unfilteredDump)
             addView(dumpLastMessage)
             addView(armChatGptDump)
             addView(dumpChatGptLastMessage)

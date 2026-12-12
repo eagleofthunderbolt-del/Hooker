@@ -81,7 +81,10 @@ class HookerAccessibilityService : AccessibilityService() {
             return service.startChatGptInsertionDiagnosticInternal()
         }
 
-        fun armTreeDump(): Boolean = activeService?.armDump() ?: false
+        fun armTreeDump(): Boolean = activeService?.armDump(applyFilter = true) ?: false
+
+        fun armUnfilteredTreeDump(): Boolean =
+            activeService?.armDump(applyFilter = false) ?: false
         fun armLastMessageDump(): Boolean = activeService?.armLastMessageDumpInternal() ?: false
         fun armDeepSeekToChatGPTTransfer(): Boolean =
             activeService?.armDeepSeekToChatGPTTransferInternal() ?: false
@@ -99,6 +102,7 @@ class HookerAccessibilityService : AccessibilityService() {
     }
 
     @Volatile private var dumpArmed = false
+    @Volatile private var dumpApplyFilter = true
     @Volatile private var lastMessageDumpArmed = false
     @Volatile private var crossAppTransferArmed = false
     @Volatile private var pendingChatGPTPayload: String? = null
@@ -171,7 +175,7 @@ class HookerAccessibilityService : AccessibilityService() {
         return true
     }
 
-    private fun armDump(): Boolean {
+    private fun armDump(applyFilter: Boolean): Boolean {
         if (targetPackages.isEmpty()) {
             DiagnosticLogger.w(TAG, "No installed ChatGPT/DeepSeek launcher packages detected")
             return false
@@ -180,8 +184,13 @@ class HookerAccessibilityService : AccessibilityService() {
         lastMessageDumpArmed = false
         crossAppTransferArmed = false
         pendingChatGPTPayload = null
+        dumpApplyFilter = applyFilter
         dumpArmed = true
-        DiagnosticLogger.i(TAG, "Tree dump armed. Target packages=" + targetPackages + ".")
+        DiagnosticLogger.i(
+            TAG,
+            "Tree dump armed; mode=" + (if (applyFilter) "FILTERED" else "UNFILTERED_STRUCTURAL") +
+                "; targetPackages=" + targetPackages
+        )
         return true
     }
 
@@ -756,14 +765,34 @@ class HookerAccessibilityService : AccessibilityService() {
         if (event.eventType != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED &&
             event.eventType != AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED) return
 
-        dumpArmed = false
         val root = rootInActiveWindow
         try {
-            latestDump = AccessibilityTreeDumper.dump(packageName, root)
+            val rootPackage = root?.packageName?.toString()
+            if (rootPackage != packageName) {
+                DiagnosticLogger.w(
+                    TAG,
+                    "Tree dump deferred: eventPackage=" + packageName +
+                        "; activeRootPackage=" + (rootPackage ?: "<null>")
+                )
+                return
+            }
+
+            val applyFilter = dumpApplyFilter
+            dumpArmed = false
+            latestDump = AccessibilityTreeDumper.dump(
+                packageName,
+                root,
+                applyFilter = applyFilter
+            )
+            DiagnosticLogger.i(
+                TAG,
+                "Diagnostic tree captured; mode=" +
+                    (if (applyFilter) "FILTERED" else "UNFILTERED_STRUCTURAL") +
+                    "; chars=" + (latestDump?.length ?: 0)
+            )
         } finally {
             root?.recycle()
         }
-        DiagnosticLogger.i(TAG, "Diagnostic tree captured; chars=" + (latestDump?.length ?: 0))
     }
 
     override fun onInterrupt() {

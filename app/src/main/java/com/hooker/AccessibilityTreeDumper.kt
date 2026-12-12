@@ -49,7 +49,11 @@ object AccessibilityTreeDumper {
         val ownMatch: Boolean
     )
 
-    fun dump(packageName: String, root: AccessibilityNodeInfo?): String {
+    fun dump(
+        packageName: String,
+        root: AccessibilityNodeInfo?,
+        applyFilter: Boolean = true
+    ): String {
         if (root == null) {
             return "HOOKER_DUMP_BEGIN\npackage=$packageName\nroot=null\nHOOKER_DUMP_END"
         }
@@ -78,7 +82,7 @@ object AccessibilityTreeDumper {
                     val rawDescription = node.contentDescription?.toString()
                     val hasDescription = !rawDescription.isNullOrBlank()
                     val viewId = node.viewIdResourceName
-                    val ownMatch = node.isEditable || node.isClickable || node.isScrollable ||
+                    val ownMatch = !applyFilter || node.isEditable || node.isClickable || node.isScrollable ||
                         !viewId.isNullOrBlank() || hasDescription
                     val bounds = Rect().also(node::getBoundsInScreen)
                     val childCount = node.childCount
@@ -192,7 +196,13 @@ object AccessibilityTreeDumper {
             appendLine("truncationReasons=${state.truncationReasons.joinToString(",").ifEmpty { "none" }}")
             appendLine("emittedNodes=${state.emitted}")
             appendLine("truncated=${state.truncated}")
-            appendLine("FILTER: editable, clickable, scrollable, resource-ID, or described nodes; required ancestors retained")
+            appendLine(
+                if (applyFilter) {
+                    "FILTER: editable, clickable, scrollable, resource-ID, or described nodes; required ancestors retained"
+                } else {
+                    "FILTER: none; all visited nodes emitted (bounded by MAX_NODES=$MAX_NODES, MAX_DEPTH=$MAX_DEPTH)"
+                }
+            )
             if (treeText.isNotEmpty()) append(treeText)
             appendLine()
             appendLine("HOOKER_DUMP_END")
