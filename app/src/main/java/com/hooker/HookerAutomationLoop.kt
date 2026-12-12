@@ -8,8 +8,10 @@ import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
 
 /**
- * Pure read-only decision logic for Hooker's manually triggered automation dry run.
- * This class receives metadata only; it never receives or stores message contents.
+ * User-triggered one-shot DeepSeek -> ChatGPT coordinator.
+ * The coordinator can invoke destination insertion and one Send attempt only
+ * after semantic source-role verification and all destination gates pass.
+ * The separate evaluate() helper is pure metadata-only dry-run logic.
  */
 internal object HookerAutomationLoop {
     data class Snapshot(
