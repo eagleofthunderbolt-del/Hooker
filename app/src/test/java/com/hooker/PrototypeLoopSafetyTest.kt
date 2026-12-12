@@ -27,18 +27,18 @@ class PrototypeLoopSafetyTest {
         val gate = GenerationCompletionGate(requiredAbsentPolls = 3)
         assertEquals(GenerationCompletionGate.State.WAITING_FOR_GENERATION, gate.observe(GenerationObservation.IDLE_CONFIRMED))
         assertEquals(GenerationCompletionGate.State.GENERATING, gate.observe(GenerationObservation.GENERATING_CONFIRMED))
-        assertEquals(GenerationCompletionGate.State.SETTLING, gate.observe(false))
-        assertEquals(GenerationCompletionGate.State.SETTLING, gate.observe(false))
-        assertEquals(GenerationCompletionGate.State.COMPLETE, gate.observe(false))
+        assertEquals(GenerationCompletionGate.State.SETTLING, gate.observe(GenerationObservation.IDLE_CONFIRMED))
+        assertEquals(GenerationCompletionGate.State.SETTLING, gate.observe(GenerationObservation.IDLE_CONFIRMED))
+        assertEquals(GenerationCompletionGate.State.COMPLETE, gate.observe(GenerationObservation.IDLE_CONFIRMED))
     }
 
     @Test fun reappearingStopControlResetsTheAbsenceStreak() {
         val gate = GenerationCompletionGate(requiredAbsentPolls = 2)
-        gate.observe(true)
-        assertEquals(GenerationCompletionGate.State.SETTLING, gate.observe(false))
-        assertEquals(GenerationCompletionGate.State.GENERATING, gate.observe(true))
-        assertEquals(GenerationCompletionGate.State.SETTLING, gate.observe(false))
-        assertEquals(GenerationCompletionGate.State.COMPLETE, gate.observe(false))
+        gate.observe(GenerationObservation.GENERATING_CONFIRMED)
+        assertEquals(GenerationCompletionGate.State.SETTLING, gate.observe(GenerationObservation.IDLE_CONFIRMED))
+        assertEquals(GenerationCompletionGate.State.GENERATING, gate.observe(GenerationObservation.GENERATING_CONFIRMED))
+        assertEquals(GenerationCompletionGate.State.SETTLING, gate.observe(GenerationObservation.IDLE_CONFIRMED))
+        assertEquals(GenerationCompletionGate.State.COMPLETE, gate.observe(GenerationObservation.IDLE_CONFIRMED))
     }
 
 
