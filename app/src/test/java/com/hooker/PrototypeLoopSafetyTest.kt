@@ -1,0 +1,145 @@
+package com.hooker
+
+import org.junit.Assert.*
+import org.junit.Test
+
+class PrototypeLoopSafetyTest {
+    @Test fun composerClearingAloneCannotAuthorizeTheNextHop() {
+        assertFalse(UiAcceptanceEvidence(composerEmpty = true).isPositive)
+    }
+
+    @Test fun nextHopRequiresComposerClearAndNewOutgoingMessage() {
+        assertTrue(
+            UiAcceptanceEvidence(
+                composerEmpty = true,
+                newOutgoingMessageObserved = true
+            ).isPositive
+        )
+        assertFalse(
+            UiAcceptanceEvidence(
+                composerEmpty = false,
+                newOutgoingMessageObserved = true
+            ).isPositive
+        )
+    }
+
+    @Test fun generationMustBeObservedBeforeAbsenceCanMeanComplete() {
+        val gate = GenerationCompletionGate(requiredAbsentPolls = 3)
+        assertEquals(GenerationCompletionGate.State.WAITING_FOR_GENERATION, gate.observe(GenerationObservation.IDLE_CONFIRMED))
+        assertEquals(GenerationCompletionGate.State.GENERATING, gate.observe(GenerationObservation.GENERATING_CONFIRMED))
+        assertEquals(GenerationCompletionGate.State.SETTLING, gate.observe(false))
+        assertEquals(GenerationCompletionGate.State.SETTLING, gate.observe(false))
+        assertEquals(GenerationCompletionGate.State.COMPLETE, gate.observe(false))
+    }
+
+    @Test fun reappearingStopControlResetsTheAbsenceStreak() {
+        val gate = GenerationCompletionGate(requiredAbsentPolls = 2)
+        gate.observe(true)
+        assertEquals(GenerationCompletionGate.State.SETTLING, gate.observe(false))
+        assertEquals(GenerationCompletionGate.State.GENERATING, gate.observe(true))
+        assertEquals(GenerationCompletionGate.State.SETTLING, gate.observe(false))
+        assertEquals(GenerationCompletionGate.State.COMPLETE, gate.observe(false))
+    }
+
+
+    @Test fun unknownControlSnapshotNeverCountsAsIdle() {
+        val gate = GenerationCompletionGate(requiredIdlePolls = 2)
+        assertEquals(
+            GenerationCompletionGate.State.WAITING_FOR_GENERATION,
+            gate.observe(GenerationObservation.UNKNOWN)
+        )
+        assertEquals(
+            GenerationCompletionGate.State.GENERATING,
+            gate.observe(GenerationObservation.GENERATING_CONFIRMED)
+        )
+        assertEquals(
+            GenerationCompletionGate.State.GENERATING,
+            gate.observe(GenerationObservation.UNKNOWN)
+        )
+        assertEquals(
+            GenerationCompletionGate.State.SETTLING,
+            gate.observe(GenerationObservation.IDLE_CONFIRMED)
+        )
+        assertEquals(
+            GenerationCompletionGate.State.COMPLETE,
+            gate.observe(GenerationObservation.IDLE_CONFIRMED)
+        )
+    }
+
+    @Test fun conflictingOrMissingControlsAreUnknown() {
+        assertEquals(
+            GenerationObservation.UNKNOWN,
+            GenerationStateObserver.classify(GenerationControlCounts(0, 0, 0))
+        )
+        assertEquals(
+            GenerationObservation.UNKNOWN,
+            GenerationStateObserver.classify(GenerationControlCounts(1, 1, 0))
+        )
+        assertEquals(
+            GenerationObservation.GENERATING_CONFIRMED,
+            GenerationStateObserver.classify(GenerationControlCounts(1, 0, 0))
+        )
+        assertEquals(
+            GenerationObservation.IDLE_CONFIRMED,
+            GenerationStateObserver.classify(GenerationControlCounts(0, 1, 0))
+        )
+    }
+
+    @Test fun cancellationDoesNotInterruptAnActiveMutation() {
+        val token = GracefulCancellationToken()
+        assertTrue(token.beginUiMutation())
+        token.requestCancel()
+        assertFalse(token.shouldStopBetweenOperations())
+        assertTrue(token.isUiMutationInProgress)
+        token.endUiMutation()
+        assertTrue(token.shouldStopBetweenOperations())
+        assertFalse(token.beginUiMutation())
+    }
+
+    @Test fun cancellationPreventsStartingANewMutation() {
+        val token = GracefulCancellationToken()
+        token.requestCancel()
+        assertFalse(token.beginUiMutation())
+    }
+
+    @Test fun newVisibleTextViewRequiresIncreasedMessageCountAndNewFingerprint() {
+        val old = "Earlier assistant answer"
+        val baseline = MessageEvidenceFilter.baseline(4, listOf(old))
+        val candidate = MessageCandidate("android.widget.TextView", true, "A genuinely new response")
+        val evidence = MessageEvidenceFilter.evaluate(baseline, 5, candidate)
+        assertTrue(evidence.accepted)
+    }
+
+    @Test fun statusBannerIsRejectedEvenWhenNewAndVisible() {
+        val baseline = MessageEvidenceFilter.baseline(4, emptyList())
+        val candidate = MessageCandidate("android.widget.TextView", true, "Network error: try again")
+        val evidence = MessageEvidenceFilter.evaluate(baseline, 5, candidate)
+        assertFalse(evidence.accepted)
+        assertFalse(evidence.candidateIsNotUiStatus)
+    }
+
+    @Test fun noCountIncreaseCannotBeMistakenForNewMessage() {
+        val baseline = MessageEvidenceFilter.baseline(4, emptyList())
+        val candidate = MessageCandidate("android.widget.TextView", true, "New-looking text")
+        val evidence = MessageEvidenceFilter.evaluate(baseline, 4, candidate)
+        assertFalse(evidence.accepted)
+        assertFalse(evidence.countIncreased)
+    }
+
+    @Test fun baselineFingerprintCannotBeReacceptedAsNew() {
+        val old = "Previously visible answer"
+        val baseline = MessageEvidenceFilter.baseline(4, listOf(old))
+        val candidate = MessageCandidate("android.widget.TextView", true, old)
+        val evidence = MessageEvidenceFilter.evaluate(baseline, 5, candidate)
+        assertFalse(evidence.accepted)
+        assertFalse(evidence.candidateIsNew)
+    }
+
+    @Test fun nonTextViewAndInvisibleNodesAreRejected() {
+        val baseline = MessageEvidenceFilter.baseline(0, emptyList())
+        val nonText = MessageCandidate("android.view.View", true, "Response")
+        val invisible = MessageCandidate("android.widget.TextView", false, "Response")
+        assertFalse(MessageEvidenceFilter.evaluate(baseline, 1, nonText).accepted)
+        assertFalse(MessageEvidenceFilter.evaluate(baseline, 1, invisible).accepted)
+    }
+}
