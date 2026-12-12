@@ -17,12 +17,15 @@ Hooker is an Android accessibility-based UI automation experiment. The default `
 - A context-limit-triggered capture is structural-only. It does not invoke the last-message raw-text dumper.
 - The scanner is bounded to 3,000 nodes and 40 levels. Its report identifies a truncated scan; absence of a match in a truncated scan is inconclusive.
 
-### Experimental DeepSeek flow
+### Experimental five-hop flow
 
 - **Test DeepSeek Send** runs a fixed test payload through the existing DeepSeek transfer engine. This is an actual UI insertion/submission attempt, not a read-only diagnostic action.
 - **Extract & Prepare ChatGPT Transfer** is an experimental source-extraction path. It selects the latest text-bearing child in DeepSeek's `chat_message_list`, then requests ChatGPT launch.
-- The extraction parser does not yet positively verify the message role as assistant. Do not treat its output as role-verified.
-- The ChatGPT destination adapter contains an exact-insertion and single-Send path, but the current coordinator rejects the DeepSeek source candidate because its role evidence is UNKNOWN. Therefore the coordinator currently stops before ChatGPT insertion or Send. Do not interpret the adapter's existence or SEND_ENABLED build flag as proof that an end-to-end transfer is available.
+- The user-invoked coordinator is wired for exactly five alternating submissions: DeepSeek → ChatGPT → DeepSeek → ChatGPT → DeepSeek → ChatGPT. It observes six source generations and makes at most one Send attempt per hop.
+- DeepSeek and ChatGPT source adapters may classify an unambiguous, fully-left-of-CenterX latest candidate as `GEOMETRIC_EXPERIMENTAL`. The user explicitly authorized this evidence to qualify for the controlled prototype. It is not semantic authorship proof; ambiguous, overlapping, clipped, stale, or unknown candidates fail closed.
+- Each hop is limited to 4,000 characters, requires a confirmed generation cycle, exact composer insertion, one Send attempt, and positive UI-acceptance evidence before advancing.
+- **The five-hop state machine is integrated but not yet end-to-end runnable.** ChatGPT source generation and message-list selectors remain UNKNOWN, and both destination adapters still report `newOutgoingMessageObserved=false` because their exact-payload scan is window-wide rather than scoped to a validated outgoing-message item. The coordinator therefore stops at those unresolved gates instead of manufacturing success.
+- A cleared composer or exact text visible somewhere in the window is not proof of a new outgoing message or backend delivery.
 
 ### DeepSeek watchdog and wake-up dispatch accounting
 
@@ -33,9 +36,9 @@ Hooker is an Android accessibility-based UI automation experiment. The default `
 - The wake-up attempt is consumed only when `dispatchGesture()` returns accepted. A rejected dispatch leaves it available and is rate-limited by a 750 ms retry delay until the existing composer-discovery deadline.
 - The watchdog executor is shut down when the accessibility service is destroyed.
 
-## Safety boundary for future ChatGPT sending
+## Current destination safety gates
 
-The diagnostic context scan is not yet a functional pre-flight gate in a ChatGPT destination state machine. Before any future ChatGPT `ACTION_SET_TEXT`, the destination adapter must perform a fresh bounded scan of the active ChatGPT window and abort with `FAILED_CONTEXT_LIMIT` if any known context-limit indicator is found. It must also positively identify one unique visible, enabled, editable, non-read-only composer. A missing, ambiguous, or truncated scan must fail closed. The check must run immediately before injection, not only when the diagnostic dump is captured.
+Before ChatGPT insertion, the destination adapter performs a fresh bounded context-indicator scan and aborts with `FAILED_CONTEXT_LIMIT` if a known indicator is found. Missing, ambiguous, or truncated scans fail closed. The adapter also requires a unique visible editable composer, preserves any existing draft, verifies exact insertion, and makes at most one Send gesture. DeepSeek destination insertion similarly requires an empty composer and a unique visible Send control. UI acceptance remains unconfirmed until a new outgoing message is identified inside a validated message item.
 
 ## Privacy notes
 
