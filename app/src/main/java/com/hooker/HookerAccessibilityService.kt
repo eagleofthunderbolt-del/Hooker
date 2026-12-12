@@ -42,6 +42,10 @@ class HookerAccessibilityService : AccessibilityService() {
         var latestChatGptSafetyGateStatus: String? = null
             private set
 
+        @Volatile
+        var latestChatGptDiscoveryStatus: String? = null
+            private set
+
         fun configureTargetPackages(packages: Set<String>, chatGptPackage: String?) {
             targetPackages = packages.toSet()
             configuredChatGptPackage = chatGptPackage
@@ -55,6 +59,15 @@ class HookerAccessibilityService : AccessibilityService() {
 
         fun armChatGptSafetyGateTest(): Boolean =
             activeService?.armChatGptSafetyGateTestInternal() ?: false
+
+        fun startChatGptDiscoveryTest(): Boolean {
+            val service = activeService
+            if (service == null) {
+                latestChatGptDiscoveryStatus = "FAILED_SERVICE_DISCONNECTED"
+                return false
+            }
+            return service.startChatGptDiscoveryTestInternal()
+        }
 
         fun armTreeDump(): Boolean = activeService?.armDump() ?: false
         fun armLastMessageDump(): Boolean = activeService?.armLastMessageDumpInternal() ?: false
@@ -84,6 +97,7 @@ class HookerAccessibilityService : AccessibilityService() {
     private var chatGptCaptureLastPollReason = "NO_POLL_OBSERVATION"
     private var chatGptCaptureLastChatGptScanReason = "NO_CHATGPT_ROOT_OBSERVED"
     @Volatile private var safetyGateTestArmed = false
+    @Volatile private var chatGptDiscoveryTestArmed = false
     private var safetyGateTestDeadline = 0L
     @Volatile private var safetyGateForegroundEventSeen = false
     private var safetyGateWindowId = -1
@@ -159,6 +173,58 @@ class HookerAccessibilityService : AccessibilityService() {
     }
 
  
+    /**
+     * Launch ChatGPT and invoke the read-only destination adapter with a fixed,
+     * non-user dummy value. The adapter records only its length and performs no
+     * text insertion, click, gesture, or submission.
+     */
+    private fun startChatGptDiscoveryTestInternal(): Boolean {
+        val packageName = configuredChatGptPackage
+        if (packageName.isNullOrBlank() || packageName !in targetPackages ||
+            packageName != ChatGptDestinationAdapter.PACKAGE_NAME
+        ) {
+            latestChatGptDiscoveryStatus = "FAILED_CHATGPT_PACKAGE_NOT_DETECTED"
+            return false
+        }
+        if (transferEngine?.isRunning == true || crossAppTransferArmed ||
+            pendingChatGPTPayload != null || chatGptDestinationAdapter?.isRunning == true ||
+            safetyGateTestArmed || chatGptDiscoveryTestArmed
+        ) {
+            latestChatGptDiscoveryStatus = "FAILED_OTHER_OPERATION_ACTIVE"
+            return false
+        }
+
+        val launchIntent = packageManager.getLaunchIntentForPackage(packageName)
+        if (launchIntent == null) {
+            latestChatGptDiscoveryStatus = "FAILED_CHATGPT_LAUNCH_INTENT_NOT_FOUND"
+            return false
+        }
+
+        mainHandler.removeCallbacks(chatGptCapturePoll)
+        mainHandler.removeCallbacks(safetyGatePoll)
+        chatGptCaptureMode = null
+        dumpArmed = false
+        lastMessageDumpArmed = false
+        chatGptDiscoveryTestArmed = true
+        pendingChatGPTPayload = "HOOKER_READ_ONLY_DISCOVERY_DUMMY"
+        latestChatGptDiscoveryStatus = "LAUNCHING_CHATGPT"
+        DiagnosticLogger.i(TAG, "Isolated ChatGPT read-only discovery armed; DeepSeek extraction bypassed")
+
+        return try {
+            launchIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            startActivity(launchIntent)
+            DiagnosticLogger.i(TAG, "ChatGPT launch requested for isolated read-only discovery test")
+            true
+        } catch (error: Exception) {
+            chatGptDiscoveryTestArmed = false
+            pendingChatGPTPayload = null
+            latestChatGptDiscoveryStatus =
+                "FAILED_CHATGPT_LAUNCH_EXCEPTION:" + (error.message ?: error.javaClass.simpleName)
+            DiagnosticLogger.e(TAG, "Isolated ChatGPT discovery launch failed: " + error.javaClass.simpleName)
+            false
+        }
+    }
+
     /**
      * Arms a bounded poll. Capture when ChatGPT is active and either a visible,
      * focused editable control or a visible known context-limit indicator is found.
@@ -565,10 +631,17 @@ class HookerAccessibilityService : AccessibilityService() {
                 if (adapter == null) {
                     adapter = ChatGptDestinationAdapter(this) { result ->
                         pendingChatGPTPayload = null
-                        latestCrossAppStatus = result
                         chatGptDestinationAdapter = null
-                        DiagnosticLogger.i(TAG, "Cross-app transfer result=$result")
-                        Toast.makeText(this, "Hooker: " + result, Toast.LENGTH_LONG).show()
+                        if (chatGptDiscoveryTestArmed) {
+                            chatGptDiscoveryTestArmed = false
+                            latestChatGptDiscoveryStatus = result
+                            DiagnosticLogger.i(TAG, "Isolated ChatGPT discovery result=$result")
+                            Toast.makeText(this, "Hooker discovery: " + result, Toast.LENGTH_LONG).show()
+                        } else {
+                            latestCrossAppStatus = result
+                            DiagnosticLogger.i(TAG, "Cross-app transfer result=$result")
+                            Toast.makeText(this, "Hooker: " + result, Toast.LENGTH_LONG).show()
+                        }
                     }
                     chatGptDestinationAdapter = adapter
                 }
@@ -618,6 +691,7 @@ class HookerAccessibilityService : AccessibilityService() {
     override fun onInterrupt() {
         chatGptCaptureMode = null
         safetyGateTestArmed = false
+        chatGptDiscoveryTestArmed = false
         safetyGateForegroundEventSeen = false
         mainHandler.removeCallbacks(safetyGatePoll)
         mainHandler.removeCallbacks(chatGptCapturePoll)
@@ -634,6 +708,7 @@ class HookerAccessibilityService : AccessibilityService() {
         crossAppTransferArmed = false
         chatGptCaptureMode = null
         safetyGateTestArmed = false
+        chatGptDiscoveryTestArmed = false
         mainHandler.removeCallbacks(safetyGatePoll)
         mainHandler.removeCallbacks(chatGptCapturePoll)
         pendingChatGPTPayload = null
