@@ -879,9 +879,10 @@ class HookerAccessibilityService : AccessibilityService() {
     }
 
     /**
-     * One-shot, user-triggered read-only dry run. It consumes only the already
-     * extracted source snapshot and resolves the ChatGPT window. It never
-     * launches an app, reads ChatGPT conversation text, inserts, clicks, or sends.
+     * User-triggered one-shot DeepSeek -> ChatGPT transfer coordinator.
+     * It does not launch or rearrange apps. If the source adapter cannot prove
+     * semantic assistant authorship, the coordinator stops before insertion.
+     * If eligible, the destination adapter can insert and make one Send attempt.
      */
     private fun runAutomationLoopInternal(): Boolean {
         if (!HookerNotifications.canReportOutcomes(this)) {
