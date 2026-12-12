@@ -4,7 +4,7 @@ import android.graphics.Rect
 import android.view.accessibility.AccessibilityNodeInfo
 import java.util.ArrayDeque
 
-/** Read-only structural diagnostics. Raw node.text is never accessed. */
+/** Read-only structural diagnostics. Raw node.text is never accessed; applyFilter=false emits every visited node within the traversal bounds. */
 object AccessibilityTreeDumper {
     private const val MAX_NODES = 3000
     private const val MAX_DEPTH = 60
