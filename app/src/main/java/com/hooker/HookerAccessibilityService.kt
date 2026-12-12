@@ -116,7 +116,7 @@ class HookerAccessibilityService : AccessibilityService() {
     private val diagnosticGeneration = AtomicInteger(0)
     @Volatile private var captureScanInProgress = false
     @Volatile private var diagnosticWorkerThread: Thread? = null
-    private var activeDiagnosticGeneration = -1
+    @Volatile private var activeDiagnosticGeneration = -1
     @Volatile private var safetyGateTestArmed = false
     @Volatile private var chatGptDiscoveryTestArmed = false
     private var safetyGateTestDeadline = 0L
@@ -1099,7 +1099,6 @@ class HookerAccessibilityService : AccessibilityService() {
  * No screen-rectangle intersection is used to infer tree membership.
  */
 internal object ChatGptTextObservabilityProbe {
-    private const val PACKAGE_NAME = "com.openai.chatgpt"
     private const val MAX_NODES = 3_000
     private const val MAX_DEPTH = 60
     private const val COMPOSER_TOP_FRACTION = 0.60f
@@ -1148,7 +1147,7 @@ internal object ChatGptTextObservabilityProbe {
                 "; windowBounds=[" + windowBounds.left + "," + windowBounds.top + "," +
                 windowBounds.right + "," + windowBounds.bottom + "]"
         )
-        if (rootPackage != PACKAGE_NAME) {
+        if (rootPackage.isNullOrBlank() || rootPackage == "com.hooker") {
             return Result("FAILED_WRONG_PACKAGE", 0, 0, 0, 0, "WRONG_PACKAGE")
         }
         if (targetText.isEmpty()) {
