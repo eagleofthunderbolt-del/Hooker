@@ -512,7 +512,7 @@ class HookerAccessibilityService : AccessibilityService() {
 
         if (SystemClock.elapsedRealtime() >= chatGptCaptureDeadline) {
             chatGptCaptureMode = null
-            latestChatGptCaptureStatus = "FAILED_TIMEOUT_WAITING_FOR_COMPOSER_OR_CONTEXT_INDICATOR"
+            latestChatGptCaptureStatus = "FAILED_TIMEOUT_WAITING_FOR_VISIBLE_CHATGPT_WINDOW_OR_SCAN"
             DiagnosticLogger.w(
                 TAG,
                 "ChatGPT diagnostic polling timed out" +
@@ -520,7 +520,7 @@ class HookerAccessibilityService : AccessibilityService() {
                     "; LAST_CHATGPT_SCAN_REASON=" + chatGptCaptureLastChatGptScanReason +
                     "; pollCount=" + chatGptCapturePollCount
             )
-            HookerNotifications.postOutcome(this, "ChatGPT capture", "FAILED_TIMEOUT_WAITING_FOR_COMPOSER_OR_CONTEXT_INDICATOR")
+            HookerNotifications.postOutcome(this, "ChatGPT capture", "FAILED_TIMEOUT_WAITING_FOR_VISIBLE_CHATGPT_WINDOW_OR_SCAN")
             LongToastNotifier.show(this, "Hooker: ChatGPT capture timed out")
             return
         }
