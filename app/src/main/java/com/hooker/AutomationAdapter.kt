@@ -23,10 +23,17 @@ internal data class AdapterWindow(
     fun asRect(): Rect = Rect(left, top, right, bottom)
 }
 
+internal enum class RoleEvidence {
+    SEMANTIC,
+    GEOMETRIC_EXPERIMENTAL,
+    UNKNOWN
+}
+
 internal data class ExtractedMessage(
     val text: String,
     val sourceWindow: AdapterWindow,
     val roleVerified: Boolean,
+    val roleEvidence: RoleEvidence = if (roleVerified) RoleEvidence.SEMANTIC else RoleEvidence.UNKNOWN,
     /** True only after a Stop control was observed and then stably disappeared. */
     val generationCycleObserved: Boolean = false
 ) {
