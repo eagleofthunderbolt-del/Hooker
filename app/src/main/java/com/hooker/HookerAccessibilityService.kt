@@ -787,32 +787,24 @@ class HookerAccessibilityService : AccessibilityService() {
                     "; scanTruncated=" + contextScan.truncated
             )
         }
-        // Preserve the established OR gate: either a focused visible editable
-        // composer or a known visible context-limit indicator is sufficient.
         if (missingEditable && missingIndicator) {
             val failure = if (contextScan.truncated) {
                 "CONTEXT_SCAN_INCOMPLETE_NO_POSITIVE_GATE"
             } else {
                 "NO_FOCUSED_EDITABLE_AND_NO_CONTEXT_INDICATOR"
             }
+            // In split-screen/background diagnostics, composer focus is not a
+            // prerequisite. The visible, package-validated ChatGPT window is the
+            // capture gate; the probe reports composer discovery independently.
             DiagnosticLogger.w(
                 TAG,
-                "Context-limit gate not ready; hasFocusedVisibleEditable=false" +
+                "Context-limit scan has no positive gate evidence; continuing read-only capture" +
+                    "; hasFocusedVisibleEditable=false" +
                     "; hasIndicator=false" +
                     "; missingFocusedEditable=true" +
                     "; missingIndicator=true" +
                     "; scanTruncated=" + contextScan.truncated +
-                    "; failure=" + failure
-            )
-            return ChatGptTreeInspection(
-                ready = false,
-                contextLimitDetected = false,
-                scanTruncated = contextScan.truncated,
-                dump = null,
-                contextReport = contextScan.report,
-                probeReport = null,
-                probeStatus = null,
-                failureReason = failure
+                    "; contextFailure=" + failure
             )
         }
 
