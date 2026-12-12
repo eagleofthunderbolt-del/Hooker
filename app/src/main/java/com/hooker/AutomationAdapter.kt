@@ -32,11 +32,17 @@ internal enum class RoleEvidence {
 internal data class ExtractedMessage(
     val text: String,
     val sourceWindow: AdapterWindow,
-    val roleVerified: Boolean,
-    val roleEvidence: RoleEvidence = if (roleVerified) RoleEvidence.SEMANTIC else RoleEvidence.UNKNOWN,
+    val roleEvidence: RoleEvidence = RoleEvidence.UNKNOWN,
     /** True only after a Stop control was observed and then stably disappeared. */
     val generationCycleObserved: Boolean = false
 ) {
+    /**
+     * Semantic verification is derived from the evidence type. It cannot be
+     * independently set true while the evidence remains geometric or unknown.
+     */
+    val roleVerified: Boolean
+        get() = roleEvidence == RoleEvidence.SEMANTIC
+
     // Generation correlation is operational evidence, not semantic sender metadata.
     val eligibleForTransfer: Boolean
         get() = text.isNotBlank() && roleVerified && sourceWindow.hasValidBounds
