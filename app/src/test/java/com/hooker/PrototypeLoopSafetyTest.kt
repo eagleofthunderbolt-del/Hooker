@@ -85,6 +85,42 @@ class PrototypeLoopSafetyTest {
         )
     }
 
+    @Test fun geometricEvidenceNeverBecomesSemanticRoleVerification() {
+        val window = AdapterWindow(
+            packageName = "com.openai.chatgpt",
+            windowId = 12,
+            left = 0,
+            top = 0,
+            right = 1200,
+            bottom = 900
+        )
+        val candidate = ExtractedMessage(
+            text = "candidate",
+            sourceWindow = window,
+            roleEvidence = RoleEvidence.GEOMETRIC_EXPERIMENTAL
+        )
+        assertFalse(candidate.roleVerified)
+        assertFalse(candidate.eligibleForTransfer)
+    }
+
+    @Test fun semanticEvidenceIsTheOnlyRoleVerifiedState() {
+        val window = AdapterWindow(
+            packageName = "com.deepseek.chat",
+            windowId = 13,
+            left = 0,
+            top = 0,
+            right = 1200,
+            bottom = 900
+        )
+        val candidate = ExtractedMessage(
+            text = "candidate",
+            sourceWindow = window,
+            roleEvidence = RoleEvidence.SEMANTIC
+        )
+        assertTrue(candidate.roleVerified)
+        assertTrue(candidate.eligibleForTransfer)
+    }
+
     @Test fun cancellationDoesNotInterruptAnActiveMutation() {
         val token = GracefulCancellationToken()
         assertTrue(token.beginUiMutation())
