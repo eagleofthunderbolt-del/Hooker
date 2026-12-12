@@ -246,7 +246,7 @@ internal class ChatGptAdapter(
                                 runId = prepared.runId,
                                 destinationWindow = prepared.destinationWindow,
                                 payloadChars = prepared.payloadChars,
-                                sendGestureCompleted = true
+                                sendActionCompleted = true
                             )
                         )
                     )
@@ -275,7 +275,7 @@ internal class ChatGptAdapter(
     override fun verifyUiAcceptance(
         attempt: SubmissionAttempt
     ): AdapterResult<UiAcceptanceEvidence> {
-        if (!attempt.sendGestureCompleted ||
+        if (!attempt.sendActionCompleted ||
             attempt.destinationWindow.packageName != packageName
         ) {
             return AdapterResult.Failed("INVALID_SUBMISSION_ATTEMPT")
