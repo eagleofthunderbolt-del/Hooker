@@ -27,6 +27,7 @@ internal class ChatGptInsertionDiagnostic(
         private const val POLL_INTERVAL_MS = 100L
         private const val MAX_NODES = 512
         private const val MAX_DEPTH = 50
+        private const val MIN_COMPOSER_TOP_FRACTION = 0.60f
         private const val SEND_LABEL = "Send Message"
     }
 
@@ -232,6 +233,9 @@ internal class ChatGptInsertionDiagnostic(
 
     /** Complete bounded traversal. Incomplete scans never authorize text actions. */
     private fun scan(root: AccessibilityNodeInfo): Scan {
+        val windowBounds = Rect().also(root::getBoundsInScreen)
+        if (windowBounds.isEmpty) return Scan(0, null, 0, 0, true)
+        val composerTopThreshold = windowBounds.top + windowBounds.height() * MIN_COMPOSER_TOP_FRACTION
         val queue = ArrayDeque<Entry>()
         queue.addLast(Entry(AccessibilityNodeInfo.obtain(root), 0))
         var visited = 0
@@ -249,8 +253,16 @@ internal class ChatGptInsertionDiagnostic(
                         incomplete = true
                         break
                     }
+                    val nodeBounds = Rect().also(node::getBoundsInScreen)
+                    val plausibleComposerBounds = !nodeBounds.isEmpty &&
+                        nodeBounds.top >= composerTopThreshold &&
+                        nodeBounds.left >= windowBounds.left &&
+                        nodeBounds.top >= windowBounds.top &&
+                        nodeBounds.right <= windowBounds.right &&
+                        nodeBounds.bottom <= windowBounds.bottom
                     if (node.className?.toString() == "android.widget.EditText" &&
-                        node.isEditable && node.isEnabled && node.isVisibleToUser
+                        node.isEditable && node.isEnabled && node.isVisibleToUser &&
+                        node.isClickable && plausibleComposerBounds
                     ) {
                         composerCount++
                         if (composerCount == 1) composer = AccessibilityNodeInfo.obtain(node)
