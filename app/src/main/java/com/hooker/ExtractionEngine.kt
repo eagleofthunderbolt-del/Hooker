@@ -176,12 +176,12 @@ internal object ExtractionEngine {
     }
 
     private fun cleanMessageText(blocks: List<String>): String {
-        val retainedLines = blocks.flatMap { it.split('\\n') }.filterNot { line ->
+        val retainedLines = blocks.flatMap { it.split('\n') }.filterNot { line ->
             val normalized = line.trim().lowercase(Locale.ROOT)
             normalized in uiArtifacts || thinkingArtifact.matches(line.trim())
         }
-        return retainedLines.joinToString("\\n")
-            .replace(Regex("\\n{3,}"), "\\n\\n")
+        return retainedLines.joinToString("\n")
+            .replace(Regex("\\n{3,}"), "\n\n")
             .trim()
     }
 }
