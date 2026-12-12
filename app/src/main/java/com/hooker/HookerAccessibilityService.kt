@@ -433,6 +433,7 @@ class HookerAccessibilityService : AccessibilityService() {
         mainHandler.removeCallbacks(safetyGatePoll)
         latestChatGptSafetyGateStatus = result
         DiagnosticLogger.i(TAG, "ChatGPT safety-gate result=" + result)
+        HookerNotifications.postOutcome(this, "ChatGPT safety gate", result)
         LongToastNotifier.show(this, "Hooker safety gate: " + result)
     }
 
@@ -483,6 +484,7 @@ class HookerAccessibilityService : AccessibilityService() {
                     "; LAST_CHATGPT_SCAN_REASON=" + chatGptCaptureLastChatGptScanReason +
                     "; pollCount=" + chatGptCapturePollCount
             )
+            HookerNotifications.postOutcome(this, "ChatGPT capture", "FAILED_TIMEOUT_WAITING_FOR_COMPOSER_OR_CONTEXT_INDICATOR")
             LongToastNotifier.show(this, "Hooker: ChatGPT capture timed out")
             return
         }
@@ -562,6 +564,7 @@ class HookerAccessibilityService : AccessibilityService() {
                         "; scanTruncated=" + (contextScan?.truncated == true) +
                         "; chars=" + dump.length
                 )
+                HookerNotifications.postOutcome(this, "ChatGPT capture", latestChatGptCaptureStatus ?: "CAPTURED")
                 LongToastNotifier.show(this, "Hooker: ChatGPT diagnostic captured")
                 return
             } finally {
@@ -584,6 +587,7 @@ class HookerAccessibilityService : AccessibilityService() {
             latestChatGptCaptureStatus = "FAILED_POLL_SCHEDULING"
             chatGptCaptureLastPollReason = "POLL_SCHEDULING_FAILED"
             DiagnosticLogger.e(TAG, "ChatGPT capture poll scheduling failed; TIMEOUT_REASON=POLL_SCHEDULING_FAILED")
+            HookerNotifications.postOutcome(this, "ChatGPT capture", "FAILED_POLL_SCHEDULING")
         }
     }
 
