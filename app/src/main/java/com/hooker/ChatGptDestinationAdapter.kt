@@ -12,7 +12,6 @@ import android.view.accessibility.AccessibilityNodeInfo
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
-import kotlin.math.abs
 
 internal class ChatGptDestinationAdapter(
     private val service: AccessibilityService,
@@ -26,6 +25,8 @@ internal class ChatGptDestinationAdapter(
         private const val MAX_NODES = 15_000
         private const val MAX_DEPTH = 50
         private const val EDGE = 5
+        private const val SEND_EDGE = 50
+        private const val MAX_SEND_BUTTON_SIZE = 150
     }
     private enum class Stage { IDLE, FOREGROUND, PREFLIGHT, INSERTION, GESTURE, VERIFY, FINISHED }
     private data class Match(val node: AccessibilityNodeInfo, val bounds: Rect)
@@ -376,15 +377,33 @@ internal class ChatGptDestinationAdapter(
         val scan = Scan()
         walk(root, 0, scan) { n ->
             val b = Rect().also(n::getBoundsInScreen)
-            val vertical = abs(b.top - composer.top) <= EDGE && abs(b.bottom - composer.bottom) <= EDGE
-            val rightEdge = b.left >= composer.right - 100
-            val inside = !b.isEmpty && b.left >= window.left && b.top >= window.top &&
+            val verticalOverlap = !b.isEmpty &&
+                b.centerY() >= composer.top &&
+                b.centerY() <= composer.bottom
+            val bottomRightQuadrant = verticalOverlap &&
+                b.centerY() >= composer.centerY() &&
+                b.left >= composer.centerX()
+            val rightEdge = b.right >= composer.right - SEND_EDGE &&
+                b.left <= composer.right + SEND_EDGE
+            val isButtonSize = b.width() in 1..MAX_SEND_BUTTON_SIZE &&
+                b.height() in 1..MAX_SEND_BUTTON_SIZE
+            val insideWindow = !b.isEmpty &&
+                b.left >= window.left && b.top >= window.top &&
                 b.right <= window.right && b.bottom <= window.bottom
-            if (n.isClickable && n.isEnabled && n.isVisibleToUser && vertical && rightEdge && inside) {
+            if (n.isClickable && n.isEnabled && n.isVisibleToUser &&
+                bottomRightQuadrant && rightEdge && isButtonSize && insideWindow
+            ) {
                 found += Match(AccessibilityNodeInfo.obtain(n), Rect(b))
             }
         }
-        if (scan.incomplete || found.size != 1) { found.forEach { it.node.recycle() }; return null }
+        DiagnosticLogger.i(
+            TAG,
+            "Send discovery: candidates=${found.size}; traversalIncomplete=${scan.incomplete}; composerBounds=$composer"
+        )
+        if (scan.incomplete || found.size != 1) {
+            found.forEach { it.node.recycle() }
+            return null
+        }
         return found.single()
     }
 
