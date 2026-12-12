@@ -165,7 +165,7 @@ internal object HookerAutomationLoop {
                 is AdapterResult.Unknown -> return "UNKNOWN_SEND_ATTEMPT:" + result.reason
                 null -> return "UNKNOWN_SEND_CALLBACK_MISSING_NO_RETRY"
             }
-            if (!attempt.sendGestureCompleted) return "UNKNOWN_SEND_GESTURE_NOT_COMPLETED"
+            if (!attempt.sendActionCompleted) return "UNKNOWN_SEND_GESTURE_NOT_COMPLETED"
 
             try { Thread.sleep(300L) } catch (_: InterruptedException) {
                 Thread.currentThread().interrupt()
