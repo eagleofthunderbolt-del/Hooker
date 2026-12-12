@@ -135,7 +135,7 @@ class MainActivity : Activity() {
                 refreshTargets()
                 HookerAccessibilityService.configureTargetPackages(detectedTargets, detectedChatGptPackage)
                 if (HookerAccessibilityService.armChatGptTreeDump("Test123")) {
-                    status.text = "Armed for ChatGPT. Keep Test123 visible in the conversation, switch to ChatGPT full-screen, and tap the composer once. Hooker captures the structural tree and compares visible TextView.text values against Test123 (case-insensitive) inside the unique scrollable region, excluding the composer subtree. It records only the match result and counts; raw text is not logged or retained."
+                    status.text = "Armed for ChatGPT. Keep Test123 visible in the existing split-screen conversation; do not tap the composer or change the split-screen layout. Hooker captures the structural tree and compares visible TextView.text values against Test123 (case-insensitive) inside the unique scrollable region, excluding the composer subtree. It records only the match result and counts; raw text is not logged or retained."
                 } else {
                     status.text = HookerAccessibilityService.latestChatGptCaptureStatus
                         ?: "FAILED_SERVICE_DISCONNECTED"
