@@ -1,0 +1,190 @@
+package com.hooker
+
+import android.accessibilityservice.AccessibilityService
+import android.graphics.Rect
+import android.view.accessibility.AccessibilityNodeInfo
+import android.view.accessibility.AccessibilityWindowInfo
+
+internal sealed interface AdapterResult<out T> {
+    data class Ready<T>(val value: T) : AdapterResult<T>
+    data class Failed(val reason: String) : AdapterResult<Nothing>
+    data class Unknown(val reason: String) : AdapterResult<Nothing>
+}
+
+internal data class AdapterWindow(
+    val packageName: String,
+    val windowId: Int,
+    val left: Int,
+    val top: Int,
+    val right: Int,
+    val bottom: Int
+) {
+    val hasValidBounds: Boolean get() = right > left && bottom > top
+    fun asRect(): Rect = Rect(left, top, right, bottom)
+}
+
+internal data class ExtractedMessage(
+    val text: String,
+    val sourceWindow: AdapterWindow,
+    val roleVerified: Boolean
+) {
+    val eligibleForTransfer: Boolean
+        get() = text.isNotBlank() && roleVerified && sourceWindow.hasValidBounds
+}
+
+internal data class ScrollEvidence(
+    val actionAccepted: Boolean,
+    val containerBounds: Rect
+)
+
+internal data class SubmissionAttempt(
+    val runId: String,
+    val destinationWindow: AdapterWindow,
+    val payloadChars: Int,
+    val sendActionAccepted: Boolean
+)
+
+internal data class UiAcceptanceEvidence(
+    val composerEmpty: Boolean
+)
+
+/** Synchronous, single-operation adapter contracts. No callbacks or implicit threads. */
+internal interface AutomationAdapter {
+    val packageName: String
+    fun inspectWindow(): AdapterResult<AdapterWindow>
+    fun cancel()
+}
+
+internal interface SourceAutomationAdapter : AutomationAdapter {
+    fun scrollToLatest(window: AdapterWindow): AdapterResult<ScrollEvidence>
+    fun extractLatestAssistantMessage(window: AdapterWindow): AdapterResult<ExtractedMessage>
+}
+
+internal interface DestinationAutomationAdapter : AutomationAdapter {
+    fun injectAndSend(
+        payload: String,
+        runId: String
+    ): AdapterResult<SubmissionAttempt>
+
+    fun verifyUiAcceptance(
+        attempt: SubmissionAttempt
+    ): AdapterResult<UiAcceptanceEvidence>
+}
+
+/** Resolves exactly one application window for a package and returns an owned root node. */
+internal object AccessibilityWindowResolver {
+    data class Resolved(
+        val window: AdapterWindow,
+        val root: AccessibilityNodeInfo
+    )
+
+    fun resolve(
+        service: AccessibilityService,
+        packageName: String
+    ): AdapterResult<Resolved> {
+        val matches = mutableListOf<Resolved>()
+        try {
+            for (window in service.windows) {
+                try {
+                    if (window.type != AccessibilityWindowInfo.TYPE_APPLICATION) continue
+                    val root = window.root ?: continue
+                    val bounds = Rect().also(window::getBoundsInScreen)
+                    val valid = root.packageName?.toString() == packageName &&
+                        root.windowId == window.id &&
+                        root.isVisibleToUser && !bounds.isEmpty
+                    if (valid) {
+                        matches += Resolved(
+                            AdapterWindow(
+                                packageName, window.id,
+                                bounds.left, bounds.top, bounds.right, bounds.bottom
+                            ),
+                            root
+                        )
+                    } else {
+                        root.recycle()
+                    }
+                } finally {
+                    @Suppress("DEPRECATION")
+                    window.recycle()
+                }
+            }
+        } catch (_: Exception) {
+            matches.forEach { it.root.recycle() }
+            return AdapterResult.Unknown("ACCESSIBILITY_WINDOW_ENUMERATION_FAILED")
+        }
+
+        return when (matches.size) {
+            0 -> AdapterResult.Unknown("PACKAGE_WINDOW_NOT_FOUND")
+            1 -> AdapterResult.Ready(matches.single())
+            else -> {
+                matches.forEach { it.root.recycle() }
+                AdapterResult.Unknown("PACKAGE_WINDOW_AMBIGUOUS")
+            }
+        }
+    }
+
+    fun matches(
+        service: AccessibilityService,
+        expected: AdapterWindow
+    ): AdapterResult<Resolved> {
+        return when (val result = resolve(service, expected.packageName)) {
+            is AdapterResult.Ready -> {
+                val actual = result.value
+                if (actual.window == expected) result
+                else {
+                    actual.root.recycle()
+                    AdapterResult.Unknown("WINDOW_ID_OR_BOUNDS_CHANGED")
+                }
+            }
+            is AdapterResult.Failed -> result
+            is AdapterResult.Unknown -> result
+        }
+    }
+}
+
+/** Bounded breadth-first traversal. Every returned node is an owned copy. */
+internal object AccessibilityTree {
+    private const val MAX_NODES = 4_000
+    private const val MAX_DEPTH = 60
+
+    fun findAll(
+        root: AccessibilityNodeInfo,
+        predicate: (AccessibilityNodeInfo) -> Boolean
+    ): AdapterResult<List<AccessibilityNodeInfo>> {
+        data class Entry(val node: AccessibilityNodeInfo, val depth: Int)
+        val queue = java.util.ArrayDeque<Entry>()
+        val matches = mutableListOf<AccessibilityNodeInfo>()
+        queue.addLast(Entry(AccessibilityNodeInfo.obtain(root), 0))
+        var visited = 0
+
+        try {
+            while (queue.isNotEmpty()) {
+                val entry = queue.removeFirst()
+                val node = entry.node
+                try {
+                    visited++
+                    if (visited > MAX_NODES || entry.depth > MAX_DEPTH) {
+                        matches.forEach { it.recycle() }
+                        return AdapterResult.Unknown("ACCESSIBILITY_TREE_BUDGET_EXCEEDED")
+                    }
+                    if (predicate(node)) matches += AccessibilityNodeInfo.obtain(node)
+                    for (index in 0 until node.childCount) {
+                        val child = try { node.getChild(index) } catch (_: Exception) { null }
+                            ?: run {
+                                matches.forEach { it.recycle() }
+                                return AdapterResult.Unknown("ACCESSIBILITY_CHILD_UNAVAILABLE")
+                            }
+                        queue.addLast(Entry(child, entry.depth + 1))
+                    }
+                } finally {
+                    node.recycle()
+                }
+            }
+        } catch (_: Exception) {
+            matches.forEach { it.recycle() }
+            while (queue.isNotEmpty()) queue.removeFirst().node.recycle()
+            return AdapterResult.Unknown("ACCESSIBILITY_TREE_READ_FAILED")
+        }
+        return AdapterResult.Ready(matches)
+    }
+}
