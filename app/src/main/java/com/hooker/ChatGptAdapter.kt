@@ -232,6 +232,7 @@ internal class ChatGptAdapter(
                 )
                 .build()
         } catch (_: Exception) {
+            expectedUiEvidence.remove(prepared.runId)
             callback(AdapterResult.Unknown("SEND_GESTURE_BUILD_FAILED"))
             return
         }
