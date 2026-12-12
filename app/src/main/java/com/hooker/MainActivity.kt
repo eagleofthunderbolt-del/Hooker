@@ -129,27 +129,13 @@ class MainActivity : Activity() {
                 }
             }
         }
-        val dumpLastMessage = Button(this).apply {
-            text = "Dump Last Message"
-            setOnClickListener {
-                refreshTargets()
-                HookerAccessibilityService.configureTargetPackages(detectedTargets, detectedChatGptPackage)
-                if (HookerAccessibilityService.armLastMessageDump()) {
-                    displayedDump = null
-                    status.text = "Last-message dump armed. Switch to DeepSeek; only text inside the last three chat_message_list children will be captured."
-                } else {
-                    status.text = "Could not arm extraction. Confirm DeepSeek is installed and Hooker's Accessibility Service is enabled."
-                }
-            }
-        }
-
         val armChatGptDump = Button(this).apply {
-            text = "Arm ChatGPT Dump"
+            text = "Arm ChatGPT Dump + test123 Probe"
             setOnClickListener {
                 refreshTargets()
                 HookerAccessibilityService.configureTargetPackages(detectedTargets, detectedChatGptPackage)
                 if (HookerAccessibilityService.armChatGptTreeDump()) {
-                    status.text = "Armed for ChatGPT. Switch to ChatGPT and tap its composer. Hooker polls every 500ms for up to 60 seconds. It captures when the ChatGPT composer is focused and visible, or immediately when a known context-limit banner is visible, even if the composer is not focused. The context scan reports only matched phrase and node metadata, not arbitrary chat text."
+                    status.text = "Armed for ChatGPT. Keep test123 visible in the conversation, switch to ChatGPT full-screen, and tap the composer once. Hooker captures the structural tree and compares visible TextView.text values against exactly test123 inside the unique scrollable region, excluding the composer subtree. It records only the match result and counts; raw text is not logged or retained."
                 } else {
                     status.text = HookerAccessibilityService.latestChatGptCaptureStatus
                         ?: "FAILED_SERVICE_DISCONNECTED"
@@ -203,7 +189,6 @@ class MainActivity : Activity() {
             addView(copyExtracted)
             addView(diagnostics)
             addView(dump)
-            addView(dumpLastMessage)
             addView(armChatGptDump)
             addView(testChatGptInsertion)
             addView(copy)
