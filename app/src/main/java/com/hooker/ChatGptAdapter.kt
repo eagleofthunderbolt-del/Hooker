@@ -110,6 +110,11 @@ internal class ChatGptAdapter(
         var baselineTextViewCount = 0
         var baselineExactPayloadCount = 0
         try {
+            when (val safety = checkContextLimitPreflight(initial.root, initial.window)) {
+                is AdapterResult.Ready -> Unit
+                is AdapterResult.Failed -> return safety
+                is AdapterResult.Unknown -> return safety
+            }
             val baseline = when (
                 val result = VisibleTextEvidence.capture(initial.root, initial.window, payload)
             ) {
@@ -156,6 +161,13 @@ internal class ChatGptAdapter(
             is AdapterResult.Unknown -> return result
         }
         try {
+            // Re-scan after insertion: a context-limit banner can appear only
+            // once the payload has been placed in the composer.
+            when (val safety = checkContextLimitPreflight(refreshed.root, refreshed.window)) {
+                is AdapterResult.Ready -> Unit
+                is AdapterResult.Failed -> return safety
+                is AdapterResult.Unknown -> return safety
+            }
             val controls = findControls(refreshed.root, refreshed.window)
             try {
                 controls.failure?.let { return AdapterResult.Unknown("POST_INSERTION_$it") }
@@ -329,6 +341,25 @@ internal class ChatGptAdapter(
         } finally {
             resolved.root.recycle()
         }
+    }
+
+    private fun checkContextLimitPreflight(
+        root: AccessibilityNodeInfo,
+        window: AdapterWindow
+    ): AdapterResult<Unit> {
+        val scan = try {
+            ContextLimitIndicatorScanner.scan(root, window.asRect())
+        } catch (_: Exception) {
+            return AdapterResult.Unknown("CHATGPT_CONTEXT_SCAN_EXCEPTION")
+        }
+        if (!scan.safeToProceed) {
+            return if (scan.hasIndicator) {
+                AdapterResult.Failed("FAILED_CONTEXT_LIMIT")
+            } else {
+                AdapterResult.Unknown("CHATGPT_CONTEXT_SCAN_INCOMPLETE")
+            }
+        }
+        return AdapterResult.Ready(Unit)
     }
 
     private fun findControls(
