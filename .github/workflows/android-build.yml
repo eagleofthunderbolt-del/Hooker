@@ -2,7 +2,7 @@ name: Android build
 
 on:
   push:
-    branches: [main, feature/hooker-dest-001]
+    branches: [main, feature/hooker-dest-001, feature/reverse-adapters-atomic]
   pull_request:
     branches: [main]
   workflow_dispatch:
