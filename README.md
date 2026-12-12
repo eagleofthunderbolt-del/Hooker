@@ -22,7 +22,7 @@ Hooker is an Android accessibility-based UI automation experiment. The default `
 - **Test DeepSeek Send** runs a fixed test payload through the existing DeepSeek transfer engine. This is an actual UI insertion/submission attempt, not a read-only diagnostic action.
 - **Extract & Prepare ChatGPT Transfer** is an experimental source-extraction path. It selects the latest text-bearing child in DeepSeek's `chat_message_list`, then requests ChatGPT launch.
 - The extraction parser does not yet positively verify the message role as assistant. Do not treat its output as role-verified.
-- The ChatGPT destination adapter is deliberately fail-closed and currently performs no text injection, Send click, gesture, or submission. ChatGPT sending is not implemented.
+- The ChatGPT destination adapter contains an exact-insertion and single-Send path, but the current coordinator rejects the DeepSeek source candidate because its role evidence is UNKNOWN. Therefore the coordinator currently stops before ChatGPT insertion or Send. Do not interpret the adapter's existence or SEND_ENABLED build flag as proof that an end-to-end transfer is available.
 
 ### DeepSeek watchdog and wake-up dispatch accounting
 
