@@ -1298,20 +1298,11 @@ internal object ChatGptTextObservabilityProbe {
                 "NONE"
             )
         }
-        if (composerPaths.size != 1) {
-            scrollableNode.recycle()
-            return Result(
-                "FAILED_COMPOSER_NOT_UNIQUE",
-                scrollableCount,
-                composerPaths.size,
-                0,
-                visited,
-                "NONE"
-            )
-        }
-
+        // Composer identity is reported independently. A missing or ambiguous
+        // composer must not prevent a read-only scan of the uniquely selected history
+        // container; without one unique path, no composer subtree is excluded.
         val selectedScrollablePath = scrollablePath
-        val composerPath = composerPaths.single()
+        val composerPath = composerPaths.singleOrNull()
         val contentQueue = java.util.ArrayDeque<Entry>()
         contentQueue.addLast(Entry(AccessibilityNodeInfo.obtain(scrollableNode), 0, emptyList()))
         scrollableNode.recycle()
@@ -1330,7 +1321,7 @@ internal object ChatGptTextObservabilityProbe {
                     val absolutePath = selectedScrollablePath + entry.path
                     // Exclude only the composer branch when its actual tree path is
                     // inside the selected scrollable. A sibling composer is not a match.
-                    if (isPrefix(composerPath, absolutePath)) continue
+                    if (composerPath != null && isPrefix(composerPath, absolutePath)) continue
 
                     contentVisited++
                     if (contentVisited > MAX_NODES) {
@@ -1410,8 +1401,10 @@ internal object ChatGptTextObservabilityProbe {
 
         val status = when {
             incompleteReason != "NONE" -> "UNKNOWN_INCOMPLETE_CONTENT_TREE"
-            matches == 1 -> "MATCHED_EXACTLY_ONCE"
             matches > 1 -> "AMBIGUOUS_MULTIPLE_MATCHES"
+            matches == 1 && composerPath != null -> "MATCHED_EXACTLY_ONCE"
+            matches == 1 -> "MATCHED_EXACTLY_ONCE_COMPOSER_UNVERIFIED"
+            composerPath == null -> "TARGET_NOT_OBSERVED_COMPOSER_UNVERIFIED"
             else -> "TARGET_NOT_OBSERVED"
         }
         return Result(
