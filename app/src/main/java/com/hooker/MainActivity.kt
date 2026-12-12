@@ -165,6 +165,20 @@ class MainActivity : Activity() {
             }
         }
 
+        val testChatGptDiscovery = Button(this).apply {
+            text = "TEST CHATGPT DISCOVERY"
+            setOnClickListener {
+                refreshTargets()
+                HookerAccessibilityService.configureTargetPackages(detectedTargets, detectedChatGptPackage)
+                if (HookerAccessibilityService.startChatGptDiscoveryTest()) {
+                    status.text = "Launching ChatGPT for isolated read-only discovery. DeepSeek extraction is bypassed."
+                } else {
+                    status.text = HookerAccessibilityService.latestChatGptDiscoveryStatus
+                        ?: "FAILED_SERVICE_DISCONNECTED"
+                }
+            }
+        }
+
         val copy = Button(this).apply {
             text = "Copy Dump"
             setOnClickListener { copyDump() }
@@ -202,6 +216,7 @@ class MainActivity : Activity() {
             addView(armChatGptDump)
             addView(dumpChatGptLastMessage)
             addView(testChatGptSafetyGate)
+            addView(testChatGptDiscovery)
             addView(copy)
             addView(save)
             addView(refresh)
@@ -225,6 +240,9 @@ class MainActivity : Activity() {
         }
         HookerAccessibilityService.latestChatGptSafetyGateStatus?.let { result ->
             status.text = "ChatGPT safety gate: " + result
+        }
+        HookerAccessibilityService.latestChatGptDiscoveryStatus?.let { result ->
+            status.text = "ChatGPT discovery test: " + result
         }
         val currentDump = HookerAccessibilityService.latestDump
         if (currentDump != null && currentDump !== displayedDump) {
