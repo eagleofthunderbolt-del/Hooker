@@ -45,8 +45,10 @@ internal class DeepSeekAdapter(
                 "stop response", "stop generation"
             )
             return when (val found = AccessibilityTree.findAll(resolved.root) { node ->
-                node.isVisibleToUser &&
-                    node.contentDescription?.toString()?.trim()?.lowercase() in stopLabels
+                node.isVisibleToUser && (
+                    node.contentDescription?.toString()?.trim()?.lowercase() in stopLabels ||
+                    node.text?.toString()?.trim()?.lowercase() in stopLabels
+                )
             }) {
                 is AdapterResult.Ready -> {
                     val nodes = found.value

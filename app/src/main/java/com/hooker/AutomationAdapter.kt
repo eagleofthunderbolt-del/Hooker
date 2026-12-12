@@ -78,7 +78,7 @@ internal interface DestinationAutomationAdapter : AutomationAdapter {
     ): AdapterResult<UiAcceptanceEvidence>
 }
 
-/** Resolves exactly one application window for a package and returns an owned root node. */
+/** Resolves the unique largest visible application window for a package and returns an owned root node. */
 internal object AccessibilityWindowResolver {
     data class Resolved(
         val window: AdapterWindow,
@@ -120,14 +120,27 @@ internal object AccessibilityWindowResolver {
             return AdapterResult.Unknown("ACCESSIBILITY_WINDOW_ENUMERATION_FAILED")
         }
 
-        return when (matches.size) {
-            0 -> AdapterResult.Unknown("PACKAGE_WINDOW_NOT_FOUND")
-            1 -> AdapterResult.Ready(matches.single())
-            else -> {
-                matches.forEach { it.root.recycle() }
-                AdapterResult.Unknown("PACKAGE_WINDOW_AMBIGUOUS")
-            }
+        if (matches.isEmpty()) return AdapterResult.Unknown("PACKAGE_WINDOW_NOT_FOUND")
+
+        // Split-screen apps can expose a small companion/popup window alongside
+        // their main conversation. Select the unique largest visible app window;
+        // equal-largest candidates remain ambiguous and fail closed.
+        val areas = matches.map { candidate ->
+            (candidate.window.right - candidate.window.left).toLong() *
+                (candidate.window.bottom - candidate.window.top).toLong()
         }
+        val largestArea = areas.maxOrNull() ?: 0L
+        val largestIndices = areas.indices.filter { areas[it] == largestArea }
+        if (largestIndices.size != 1) {
+            matches.forEach { it.root.recycle() }
+            return AdapterResult.Unknown("PACKAGE_WINDOW_LARGEST_AREA_AMBIGUOUS")
+        }
+        val selectedIndex = largestIndices.single()
+        val selected = matches[selectedIndex]
+        matches.forEachIndexed { index, candidate ->
+            if (index != selectedIndex) candidate.root.recycle()
+        }
+        return AdapterResult.Ready(selected)
     }
 
     fun matches(
