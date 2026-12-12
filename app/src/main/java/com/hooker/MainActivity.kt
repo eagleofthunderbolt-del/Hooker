@@ -71,7 +71,7 @@ class MainActivity : Activity() {
                 } else {
                     status.text = HookerAccessibilityService.latestTransferStatus
                         ?: "FAILED_SERVICE_DISCONNECTED"
-                    Toast.makeText(this@MainActivity, status.text, Toast.LENGTH_LONG).show()
+                    LongToastNotifier.show(this@MainActivity, status.text)
                 }
             }
         }
