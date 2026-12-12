@@ -126,24 +126,6 @@ class MainActivity : Activity() {
                 }
             }
         }
-        val unfilteredDump = Button(this).apply {
-            text = "Arm UNFILTERED Dump"
-            setOnClickListener {
-                refreshTargets()
-                HookerAccessibilityService.configureTargetPackages(detectedTargets, detectedChatGptPackage)
-                if (HookerAccessibilityService.armUnfilteredTreeDump()) {
-                    displayedDump = null
-                    status.text =
-                        "Unfiltered structural dump armed. Switch to ChatGPT full-screen. " +
-                        "All visited nodes will be emitted within the 3000-node / 60-depth limits. " +
-                        "Node text is never read and content descriptions remain redacted except safe control labels."
-                } else {
-                    status.text =
-                        "Could not arm unfiltered dump. Refresh detected apps and confirm Hooker's Accessibility Service is enabled."
-                }
-            }
-        }
-
         val dumpLastMessage = Button(this).apply {
             text = "Dump Last Message"
             setOnClickListener {
@@ -171,50 +153,8 @@ class MainActivity : Activity() {
                 }
             }
         }
-        val dumpChatGptLastMessage = Button(this).apply {
-            text = "Dump Last Message (ChatGPT)"
-            setOnClickListener {
-                refreshTargets()
-                HookerAccessibilityService.configureTargetPackages(detectedTargets, detectedChatGptPackage)
-                if (HookerAccessibilityService.armChatGptLastMessageDump()) {
-                    status.text = "Armed for ChatGPT. Tap its composer. Hooker polls for a focused, visible composer or a visible context-limit banner. A context-limit banner causes a structural-only capture; otherwise it tries chat_message_list. If that ID is absent, it saves a structural tree to discover the actual message container."
-                } else {
-                    status.text = HookerAccessibilityService.latestChatGptCaptureStatus
-                        ?: "FAILED_SERVICE_DISCONNECTED"
-                }
-            }
-        }
-
-        val testChatGptSafetyGate = Button(this).apply {
-            text = "Test ChatGPT Safety Gate"
-            setOnClickListener {
-                refreshTargets()
-                HookerAccessibilityService.configureTargetPackages(detectedTargets, detectedChatGptPackage)
-                if (HookerAccessibilityService.armChatGptSafetyGateTest()) {
-                    status.text = "Launching ChatGPT. Hooker waits for its foreground window-change event, then runs a read-only structural check. No composer or Send actions are performed."
-                } else {
-                    status.text = HookerAccessibilityService.latestChatGptSafetyGateStatus
-                        ?: "FAILED_SERVICE_DISCONNECTED"
-                }
-            }
-        }
-
-        val testChatGptDiscovery = Button(this).apply {
-            text = "TEST CHATGPT DISCOVERY"
-            setOnClickListener {
-                refreshTargets()
-                HookerAccessibilityService.configureTargetPackages(detectedTargets, detectedChatGptPackage)
-                if (HookerAccessibilityService.startChatGptDiscoveryTest()) {
-                    status.text = "Launching ChatGPT for isolated read-only discovery. DeepSeek extraction is bypassed."
-                } else {
-                    status.text = HookerAccessibilityService.latestChatGptDiscoveryStatus
-                        ?: "FAILED_SERVICE_DISCONNECTED"
-                }
-            }
-        }
-
         val testChatGptInsertion = Button(this).apply {
-            text = "TEST CHATGPT INSERTION (NO SEND)"
+            text = "TEST CHATGPT DISCOVERY + INSERTION (NO SEND)"
             setOnClickListener {
                 refreshTargets()
                 HookerAccessibilityService.configureTargetPackages(detectedTargets, detectedChatGptPackage)
@@ -260,12 +200,8 @@ class MainActivity : Activity() {
             addView(copyExtracted)
             addView(diagnostics)
             addView(dump)
-            addView(unfilteredDump)
             addView(dumpLastMessage)
             addView(armChatGptDump)
-            addView(dumpChatGptLastMessage)
-            addView(testChatGptSafetyGate)
-            addView(testChatGptDiscovery)
             addView(testChatGptInsertion)
             addView(copy)
             addView(save)
@@ -379,7 +315,7 @@ class MainActivity : Activity() {
     private fun copyDump() {
         val dump = HookerAccessibilityService.latestDump
         if (dump.isNullOrEmpty()) {
-            status.text = "No dump available. Use Arm Dump Tree or Dump Last Message, then switch to the target app."
+            status.text = "No dump available. Arm Dump Tree, then switch to ChatGPT or DeepSeek."
             return
         }
         val clipboard = getSystemService(CLIPBOARD_SERVICE) as ClipboardManager

@@ -55,12 +55,9 @@ class HookerAccessibilityService : AccessibilityService() {
         }
 
         fun armChatGptTreeDump(): Boolean =
-            activeService?.armChatGptCaptureInternal(lastMessageOnly = false) ?: false
+            activeService?.armChatGptCaptureInternal() ?: false
 
-        fun armChatGptLastMessageDump(): Boolean =
-            activeService?.armChatGptCaptureInternal(lastMessageOnly = true) ?: false
-
-        fun armChatGptSafetyGateTest(): Boolean =
+                fun armChatGptSafetyGateTest(): Boolean =
             activeService?.armChatGptSafetyGateTestInternal() ?: false
 
         fun startChatGptDiscoveryTest(): Boolean {
@@ -81,10 +78,7 @@ class HookerAccessibilityService : AccessibilityService() {
             return service.startChatGptInsertionDiagnosticInternal()
         }
 
-        fun armTreeDump(): Boolean = activeService?.armDump(applyFilter = true) ?: false
-
-        fun armUnfilteredTreeDump(): Boolean =
-            activeService?.armDump(applyFilter = false) ?: false
+        fun armTreeDump(): Boolean = activeService?.armDump() ?: false
         fun armLastMessageDump(): Boolean = activeService?.armLastMessageDumpInternal() ?: false
         fun armDeepSeekToChatGPTTransfer(): Boolean =
             activeService?.armDeepSeekToChatGPTTransferInternal() ?: false
@@ -102,7 +96,6 @@ class HookerAccessibilityService : AccessibilityService() {
     }
 
     @Volatile private var dumpArmed = false
-    @Volatile private var dumpApplyFilter = true
     @Volatile private var lastMessageDumpArmed = false
     @Volatile private var crossAppTransferArmed = false
     @Volatile private var pendingChatGPTPayload: String? = null
@@ -122,7 +115,7 @@ class HookerAccessibilityService : AccessibilityService() {
     private var chatGptDestinationAdapter: ChatGptDestinationAdapter? = null
     private var chatGptInsertionDiagnostic: ChatGptInsertionDiagnostic? = null
 
-    private enum class ChatGptCaptureMode { TREE, LAST_MESSAGE }
+    private enum class ChatGptCaptureMode { TREE }
 
     private val chatGptCapturePoll = object : Runnable {
         override fun run() {
@@ -175,7 +168,7 @@ class HookerAccessibilityService : AccessibilityService() {
         return true
     }
 
-    private fun armDump(applyFilter: Boolean): Boolean {
+    private fun armDump(): Boolean {
         if (targetPackages.isEmpty()) {
             DiagnosticLogger.w(TAG, "No installed ChatGPT/DeepSeek launcher packages detected")
             return false
@@ -184,13 +177,8 @@ class HookerAccessibilityService : AccessibilityService() {
         lastMessageDumpArmed = false
         crossAppTransferArmed = false
         pendingChatGPTPayload = null
-        dumpApplyFilter = applyFilter
         dumpArmed = true
-        DiagnosticLogger.i(
-            TAG,
-            "Tree dump armed; mode=" + (if (applyFilter) "FILTERED" else "UNFILTERED_STRUCTURAL") +
-                "; targetPackages=" + targetPackages
-        )
+        DiagnosticLogger.i(TAG, "Tree dump armed; mode=UNFILTERED_STRUCTURAL; targetPackages=" + targetPackages)
         return true
     }
 
@@ -446,7 +434,7 @@ class HookerAccessibilityService : AccessibilityService() {
         LongToastNotifier.show(this, "Hooker safety gate: " + result)
     }
 
-    private fun armChatGptCaptureInternal(lastMessageOnly: Boolean): Boolean {
+    private fun armChatGptCaptureInternal(): Boolean {
         val packageName = configuredChatGptPackage
         if (packageName.isNullOrBlank() || packageName !in targetPackages) {
             latestChatGptCaptureStatus = "FAILED_CHATGPT_PACKAGE_NOT_DETECTED"
@@ -456,7 +444,7 @@ class HookerAccessibilityService : AccessibilityService() {
 
         mainHandler.removeCallbacks(chatGptCapturePoll)
         latestDump = null
-        chatGptCaptureMode = if (lastMessageOnly) ChatGptCaptureMode.LAST_MESSAGE else ChatGptCaptureMode.TREE
+        chatGptCaptureMode = ChatGptCaptureMode.TREE
         chatGptCaptureDeadline = SystemClock.elapsedRealtime() + 60_000L
         chatGptCapturePollCount = 0
         chatGptCaptureLastPollReason = "NO_POLL_OBSERVATION"
@@ -544,25 +532,16 @@ class HookerAccessibilityService : AccessibilityService() {
                 val contextLimitDetected = contextScan?.hasIndicator == true
                 // A context-limit capture is structural only. Do not collect chat text
                 // from LastMessageDumper when the reason for capture is a warning banner.
-                val dump = if (mode == ChatGptCaptureMode.LAST_MESSAGE && !contextLimitDetected) {
-                    LastMessageDumper.dump(packageName, capturedRoot, packageName, "chat_message_list")
-                        ?: buildString {
-                            appendLine("CHATGPT_MESSAGE_LIST_NOT_FOUND")
-                            appendLine("The assumed chat_message_list ID was not exposed.")
-                            appendLine("The following structural tree contains no raw node text.")
-                            append(AccessibilityTreeDumper.dump(packageName, capturedRoot))
-                        }
-                } else {
-                    AccessibilityTreeDumper.dump(packageName, capturedRoot)
-                }
+                val dump = AccessibilityTreeDumper.dump(
+                    packageName,
+                    capturedRoot,
+                    applyFilter = false
+                )
                 val contextReport = contextScan?.report ?: "CONTEXT_LIMIT_SCAN unavailable"
                 latestDump = dump + "\n\n" + contextReport
                 latestChatGptCaptureStatus = when {
                     contextLimitDetected -> "CAPTURED_CONTEXT_LIMIT_INDICATOR"
                     contextScan?.truncated == true -> "CAPTURED_SCAN_TRUNCATED"
-                    mode == ChatGptCaptureMode.LAST_MESSAGE &&
-                        dump.startsWith("CHATGPT_MESSAGE_LIST_NOT_FOUND") ->
-                        "CAPTURED_TREE_MESSAGE_CONTAINER_UNKNOWN"
                     else -> "CAPTURED"
                 }
                 chatGptCaptureMode = null
@@ -777,18 +756,12 @@ class HookerAccessibilityService : AccessibilityService() {
                 return
             }
 
-            val applyFilter = dumpApplyFilter
             dumpArmed = false
-            latestDump = AccessibilityTreeDumper.dump(
-                packageName,
-                root,
-                applyFilter = applyFilter
-            )
+            latestDump = AccessibilityTreeDumper.dump(packageName, root, applyFilter = false)
             DiagnosticLogger.i(
                 TAG,
-                "Diagnostic tree captured; mode=" +
-                    (if (applyFilter) "FILTERED" else "UNFILTERED_STRUCTURAL") +
-                    "; chars=" + (latestDump?.length ?: 0)
+                "Diagnostic tree captured; mode=UNFILTERED_STRUCTURAL; chars=" +
+                    (latestDump?.length ?: 0)
             )
         } finally {
             root?.recycle()
