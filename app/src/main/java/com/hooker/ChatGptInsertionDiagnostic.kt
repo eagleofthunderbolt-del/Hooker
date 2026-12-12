@@ -219,9 +219,7 @@ internal class ChatGptInsertionDiagnostic(
     private fun verifyComposerCleared(root: AccessibilityNodeInfo) {
         val scan = scan(root)
         try {
-            if (scan.incomplete || scan.composerCount != 1 || scan.composer == null ||
-                scan.composer.text?.toString().orEmpty().isNotEmpty()
-            ) {
+            if (scan.incomplete || scan.composerCount != 1 || scan.composer == null) {
                 retryVerificationOrFinish(
                     "FAILED_CLEANUP_NOT_CONFIRMED",
                     "cleanup",
@@ -229,6 +227,23 @@ internal class ChatGptInsertionDiagnostic(
                 )
                 return
             }
+
+            // A null AccessibilityNodeInfo.text is unknown, never evidence of an empty draft.
+            val composerText = scan.composer.text?.toString()
+            if (composerText == null) {
+                DiagnosticLogger.w(TAG, "ChatGPT cleanup verification: composer text is null; draft state unknown")
+                finish("DRAFT_STATE_UNKNOWN")
+                return
+            }
+            if (composerText.isNotEmpty()) {
+                retryVerificationOrFinish(
+                    "FAILED_CLEANUP_NOT_CONFIRMED",
+                    "cleanup",
+                    scan
+                )
+                return
+            }
+
             finish(if (insertionState == "FAILED_UI_STATE_UNKNOWN_OR_BUSY") {
                 "FAILED_UI_STATE_UNKNOWN_OR_BUSY_CLEANUP_VERIFIED"
             } else {
