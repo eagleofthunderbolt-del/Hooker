@@ -1,0 +1,297 @@
+package com.hooker
+
+import android.accessibilityservice.AccessibilityService
+import android.graphics.Rect
+import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.os.SystemClock
+import android.view.accessibility.AccessibilityNodeInfo
+import java.util.ArrayDeque
+
+/**
+ * ChatGPT insertion-only diagnostic. It never clicks, gestures, submits, or targets Stop.
+ * Cleanup is attempted once, and only while a freshly reacquired unique composer still
+ * contains the exact fixed test payload.
+ */
+internal class ChatGptInsertionDiagnostic(
+    private val service: AccessibilityService,
+    private val onFinished: (String) -> Unit
+) {
+    companion object {
+        private const val TAG = "HookerTransfer"
+        private const val PACKAGE_NAME = "com.openai.chatgpt"
+        private const val TEST_PAYLOAD = "HOOKER_INSERTION_DIAGNOSTIC"
+        private const val DEADLINE_MS = 15_000L
+        private const val STABLE_WINDOW_MS = 750L
+        private const val POLL_INTERVAL_MS = 100L
+        private const val MAX_NODES = 512
+        private const val MAX_DEPTH = 50
+        private const val SEND_LABEL = "Send Message"
+    }
+
+    private enum class Stage { FINISHED, WAIT_FOREGROUND, INSERT, VERIFY_INSERTION, CLEAR, VERIFY_CLEAR }
+    private data class Entry(val node: AccessibilityNodeInfo, val depth: Int)
+    private data class Scan(
+        val composerCount: Int,
+        val composer: AccessibilityNodeInfo?,
+        val sendLabelCount: Int,
+        val visitedNodes: Int,
+        val incomplete: Boolean
+    )
+
+    private val handler = Handler(Looper.getMainLooper())
+    private var stage = Stage.FINISHED
+    private var startedAt = 0L
+    private var stableSince = 0L
+    private var stableWindowId = -1
+    private var windowBounds: Rect? = null
+    private var poll: Runnable? = null
+    private var insertionState = "FAILED_UI_STATE_UNKNOWN_OR_BUSY"
+    private var cleanupAttempted = false
+
+    val isRunning: Boolean get() = stage != Stage.FINISHED
+
+    fun start(): Boolean {
+        if (isRunning) return false
+        if (!BuildConfig.DIAGNOSTIC_ONLY || BuildConfig.SEND_ENABLED) return false
+        startedAt = SystemClock.elapsedRealtime()
+        stage = Stage.WAIT_FOREGROUND
+        DiagnosticLogger.i(TAG, "ChatGPT insertion diagnostic armed; payloadChars=" + TEST_PAYLOAD.length +
+            "; diagnosticOnly=" + BuildConfig.DIAGNOSTIC_ONLY + "; sendEnabled=" + BuildConfig.SEND_ENABLED)
+        return schedule(0L)
+    }
+
+    private fun schedule(delayMs: Long = POLL_INTERVAL_MS): Boolean {
+        if (!isRunning) return false
+        poll?.let(handler::removeCallbacks)
+        val next = Runnable { poll = null; advance() }
+        poll = next
+        if (!handler.postDelayed(next, delayMs)) {
+            finish("FAILED_DIAGNOSTIC_POLL_SCHEDULING")
+            return false
+        }
+        return true
+    }
+
+    private fun advance() {
+        if (!isRunning) return
+        if (SystemClock.elapsedRealtime() - startedAt >= DEADLINE_MS) {
+            finish(if (stage == Stage.VERIFY_CLEAR) "FAILED_CLEANUP_NOT_CONFIRMED" else "FAILED_DIAGNOSTIC_DEADLINE")
+            return
+        }
+        val root = service.rootInActiveWindow
+        if (root == null) {
+            if (stage == Stage.WAIT_FOREGROUND) schedule() else finish("FAILED_ACTIVE_WINDOW_LOST")
+            return
+        }
+        try {
+            if (root.packageName?.toString() != PACKAGE_NAME) {
+                if (stage == Stage.WAIT_FOREGROUND) {
+                    stableWindowId = -1
+                    stableSince = 0L
+                    schedule()
+                } else finish("FAILED_ACTIVE_WINDOW_PACKAGE_CHANGED")
+                return
+            }
+            val bounds = Rect().also(root::getBoundsInScreen)
+            if (bounds.isEmpty) {
+                finish("FAILED_ACTIVE_WINDOW_BOUNDS")
+                return
+            }
+            if (stage == Stage.WAIT_FOREGROUND) {
+                if (root.windowId != stableWindowId || bounds != windowBounds) {
+                    stableWindowId = root.windowId
+                    windowBounds = Rect(bounds)
+                    stableSince = SystemClock.elapsedRealtime()
+                    schedule()
+                    return
+                }
+                if (SystemClock.elapsedRealtime() - stableSince < STABLE_WINDOW_MS) {
+                    schedule()
+                    return
+                }
+                stage = Stage.INSERT
+            } else if (root.windowId != stableWindowId || bounds != windowBounds) {
+                finish("FAILED_ACTIVE_WINDOW_CHANGED")
+                return
+            }
+            when (stage) {
+                Stage.INSERT -> insertIntoEmptyComposer(root)
+                Stage.VERIFY_INSERTION -> verifyInsertedText(root)
+                Stage.CLEAR -> clearOnlyExactTestText(root)
+                Stage.VERIFY_CLEAR -> verifyComposerCleared(root)
+                else -> Unit
+            }
+        } catch (error: Exception) {
+            DiagnosticLogger.e(TAG, "ChatGPT insertion diagnostic exception: " + error.javaClass.simpleName)
+            finish("FAILED_DIAGNOSTIC_EXCEPTION")
+        } finally {
+            root.recycle()
+        }
+        if (isRunning) schedule()
+    }
+
+    private fun insertIntoEmptyComposer(root: AccessibilityNodeInfo) {
+        val scan = scan(root)
+        try {
+            if (scan.incomplete) { finish("FAILED_DISCOVERY_INCOMPLETE_BEFORE_INSERTION"); return }
+            if (scan.composerCount != 1 || scan.composer == null) {
+                finish(if (scan.composerCount > 1) "FAILED_COMPOSER_AMBIGUOUS" else "FAILED_COMPOSER_NOT_FOUND")
+                return
+            }
+            if (scan.composer.text?.toString().orEmpty().isNotEmpty()) {
+                finish("FAILED_DIRTY_COMPOSER")
+                return
+            }
+            val args = Bundle().apply {
+                putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, TEST_PAYLOAD)
+            }
+            val accepted = scan.composer.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)
+            DiagnosticLogger.i(TAG, "ChatGPT insertion ACTION_SET_TEXT accepted=" + accepted +
+                "; payloadChars=" + TEST_PAYLOAD.length)
+            if (!accepted) { finish("FAILED_INSERTION_ACTION_REJECTED"); return }
+            stage = Stage.VERIFY_INSERTION
+        } finally {
+            scan.composer?.recycle()
+        }
+    }
+
+    private fun verifyInsertedText(root: AccessibilityNodeInfo) {
+        val scan = scan(root)
+        try {
+            if (scan.incomplete) { finish("FAILED_DISCOVERY_INCOMPLETE_AFTER_INSERTION"); return }
+            if (scan.composerCount != 1 || scan.composer == null) {
+                finish("FAILED_COMPOSER_NOT_UNIQUE_AFTER_INSERTION")
+                return
+            }
+            if (scan.composer.text?.toString() != TEST_PAYLOAD) {
+                finish("FAILED_INSERTION_NOT_CONFIRMED")
+                return
+            }
+            insertionState = if (scan.sendLabelCount == 1) {
+                "INSERTION_VERIFIED_SEND_LABEL_PRESENT"
+            } else {
+                "FAILED_UI_STATE_UNKNOWN_OR_BUSY"
+            }
+            DiagnosticLogger.i(TAG, "ChatGPT insertion verified; sendLabelCount=" + scan.sendLabelCount +
+                "; state=" + insertionState + "; visitedNodes=" + scan.visitedNodes +
+                "; no Send or Stop action will be performed")
+            stage = Stage.CLEAR
+        } finally {
+            scan.composer?.recycle()
+        }
+    }
+
+    private fun clearOnlyExactTestText(root: AccessibilityNodeInfo) {
+        if (cleanupAttempted) { finish("FAILED_CLEANUP_ALREADY_ATTEMPTED"); return }
+        val scan = scan(root)
+        try {
+            if (scan.incomplete || scan.composerCount != 1 || scan.composer == null) {
+                finish("FAILED_CLEANUP_PRESERVED_UNVERIFIED_COMPOSER")
+                return
+            }
+            if (scan.composer.text?.toString() != TEST_PAYLOAD) {
+                finish("FAILED_CLEANUP_PRESERVED_CHANGED_DRAFT")
+                return
+            }
+            cleanupAttempted = true
+            val args = Bundle().apply {
+                putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, "")
+            }
+            val accepted = scan.composer.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)
+            DiagnosticLogger.i(TAG, "ChatGPT cleanup ACTION_SET_TEXT accepted=" + accepted +
+                "; no Send or Stop action")
+            if (!accepted) { finish("FAILED_CLEANUP_ACTION_REJECTED"); return }
+            stage = Stage.VERIFY_CLEAR
+        } finally {
+            scan.composer?.recycle()
+        }
+    }
+
+    private fun verifyComposerCleared(root: AccessibilityNodeInfo) {
+        val scan = scan(root)
+        try {
+            if (scan.incomplete || scan.composerCount != 1 || scan.composer == null) {
+                finish("FAILED_CLEANUP_NOT_VERIFIED_COMPOSER_UNAVAILABLE")
+                return
+            }
+            if (scan.composer.text?.toString().orEmpty().isNotEmpty()) {
+                finish("FAILED_CLEANUP_NOT_CONFIRMED")
+                return
+            }
+            finish(if (insertionState == "FAILED_UI_STATE_UNKNOWN_OR_BUSY") {
+                "FAILED_UI_STATE_UNKNOWN_OR_BUSY_CLEANUP_VERIFIED"
+            } else {
+                "INSERTION_VERIFIED_AND_CLEANUP_VERIFIED"
+            })
+        } finally {
+            scan.composer?.recycle()
+        }
+    }
+
+    /** Complete bounded traversal. Incomplete scans never authorize text actions. */
+    private fun scan(root: AccessibilityNodeInfo): Scan {
+        val queue = ArrayDeque<Entry>()
+        queue.addLast(Entry(AccessibilityNodeInfo.obtain(root), 0))
+        var visited = 0
+        var composerCount = 0
+        var sendCount = 0
+        var composer: AccessibilityNodeInfo? = null
+        var incomplete = false
+        try {
+            while (queue.isNotEmpty()) {
+                val entry = queue.removeFirst()
+                val node = entry.node
+                try {
+                    visited++
+                    if (visited > MAX_NODES || entry.depth > MAX_DEPTH) {
+                        incomplete = true
+                        break
+                    }
+                    if (node.className?.toString() == "android.widget.EditText" &&
+                        node.isEditable && node.isEnabled && node.isVisibleToUser
+                    ) {
+                        composerCount++
+                        if (composerCount == 1) composer = AccessibilityNodeInfo.obtain(node)
+                    }
+                    if (node.contentDescription?.toString() == SEND_LABEL) sendCount++
+                    val count = node.childCount
+                    for (index in 0 until count) {
+                        if (visited + queue.size >= MAX_NODES) { incomplete = true; break }
+                        val child = try { node.getChild(index) } catch (_: Exception) { null }
+                        if (child == null) { incomplete = true; break }
+                        queue.addLast(Entry(child, entry.depth + 1))
+                    }
+                    if (incomplete) break
+                } finally {
+                    node.recycle()
+                }
+            }
+        } catch (_: Exception) {
+            incomplete = true
+        } finally {
+            while (queue.isNotEmpty()) {
+                try { queue.removeFirst().node.recycle() } catch (_: Exception) { }
+            }
+        }
+        if (incomplete || composerCount != 1) {
+            composer?.recycle()
+            composer = null
+        }
+        return Scan(composerCount, composer, sendCount, visited, incomplete)
+    }
+
+    private fun finish(result: String) {
+        if (stage == Stage.FINISHED) return
+        stage = Stage.FINISHED
+        poll?.let(handler::removeCallbacks)
+        poll = null
+        DiagnosticLogger.i(TAG, "ChatGPT insertion diagnostic finished result=" + result +
+            "; sendEnabled=" + BuildConfig.SEND_ENABLED)
+        onFinished(result)
+    }
+
+    fun cancel() { if (isRunning) finish("FAILED_CANCELLED") }
+    fun shutdown() = cancel()
+}

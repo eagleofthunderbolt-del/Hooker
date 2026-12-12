@@ -21,7 +21,7 @@ internal object LongToastNotifier {
 
     fun show(context: Context, message: CharSequence) {
         val appContext = context.applicationContext
-        handler.post {
+        if (!handler.post {
             activeRunnable?.let(handler::removeCallbacks)
             activeToast?.cancel()
 
@@ -56,6 +56,22 @@ internal object LongToastNotifier {
             activeToast = toast
             activeRunnable = repeat
             repeat.run()
+        }) {
+            DiagnosticLogger.w("Hooker", "Extended Toast could not be scheduled on the main looper")
+        }
+    }
+
+    fun cancel() {
+        val cleanup = Runnable {
+            activeRunnable?.let(handler::removeCallbacks)
+            activeRunnable = null
+            activeToast?.cancel()
+            activeToast = null
+        }
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            cleanup.run()
+        } else if (!handler.post(cleanup)) {
+            DiagnosticLogger.w("Hooker", "Extended Toast cancellation could not be scheduled")
         }
     }
 }

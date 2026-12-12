@@ -1,5 +1,6 @@
 package com.hooker
 
+import android.Manifest
 import android.app.Activity
 import android.app.AlertDialog
 import android.content.ClipData
@@ -7,7 +8,9 @@ import android.content.ClipboardManager
 import android.content.Intent
 import android.content.pm.ResolveInfo
 import android.graphics.Typeface
+import android.os.Build
 import android.os.Bundle
+import android.content.pm.PackageManager
 import android.provider.Settings
 import android.widget.Button
 import android.widget.LinearLayout
@@ -50,6 +53,19 @@ class MainActivity : Activity() {
             text = "Open accessibility settings"
             setOnClickListener {
                 startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+            }
+        }
+        val enableNotifications = Button(this).apply {
+            text = "Enable outcome notifications"
+            setOnClickListener {
+                if (Build.VERSION.SDK_INT >= 33 &&
+                    checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+                ) {
+                    requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 226)
+                } else {
+                    HookerNotifications.ensureChannel(this@MainActivity)
+                    status.text = "Outcome notifications are available on this device."
+                }
             }
         }
         val toggleDarkMode = Button(this).apply {
@@ -179,6 +195,19 @@ class MainActivity : Activity() {
             }
         }
 
+        val testChatGptInsertion = Button(this).apply {
+            text = "TEST CHATGPT INSERTION (NO SEND)"
+            setOnClickListener {
+                refreshTargets()
+                HookerAccessibilityService.configureTargetPackages(detectedTargets, detectedChatGptPackage)
+                if (HookerAccessibilityService.startChatGptInsertionDiagnostic()) {
+                    status.text = "Launching ChatGPT. Hooker inserts a fixed diagnostic draft, verifies it, and clears it only if the composer still contains that exact text. It never taps Send or Stop."
+                } else {
+                    status.text = HookerAccessibilityService.latestChatGptInsertionStatus
+                        ?: "FAILED_SERVICE_DISCONNECTED"
+                }
+            }
+        }
         val copy = Button(this).apply {
             text = "Copy Dump"
             setOnClickListener { copyDump() }
@@ -206,6 +235,7 @@ class MainActivity : Activity() {
             })
             addView(packages)
             addView(settings)
+            addView(enableNotifications)
             addView(toggleDarkMode)
             addView(testSend)
             addView(crossAppTransfer)
@@ -217,6 +247,7 @@ class MainActivity : Activity() {
             addView(dumpChatGptLastMessage)
             addView(testChatGptSafetyGate)
             addView(testChatGptDiscovery)
+            addView(testChatGptInsertion)
             addView(copy)
             addView(save)
             addView(refresh)
@@ -244,6 +275,9 @@ class MainActivity : Activity() {
         HookerAccessibilityService.latestChatGptDiscoveryStatus?.let { result ->
             status.text = "ChatGPT discovery test: " + result
         }
+        HookerAccessibilityService.latestChatGptInsertionStatus?.let { result ->
+            status.text = "ChatGPT insertion diagnostic: " + result
+        }
         val currentDump = HookerAccessibilityService.latestDump
         if (currentDump != null && currentDump !== displayedDump) {
             displayedDump = currentDump
@@ -255,6 +289,24 @@ class MainActivity : Activity() {
             } else {
                 "Diagnostic dump captured in memory (" + currentDump.length +
                     " characters). Copy or save it from this screen."
+            }
+        }
+    }
+
+    override fun onRequestPermissionsResult(
+        requestCode: Int,
+        permissions: Array<out String>,
+        grantResults: IntArray
+    ) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode == 226) {
+            val granted = grantResults.isNotEmpty() &&
+                grantResults[0] == PackageManager.PERMISSION_GRANTED
+            status.text = if (granted) {
+                HookerNotifications.ensureChannel(this)
+                "Outcome notifications enabled."
+            } else {
+                "Notification permission denied. Diagnostics remain available, but background outcome notifications are unavailable."
             }
         }
     }

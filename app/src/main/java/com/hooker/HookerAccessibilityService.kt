@@ -45,6 +45,10 @@ class HookerAccessibilityService : AccessibilityService() {
         var latestChatGptDiscoveryStatus: String? = null
             private set
 
+        @Volatile
+        var latestChatGptInsertionStatus: String? = null
+            private set
+
         fun configureTargetPackages(packages: Set<String>, chatGptPackage: String?) {
             targetPackages = packages.toSet()
             configuredChatGptPackage = chatGptPackage
@@ -66,6 +70,15 @@ class HookerAccessibilityService : AccessibilityService() {
                 return false
             }
             return service.startChatGptDiscoveryTestInternal()
+        }
+
+        fun startChatGptInsertionDiagnostic(): Boolean {
+            val service = activeService
+            if (service == null) {
+                latestChatGptInsertionStatus = "FAILED_SERVICE_DISCONNECTED"
+                return false
+            }
+            return service.startChatGptInsertionDiagnosticInternal()
         }
 
         fun armTreeDump(): Boolean = activeService?.armDump() ?: false
@@ -103,6 +116,7 @@ class HookerAccessibilityService : AccessibilityService() {
     private var safetyGateWindowSince = 0L
     private var transferEngine: TransferEngine? = null
     private var chatGptDestinationAdapter: ChatGptDestinationAdapter? = null
+    private var chatGptInsertionDiagnostic: ChatGptInsertionDiagnostic? = null
 
     private enum class ChatGptCaptureMode { TREE, LAST_MESSAGE }
 
@@ -172,6 +186,59 @@ class HookerAccessibilityService : AccessibilityService() {
     }
 
  
+
+    /**
+     * User-triggered ChatGPT insertion-only diagnostic. No Send or Stop control is
+     * ever activated; cleanup is allowed only for the exact fixed test payload.
+     */
+    private fun startChatGptInsertionDiagnosticInternal(): Boolean {
+        val packageName = configuredChatGptPackage
+        if (packageName != ChatGptDestinationAdapter.PACKAGE_NAME || packageName !in targetPackages) {
+            latestChatGptInsertionStatus = "FAILED_CHATGPT_PACKAGE_NOT_DETECTED"
+            return false
+        }
+        if (!BuildConfig.DIAGNOSTIC_ONLY || BuildConfig.SEND_ENABLED ||
+            transferEngine?.isRunning == true || crossAppTransferArmed ||
+            pendingChatGPTPayload != null || chatGptDestinationAdapter?.isRunning == true ||
+            chatGptInsertionDiagnostic?.isRunning == true || safetyGateTestArmed ||
+            chatGptDiscoveryTestArmed
+        ) {
+            latestChatGptInsertionStatus = "FAILED_DIAGNOSTIC_CONFIGURATION_OR_OTHER_OPERATION_ACTIVE"
+            return false
+        }
+        val launchIntent = packageManager.getLaunchIntentForPackage(packageName)
+        if (launchIntent == null) {
+            latestChatGptInsertionStatus = "FAILED_CHATGPT_LAUNCH_INTENT_NOT_FOUND"
+            return false
+        }
+        val diagnostic = ChatGptInsertionDiagnostic(this) { result ->
+            latestChatGptInsertionStatus = result
+            DiagnosticLogger.i(TAG, "ChatGPT insertion diagnostic result=" + result)
+            HookerNotifications.postOutcome(this, "ChatGPT insertion diagnostic", result)
+            LongToastNotifier.show(this, "Hooker insertion: " + result)
+            chatGptInsertionDiagnostic = null
+        }
+        chatGptInsertionDiagnostic = diagnostic
+        latestChatGptInsertionStatus = "LAUNCHING_CHATGPT_FOR_INSERTION_DIAGNOSTIC"
+        if (!diagnostic.start()) {
+            chatGptInsertionDiagnostic = null
+            latestChatGptInsertionStatus = "FAILED_DIAGNOSTIC_START"
+            return false
+        }
+        return try {
+            launchIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            startActivity(launchIntent)
+            DiagnosticLogger.i(TAG, "ChatGPT insertion-only diagnostic launch requested; Send and Stop are never activated")
+            true
+        } catch (error: Exception) {
+            diagnostic.cancel()
+            chatGptInsertionDiagnostic = null
+            latestChatGptInsertionStatus = "FAILED_CHATGPT_LAUNCH_EXCEPTION"
+            DiagnosticLogger.e(TAG, "ChatGPT insertion diagnostic launch failed: " + error.javaClass.simpleName)
+            false
+        }
+    }
+
     /**
      * Launch ChatGPT and invoke the read-only destination adapter with a fixed,
      * non-user dummy value. The adapter records only its length and performs no
@@ -529,6 +596,7 @@ class HookerAccessibilityService : AccessibilityService() {
         val engine = TransferEngine(this) { result ->
             latestTransferStatus = result
             DiagnosticLogger.i(TAG, "DeepSeek transfer result=" + result)
+            HookerNotifications.postOutcome(this, "DeepSeek test", result)
             LongToastNotifier.show(this, "Hooker: " + result)
             transferEngine = null
         }
@@ -635,10 +703,12 @@ class HookerAccessibilityService : AccessibilityService() {
                             chatGptDiscoveryTestArmed = false
                             latestChatGptDiscoveryStatus = result
                             DiagnosticLogger.i(TAG, "Isolated ChatGPT discovery result=$result")
+                            HookerNotifications.postOutcome(this, "ChatGPT discovery", result)
                             LongToastNotifier.show(this, "Hooker discovery: " + result)
                         } else {
                             latestCrossAppStatus = result
                             DiagnosticLogger.i(TAG, "Cross-app transfer result=$result")
+                            HookerNotifications.postOutcome(this, "Cross-app transfer", result)
                             LongToastNotifier.show(this, "Hooker: " + result)
                         }
                     }
@@ -697,6 +767,8 @@ class HookerAccessibilityService : AccessibilityService() {
         transferEngine?.cancel()
         chatGptDestinationAdapter?.cancel()
         chatGptDestinationAdapter = null
+        chatGptInsertionDiagnostic?.cancel()
+        chatGptInsertionDiagnostic = null
         pendingChatGPTPayload = null
         DiagnosticLogger.w(TAG, "Accessibility service interrupted; pending ChatGPT work cancelled")
     }
@@ -715,6 +787,8 @@ class HookerAccessibilityService : AccessibilityService() {
         transferEngine = null
         chatGptDestinationAdapter?.shutdown()
         chatGptDestinationAdapter = null
+        chatGptInsertionDiagnostic?.shutdown()
+        chatGptInsertionDiagnostic = null
         if (activeService === this) activeService = null
         super.onDestroy()
     }
