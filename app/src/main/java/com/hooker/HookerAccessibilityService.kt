@@ -146,7 +146,7 @@ class HookerAccessibilityService : AccessibilityService() {
     private var safetyGateWindowId = -1
     private var safetyGateWindowSince = 0L
     private var transferEngine: TransferEngine? = null
-    private var automationCoordinator: FiveHopAutomationCoordinator? = null
+    private var automationCoordinator: HookerAutomationLoop.Coordinator? = null
     private var chatGptDestinationAdapter: ChatGptDestinationAdapter? = null
     private var chatGptInsertionDiagnostic: ChatGptInsertionDiagnostic? = null
 
@@ -916,7 +916,7 @@ class HookerAccessibilityService : AccessibilityService() {
         val chatGptSource = ChatGptSourceAdapter(this)
         val chatGptDestination = ChatGptAdapter(this)
         val deepSeekDestination = DeepSeekDestinationAdapter(this)
-        val coordinator = FiveHopAutomationCoordinator(
+        val coordinator = HookerAutomationLoop.Coordinator(
             sources = listOf(
                 deepSeekSource,
                 chatGptSource,
