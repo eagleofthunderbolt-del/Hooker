@@ -181,7 +181,7 @@ internal class DeepSeekAdapter(
                 ExtractedMessage(
                     text = text,
                     sourceWindow = resolved.window,
-                    roleVerified = false
+                    roleEvidence = RoleEvidence.UNKNOWN
                 )
             )
         } finally {
