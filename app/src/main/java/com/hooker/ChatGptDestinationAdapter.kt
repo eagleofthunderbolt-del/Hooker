@@ -200,10 +200,8 @@ internal class ChatGptDestinationAdapter(
         }
         val composer = search.match
         if (composer == null) {
-            lastInsertionComposerFound = false
-            lastInsertionTextEqual = false
-            lastInsertionBoundsChanged = false
-            DiagnosticLogger.i(TAG, "Insertion poll: elapsedMs=$elapsed; composerFound=false; textEqual=false; boundsChanged=false")
+            // Keep the last positive observation for the expiry summary; this poll is separately logged as absent.
+            DiagnosticLogger.i(TAG, "Insertion poll: elapsedMs=$elapsed; composerFound=false; textEqual=false; boundsChanged=unknown")
             schedule()
             return
         }
