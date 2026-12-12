@@ -280,8 +280,20 @@ internal class ChatGptDestinationAdapter(
             finish("FAILED_SEND_UNAVAILABLE"); return
         }
         if (deadline()) return
+        if (SystemClock.uptimeMillis() - insertionStartUptime >= INSERTION_TIMEOUT) {
+            finish("FAILED_INSERTION_TIMEOUT")
+            return
+        }
         val path = Path().apply { moveTo(b.centerX().toFloat(), b.centerY().toFloat()) }
         val gesture = GestureDescription.Builder().addStroke(GestureDescription.StrokeDescription(path, 0L, 50L)).build()
+
+        // Final deadline check is adjacent to the irreversible dispatch. No further tree work occurs here.
+        if (deadline()) return
+        if (SystemClock.uptimeMillis() - insertionStartUptime >= INSERTION_TIMEOUT) {
+            finish("FAILED_INSERTION_TIMEOUT")
+            return
+        }
+        if (gestureAttempted) { finish("FAILED_DUPLICATE_SEND_GUARD"); return }
         gestureAttempted = true
         stage = Stage.GESTURE
         val accepted = service.dispatchGesture(gesture, object : AccessibilityService.GestureResultCallback() {
