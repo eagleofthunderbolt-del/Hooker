@@ -458,6 +458,7 @@ class HookerAccessibilityService : AccessibilityService() {
     }
 
     private fun armChatGptCaptureInternal(targetText: String): Boolean {
+        cancelDiagnosticScan("CHATGPT_CAPTURE_REARMED")
         val packageName = configuredChatGptPackage
         if (targetText.isBlank() || targetText.length > 256) {
             latestChatGptCaptureStatus = "FAILED_INVALID_PROBE_TARGET"
@@ -491,7 +492,15 @@ class HookerAccessibilityService : AccessibilityService() {
 
     private fun pollForChatGptCapture() {
         val mode = chatGptCaptureMode ?: return
-        if (captureScanInProgress) return
+        if (captureScanInProgress) {
+            if (!mainHandler.postDelayed(chatGptCapturePoll, 250L)) {
+                chatGptCaptureMode = null
+                latestChatGptCaptureStatus = "FAILED_POLL_SCHEDULING"
+                chatGptCaptureLastPollReason = "POLL_SCHEDULING_FAILED_WHILE_WORKER_ACTIVE"
+                DiagnosticLogger.e(TAG, "ChatGPT capture poll scheduling failed while diagnostic worker remained active")
+            }
+            return
+        }
         val packageName = configuredChatGptPackage
         if (packageName.isNullOrBlank()) {
             chatGptCaptureMode = null
