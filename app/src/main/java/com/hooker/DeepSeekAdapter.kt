@@ -33,7 +33,7 @@ internal class DeepSeekAdapter(
         }
     }
 
-    override fun isGenerationInProgress(): AdapterResult<Boolean> {
+    override fun observeGenerationState(): AdapterResult<GenerationObservation> {
         val resolved = when (val result = AccessibilityWindowResolver.resolve(service, packageName)) {
             is AdapterResult.Ready -> result.value
             is AdapterResult.Failed -> return result
@@ -44,26 +44,65 @@ internal class DeepSeekAdapter(
                 "stop", "stop generating", "stop generating response",
                 "stop response", "stop generation"
             )
-            return when (val found = AccessibilityTree.findAll(resolved.root) { node ->
+            val stopNodes = when (val found = AccessibilityTree.findAll(resolved.root) { node ->
                 node.isVisibleToUser && (
                     node.contentDescription?.toString()?.trim()?.lowercase() in stopLabels ||
                     node.text?.toString()?.trim()?.lowercase() in stopLabels
                 )
             }) {
-                is AdapterResult.Ready -> {
-                    val nodes = found.value
-                    try {
-                        when (nodes.size) {
-                            0 -> AdapterResult.Ready(false)
-                            1 -> AdapterResult.Ready(true)
-                            else -> AdapterResult.Unknown("SOURCE_STOP_CONTROL_AMBIGUOUS")
-                        }
-                    } finally {
-                        nodes.forEach { it.recycle() }
+                is AdapterResult.Ready -> found.value
+                is AdapterResult.Failed -> return found
+                is AdapterResult.Unknown -> return found
+            }
+
+            val idleNodes = when (val found = AccessibilityTree.findAll(resolved.root) { node ->
+                if (!node.isVisibleToUser) return@findAll false
+                val id = node.viewIdResourceName.orEmpty()
+                val description = node.contentDescription?.toString()?.trim()?.lowercase()
+                id == "$packageName:id/chat_send" ||
+                    id == "chat_send" ||
+                    description == "send" ||
+                    id == "$packageName:id/chat_switch_to_voice" ||
+                    id == "chat_switch_to_voice" ||
+                    description == "voice"
+            }) {
+                is AdapterResult.Ready -> found.value
+                is AdapterResult.Failed -> {
+                    stopNodes.forEach { it.recycle() }
+                    return found
+                }
+                is AdapterResult.Unknown -> {
+                    stopNodes.forEach { it.recycle() }
+                    return found
+                }
+            }
+
+            try {
+                // A node may satisfy both the resource-ID and label conventions;
+                // the predicate returns it only once. Multiple candidates remain
+                // ambiguous rather than being collapsed into a guess.
+                val stopCount = stopNodes.size
+                val sendCount = stopNodes.size.let { _ ->
+                    idleNodes.count { node ->
+                        val id = node.viewIdResourceName.orEmpty()
+                        val description = node.contentDescription?.toString()?.trim()?.lowercase()
+                        id == "$packageName:id/chat_send" || id == "chat_send" || description == "send"
                     }
                 }
-                is AdapterResult.Failed -> found
-                is AdapterResult.Unknown -> found
+                val microphoneCount = idleNodes.count { node ->
+                    val id = node.viewIdResourceName.orEmpty()
+                    val description = node.contentDescription?.toString()?.trim()?.lowercase()
+                    id == "$packageName:id/chat_switch_to_voice" ||
+                        id == "chat_switch_to_voice" || description == "voice"
+                }
+                return AdapterResult.Ready(
+                    GenerationStateObserver.classify(
+                        GenerationControlCounts(stopCount, sendCount, microphoneCount)
+                    )
+                )
+            } finally {
+                stopNodes.forEach { it.recycle() }
+                idleNodes.forEach { it.recycle() }
             }
         } finally {
             resolved.root.recycle()
