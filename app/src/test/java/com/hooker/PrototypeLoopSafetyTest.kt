@@ -129,7 +129,7 @@ class PrototypeLoopSafetyTest {
         assertFalse(evidence.isPositive)
     }
 
-    @Test fun geometricEvidenceNeverBecomesSemanticRoleVerification() {
+    @Test fun explicitlyAuthorizedGeometricEvidenceCanQualifyWithoutBecomingSemantic() {
         val window = AdapterWindow(
             packageName = "com.openai.chatgpt",
             windowId = 12,
@@ -142,6 +142,24 @@ class PrototypeLoopSafetyTest {
             text = "candidate",
             sourceWindow = window,
             roleEvidence = RoleEvidence.GEOMETRIC_EXPERIMENTAL
+        )
+        assertFalse(candidate.roleVerified)
+        assertTrue(candidate.eligibleForTransfer)
+    }
+
+    @Test fun unknownRoleEvidenceStillFailsClosed() {
+        val window = AdapterWindow(
+            packageName = "com.deepseek.chat",
+            windowId = 14,
+            left = 0,
+            top = 0,
+            right = 1200,
+            bottom = 900
+        )
+        val candidate = ExtractedMessage(
+            text = "candidate",
+            sourceWindow = window,
+            roleEvidence = RoleEvidence.UNKNOWN
         )
         assertFalse(candidate.roleVerified)
         assertFalse(candidate.eligibleForTransfer)
