@@ -21,7 +21,7 @@ internal object ContextLimitIndicatorScanner {
         val report: String
     )
 
-    fun scan(root: AccessibilityNodeInfo?): Result {
+    fun scan(root: AccessibilityNodeInfo?, windowBounds: Rect? = null): Result {
         if (root == null) {
             return Result(false, false, false, "CONTEXT_LIMIT_SCAN root=null")
         }
@@ -31,7 +31,7 @@ internal object ContextLimitIndicatorScanner {
         val state = booleanArrayOf(false) // focused visible editable node
         val budget = intArrayOf(MAX_NODES)
         val truncatedState = booleanArrayOf(false)
-        visit(root, 0, budget, found, metadata, state, truncatedState)
+        visit(root, 0, budget, found, metadata, state, truncatedState, windowBounds)
         val truncated = truncatedState[0]
 
         val report = buildString {
@@ -56,8 +56,10 @@ internal object ContextLimitIndicatorScanner {
         found: MutableSet<String>,
         metadata: MutableList<String>,
         state: BooleanArray,
-        truncatedState: BooleanArray
+        truncatedState: BooleanArray,
+        windowBounds: Rect?
     ) {
+        if (Thread.currentThread().isInterrupted) throw InterruptedException("context scan interrupted")
         if (depth > MAX_DEPTH) {
             truncatedState[0] = true
             return
@@ -71,6 +73,7 @@ internal object ContextLimitIndicatorScanner {
         val bounds = Rect()
         node.getBoundsInScreen(bounds)
         val hasBounds = bounds.width() > 0 && bounds.height() > 0
+        val insideWindow = windowBounds == null || Rect.intersects(windowBounds, bounds)
         val className = node.className?.toString().orEmpty()
         val editable = node.isEditable || className.endsWith("EditText")
 
@@ -80,13 +83,13 @@ internal object ContextLimitIndicatorScanner {
         // This scanner does not combine properties across ancestors and descendants.
         // A ViewFactoryHolder-style wrapper is one possible hierarchy shape, not proof
         // that ChatGPT intercepts or suppresses focus.
-        if (editable && node.isVisibleToUser && node.isFocused && hasBounds) {
+        if (editable && node.isVisibleToUser && node.isFocused && hasBounds && insideWindow) {
             state[0] = true
         }
 
         // Only visible, on-screen nodes can qualify as a banner. This avoids matching
         // stale/off-screen conversation history that happens to mention the same phrase.
-        if (node.isVisibleToUser && hasBounds) {
+        if (node.isVisibleToUser && hasBounds && insideWindow) {
             val text = node.text?.toString()
             if (!text.isNullOrBlank()) {
                 val normalized = text.lowercase(Locale.ROOT)
@@ -105,13 +108,14 @@ internal object ContextLimitIndicatorScanner {
         }
 
         for (index in 0 until node.childCount) {
+            if (Thread.currentThread().isInterrupted) throw InterruptedException("context scan interrupted")
             if (budget[0] <= 0) {
                 truncatedState[0] = true
                 return
             }
             val child = node.getChild(index) ?: continue
             try {
-                visit(child, depth + 1, budget, found, metadata, state, truncatedState)
+                visit(child, depth + 1, budget, found, metadata, state, truncatedState, windowBounds)
             } finally {
                 child.recycle()
             }
