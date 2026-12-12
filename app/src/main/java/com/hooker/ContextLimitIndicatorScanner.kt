@@ -74,6 +74,12 @@ internal object ContextLimitIndicatorScanner {
         val className = node.className?.toString().orEmpty()
         val editable = node.isEditable || className.endsWith("EditText")
 
+        // This intentionally requires editability, visibility, focus, and non-empty
+        // bounds on the same accessibility node. Some Compose hierarchies may expose
+        // editable semantics on one node and focus on a wrapper or host node instead.
+        // This scanner does not combine properties across ancestors and descendants.
+        // A ViewFactoryHolder-style wrapper is one possible hierarchy shape, not proof
+        // that ChatGPT intercepts or suppresses focus.
         if (editable && node.isVisibleToUser && node.isFocused && hasBounds) {
             state[0] = true
         }
