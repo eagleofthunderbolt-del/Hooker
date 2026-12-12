@@ -4,7 +4,6 @@ import android.accessibilityservice.AccessibilityService
 import android.content.Intent
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
-import android.widget.Toast
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
@@ -367,7 +366,7 @@ class HookerAccessibilityService : AccessibilityService() {
         mainHandler.removeCallbacks(safetyGatePoll)
         latestChatGptSafetyGateStatus = result
         DiagnosticLogger.i(TAG, "ChatGPT safety-gate result=" + result)
-        Toast.makeText(this, "Hooker safety gate: " + result, Toast.LENGTH_LONG).show()
+        LongToastNotifier.show(this, "Hooker safety gate: " + result)
     }
 
     private fun armChatGptCaptureInternal(lastMessageOnly: Boolean): Boolean {
@@ -417,7 +416,7 @@ class HookerAccessibilityService : AccessibilityService() {
                     "; LAST_CHATGPT_SCAN_REASON=" + chatGptCaptureLastChatGptScanReason +
                     "; pollCount=" + chatGptCapturePollCount
             )
-            Toast.makeText(this, "Hooker: ChatGPT capture timed out", Toast.LENGTH_LONG).show()
+            LongToastNotifier.show(this, "Hooker: ChatGPT capture timed out")
             return
         }
 
@@ -496,7 +495,7 @@ class HookerAccessibilityService : AccessibilityService() {
                         "; scanTruncated=" + (contextScan?.truncated == true) +
                         "; chars=" + dump.length
                 )
-                Toast.makeText(this, "Hooker: ChatGPT diagnostic captured", Toast.LENGTH_LONG).show()
+                LongToastNotifier.show(this, "Hooker: ChatGPT diagnostic captured")
                 return
             } finally {
                 capturedRoot.recycle()
@@ -530,7 +529,7 @@ class HookerAccessibilityService : AccessibilityService() {
         val engine = TransferEngine(this) { result ->
             latestTransferStatus = result
             DiagnosticLogger.i(TAG, "DeepSeek transfer result=" + result)
-            Toast.makeText(this, "Hooker: " + result, Toast.LENGTH_LONG).show()
+            LongToastNotifier.show(this, "Hooker: " + result)
             transferEngine = null
         }
         transferEngine = engine
@@ -636,11 +635,11 @@ class HookerAccessibilityService : AccessibilityService() {
                             chatGptDiscoveryTestArmed = false
                             latestChatGptDiscoveryStatus = result
                             DiagnosticLogger.i(TAG, "Isolated ChatGPT discovery result=$result")
-                            Toast.makeText(this, "Hooker discovery: " + result, Toast.LENGTH_LONG).show()
+                            LongToastNotifier.show(this, "Hooker discovery: " + result)
                         } else {
                             latestCrossAppStatus = result
                             DiagnosticLogger.i(TAG, "Cross-app transfer result=$result")
-                            Toast.makeText(this, "Hooker: " + result, Toast.LENGTH_LONG).show()
+                            LongToastNotifier.show(this, "Hooker: " + result)
                         }
                     }
                     chatGptDestinationAdapter = adapter
