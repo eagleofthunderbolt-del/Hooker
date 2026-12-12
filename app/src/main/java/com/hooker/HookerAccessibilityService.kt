@@ -777,25 +777,36 @@ class HookerAccessibilityService : AccessibilityService() {
         val missingEditable = !contextScan.hasFocusedVisibleEditable
         val missingIndicator = !contextScan.hasIndicator
         if (missingEditable || missingIndicator) {
-            val failure = when {
-                contextScan.truncated -> "CONTEXT_SCAN_INCOMPLETE"
-                missingEditable && missingIndicator -> "NO_FOCUSED_EDITABLE_AND_NO_CONTEXT_INDICATOR"
-                missingEditable -> "NO_FOCUSED_VISIBLE_EDITABLE"
-                else -> "NO_CONTEXT_LIMIT_INDICATOR"
-            }
-            DiagnosticLogger.w(
+            DiagnosticLogger.i(
                 TAG,
-                "Context-limit gate detail; hasFocusedVisibleEditable=" +
+                "Context-limit gate partial evidence; hasFocusedVisibleEditable=" +
                     contextScan.hasFocusedVisibleEditable +
                     "; hasIndicator=" + contextScan.hasIndicator +
                     "; missingFocusedEditable=" + missingEditable +
                     "; missingIndicator=" + missingIndicator +
+                    "; scanTruncated=" + contextScan.truncated
+            )
+        }
+        // Preserve the established OR gate: either a focused visible editable
+        // composer or a known visible context-limit indicator is sufficient.
+        if (missingEditable && missingIndicator) {
+            val failure = if (contextScan.truncated) {
+                "CONTEXT_SCAN_INCOMPLETE_NO_POSITIVE_GATE"
+            } else {
+                "NO_FOCUSED_EDITABLE_AND_NO_CONTEXT_INDICATOR"
+            }
+            DiagnosticLogger.w(
+                TAG,
+                "Context-limit gate not ready; hasFocusedVisibleEditable=false" +
+                    "; hasIndicator=false" +
+                    "; missingFocusedEditable=true" +
+                    "; missingIndicator=true" +
                     "; scanTruncated=" + contextScan.truncated +
                     "; failure=" + failure
             )
             return ChatGptTreeInspection(
                 ready = false,
-                contextLimitDetected = contextScan.hasIndicator,
+                contextLimitDetected = false,
                 scanTruncated = contextScan.truncated,
                 dump = null,
                 contextReport = contextScan.report,
