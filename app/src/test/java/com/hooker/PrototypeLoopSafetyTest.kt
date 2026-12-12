@@ -25,8 +25,8 @@ class PrototypeLoopSafetyTest {
 
     @Test fun generationMustBeObservedBeforeAbsenceCanMeanComplete() {
         val gate = GenerationCompletionGate(requiredAbsentPolls = 3)
-        assertEquals(GenerationCompletionGate.State.WAITING_FOR_GENERATION, gate.observe(false))
-        assertEquals(GenerationCompletionGate.State.GENERATING, gate.observe(true))
+        assertEquals(GenerationCompletionGate.State.WAITING_FOR_GENERATION, gate.observe(GenerationObservation.IDLE_CONFIRMED))
+        assertEquals(GenerationCompletionGate.State.GENERATING, gate.observe(GenerationObservation.GENERATING_CONFIRMED))
         assertEquals(GenerationCompletionGate.State.SETTLING, gate.observe(false))
         assertEquals(GenerationCompletionGate.State.SETTLING, gate.observe(false))
         assertEquals(GenerationCompletionGate.State.COMPLETE, gate.observe(false))
@@ -39,6 +39,50 @@ class PrototypeLoopSafetyTest {
         assertEquals(GenerationCompletionGate.State.GENERATING, gate.observe(true))
         assertEquals(GenerationCompletionGate.State.SETTLING, gate.observe(false))
         assertEquals(GenerationCompletionGate.State.COMPLETE, gate.observe(false))
+    }
+
+
+    @Test fun unknownControlSnapshotNeverCountsAsIdle() {
+        val gate = GenerationCompletionGate(requiredIdlePolls = 2)
+        assertEquals(
+            GenerationCompletionGate.State.WAITING_FOR_GENERATION,
+            gate.observe(GenerationObservation.UNKNOWN)
+        )
+        assertEquals(
+            GenerationCompletionGate.State.GENERATING,
+            gate.observe(GenerationObservation.GENERATING_CONFIRMED)
+        )
+        assertEquals(
+            GenerationCompletionGate.State.GENERATING,
+            gate.observe(GenerationObservation.UNKNOWN)
+        )
+        assertEquals(
+            GenerationCompletionGate.State.SETTLING,
+            gate.observe(GenerationObservation.IDLE_CONFIRMED)
+        )
+        assertEquals(
+            GenerationCompletionGate.State.COMPLETE,
+            gate.observe(GenerationObservation.IDLE_CONFIRMED)
+        )
+    }
+
+    @Test fun conflictingOrMissingControlsAreUnknown() {
+        assertEquals(
+            GenerationObservation.UNKNOWN,
+            GenerationStateObserver.classify(GenerationControlCounts(0, 0, 0))
+        )
+        assertEquals(
+            GenerationObservation.UNKNOWN,
+            GenerationStateObserver.classify(GenerationControlCounts(1, 1, 0))
+        )
+        assertEquals(
+            GenerationObservation.GENERATING_CONFIRMED,
+            GenerationStateObserver.classify(GenerationControlCounts(1, 0, 0))
+        )
+        assertEquals(
+            GenerationObservation.IDLE_CONFIRMED,
+            GenerationStateObserver.classify(GenerationControlCounts(0, 1, 0))
+        )
     }
 
     @Test fun cancellationDoesNotInterruptAnActiveMutation() {
