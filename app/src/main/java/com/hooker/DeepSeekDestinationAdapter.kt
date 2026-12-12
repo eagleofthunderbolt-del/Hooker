@@ -245,13 +245,17 @@ internal class DeepSeekDestinationAdapter(
                     is AdapterResult.Failed -> return result
                     is AdapterResult.Unknown -> return result
                 }
-                val appeared = visible.exactPayloadCount > expected.baselineExactPayloadCount &&
+                val exactPayloadVisible =
+                    visible.exactPayloadCount > expected.baselineExactPayloadCount &&
                     visible.textViewCount > expected.baselineTextViewCount
 
+                // This helper scans the visible window, not a validated message
+                // item. Preserve the observation as diagnostic evidence only.
                 return AdapterResult.Ready(
                     UiAcceptanceEvidence(
                         composerEmpty = true,
-                        newOutgoingMessageObserved = appeared
+                        newOutgoingMessageObserved = false,
+                        exactPayloadVisible = exactPayloadVisible
                     )
                 )
             } finally {
