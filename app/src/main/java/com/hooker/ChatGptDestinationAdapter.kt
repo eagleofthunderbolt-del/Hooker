@@ -22,8 +22,9 @@ internal class ChatGptDestinationAdapter(
         private const val DEADLINE_MS = 15_000L
         private const val STABLE_WINDOW_MS = 1_000L
         private const val BATCH_SIZE = 64
-        private const val MAX_DISCOVERED_NODES = 2_048
+        private const val MAX_DISCOVERED_NODES = 256
         private const val MAX_DEPTH = 60
+        private const val PRUNE_ABOVE_WINDOW_FRACTION = 0.75f
         private const val MIN_COMPOSER_TOP_FRACTION = 0.60f
         private const val SEND_LABEL = "Send Message"
     }
@@ -48,6 +49,9 @@ internal class ChatGptDestinationAdapter(
     private var activeWindowId = -1
     private var activeWindowBounds: Rect? = null
     private var discoveredNodes = 0
+    private var prunedNodes = 0
+    private var maxDepthReached = 0
+    private var scanStartedAt = 0L
     private var composerCount = 0
     private var sendLabelCount = 0
     private var traversalIncomplete = false
@@ -140,6 +144,9 @@ internal class ChatGptDestinationAdapter(
                     activeWindowBounds = Rect(currentBounds)
                     queue.addLast(Entry(AccessibilityNodeInfo.obtain(root), 0))
                     discoveredNodes = 1
+                    prunedNodes = 0
+                    maxDepthReached = 0
+                    scanStartedAt = SystemClock.uptimeMillis()
                     stage = Stage.SCANNING
                     schedule(0L)
                     return
@@ -196,6 +203,7 @@ internal class ChatGptDestinationAdapter(
                     finish("FAILED_DISCOVERY_DEPTH_LIMIT")
                     return
                 }
+                if (entry.depth > maxDepthReached) maxDepthReached = entry.depth
 
                 inspectNode(node, window)
                 if (composerCount > 1 || sendLabelCount > 1) {
@@ -204,15 +212,8 @@ internal class ChatGptDestinationAdapter(
                 }
 
                 val childCount = node.childCount
+                val pruneBoundary = window.top + window.height() * PRUNE_ABOVE_WINDOW_FRACTION
                 for (index in 0 until childCount) {
-                    if (discoveredNodes >= MAX_DISCOVERED_NODES) {
-                        traversalIncomplete = true
-                        finish("FAILED_DISCOVERY_NODE_BUDGET")
-                        return
-                    }
-
-                    // Count before acquisition/enqueue, including null or throwing children.
-                    discoveredNodes++
                     val child = try {
                         node.getChild(index)
                     } catch (_: Exception) {
@@ -223,7 +224,29 @@ internal class ChatGptDestinationAdapter(
                         finish("FAILED_DISCOVERY_CHILD_UNAVAILABLE")
                         return
                     }
-                    queue.addLast(Entry(child, entry.depth + 1))
+
+                    var enqueued = false
+                    try {
+                        val childBounds = Rect().also(child::getBoundsInScreen)
+                        // Bounds are screen coordinates. Prune only nodes fully above
+                        // the lower-quarter search region; empty bounds remain eligible.
+                        if (!childBounds.isEmpty && childBounds.bottom < pruneBoundary) {
+                            prunedNodes++
+                            continue
+                        }
+
+                        if (discoveredNodes >= MAX_DISCOVERED_NODES) {
+                            traversalIncomplete = true
+                            finish("FAILED_DISCOVERY_NODE_BUDGET")
+                            return
+                        }
+
+                        discoveredNodes++
+                        queue.addLast(Entry(child, entry.depth + 1))
+                        enqueued = true
+                    } finally {
+                        if (!enqueued) child.recycle()
+                    }
                 }
             } catch (_: Exception) {
                 traversalIncomplete = true
@@ -339,7 +362,14 @@ internal class ChatGptDestinationAdapter(
         composerMatch = null
         sendMatch?.node?.recycle()
         sendMatch = null
-        DiagnosticLogger.i(TAG, "ChatGPT read-only discovery finished result=$result")
+        val scanDurationMs = if (scanStartedAt == 0L) 0L
+            else SystemClock.uptimeMillis() - scanStartedAt
+        DiagnosticLogger.i(
+            TAG,
+            "ChatGPT read-only discovery finished result=$result; visitedNodes=$discoveredNodes; " +
+                "prunedNodes=$prunedNodes; maxDepthReached=$maxDepthReached; " +
+                "scanDurationMs=$scanDurationMs; traversalIncomplete=$traversalIncomplete"
+        )
         onFinished(result)
     }
 
