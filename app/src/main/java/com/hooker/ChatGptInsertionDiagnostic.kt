@@ -144,7 +144,7 @@ internal class ChatGptInsertionDiagnostic(
                 finish(if (scan.composerCount > 1) "FAILED_COMPOSER_AMBIGUOUS" else "FAILED_COMPOSER_NOT_FOUND")
                 return
             }
-            if (scan.composer.text?.toString().orEmpty().isNotEmpty()) {
+            if (scan.composer.text?.toString() != "") {
                 finish("FAILED_DIRTY_COMPOSER")
                 return
             }
