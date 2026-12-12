@@ -458,19 +458,19 @@ class HookerAccessibilityService : AccessibilityService() {
     }
 
     private fun armChatGptCaptureInternal(targetText: String): Boolean {
-        cancelDiagnosticScan("CHATGPT_CAPTURE_REARMED")
         val packageName = configuredChatGptPackage
         if (targetText.isBlank() || targetText.length > 256) {
             latestChatGptCaptureStatus = "FAILED_INVALID_PROBE_TARGET"
             DiagnosticLogger.w(TAG, "ChatGPT diagnostic not armed: probe target must contain 1..256 characters")
             return false
         }
-        if (packageName.isNullOrBlank() || packageName !in targetPackages) {
+        if (packageName.isNullOrBlank() || packageName !in targetPackages || packageName == "com.hooker") {
             latestChatGptCaptureStatus = "FAILED_CHATGPT_PACKAGE_NOT_DETECTED"
-            DiagnosticLogger.w(TAG, "ChatGPT diagnostic not armed: launcher package was not identified")
+            DiagnosticLogger.w(TAG, "ChatGPT diagnostic not armed: valid external ChatGPT package was not identified")
             return false
         }
 
+        cancelDiagnosticScan("CHATGPT_CAPTURE_REARMED")
         mainHandler.removeCallbacks(chatGptCapturePoll)
         latestDump = null
         chatGptCaptureTargetText = targetText
@@ -479,8 +479,8 @@ class HookerAccessibilityService : AccessibilityService() {
         chatGptCapturePollCount = 0
         chatGptCaptureLastPollReason = "NO_POLL_OBSERVATION"
         chatGptCaptureLastChatGptScanReason = "NO_CHATGPT_ROOT_OBSERVED"
-        latestChatGptCaptureStatus = "ARMED_WAITING_FOR_COMPOSER_OR_CONTEXT_INDICATOR"
-        DiagnosticLogger.i(TAG, "ChatGPT diagnostic armed for package=" + packageName + "; polling every 500ms for up to 60s")
+        latestChatGptCaptureStatus = "ARMED_WAITING_FOR_VISIBLE_CHATGPT_WINDOW"
+        DiagnosticLogger.i(TAG, "Read-only ChatGPT capture armed for visible window package=" + packageName + "; polling every 500ms for up to 60s; composer focus is not required")
         if (!mainHandler.post(chatGptCapturePoll)) {
             chatGptCaptureMode = null
             latestChatGptCaptureStatus = "FAILED_POLL_SCHEDULING"
