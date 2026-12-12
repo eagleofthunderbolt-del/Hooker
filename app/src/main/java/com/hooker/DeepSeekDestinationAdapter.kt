@@ -214,7 +214,7 @@ internal class DeepSeekDestinationAdapter(
         if (!attempt.sendActionCompleted || attempt.destinationWindow.packageName != packageName) {
             return AdapterResult.Failed("INVALID_DEEPSEEK_SUBMISSION_ATTEMPT")
         }
-        val expected = expectedEvidence[attempt.runId]
+        val expected = expectedEvidence.remove(attempt.runId)
             ?: return AdapterResult.Unknown("DEEPSEEK_EXPECTED_EVIDENCE_MISSING")
 
         val resolved = when (
@@ -258,7 +258,6 @@ internal class DeepSeekDestinationAdapter(
                 controls.recycle()
             }
         } finally {
-            expectedEvidence.remove(attempt.runId)
             resolved.root.recycle()
         }
     }
