@@ -51,47 +51,6 @@ internal class GracefulCancellationToken {
         get() = synchronized(lock) { uiMutationInProgress }
 }
 
-/**
- * Requires positive evidence that generation began (Stop control observed),
- * followed by several consecutive polls in which it is absent.
- *
- * Absence before the Stop control was ever seen is NOT treated as completion.
- */
-internal class GenerationCompletionGate(
-    private val requiredAbsentPolls: Int = 3
-) {
-    init {
-        require(requiredAbsentPolls >= 1)
-    }
-
-    private var sawGenerating = false
-    private var absentPolls = 0
-
-    enum class State { WAITING_FOR_GENERATION, GENERATING, SETTLING, COMPLETE }
-
-    fun observe(stopControlVisible: Boolean): State {
-        if (stopControlVisible) {
-            sawGenerating = true
-            absentPolls = 0
-            return State.GENERATING
-        }
-
-        if (!sawGenerating) return State.WAITING_FOR_GENERATION
-
-        absentPolls++
-        return if (absentPolls >= requiredAbsentPolls) {
-            State.COMPLETE
-        } else {
-            State.SETTLING
-        }
-    }
-
-    fun reset() {
-        sawGenerating = false
-        absentPolls = 0
-    }
-}
-
 /** A baseline stores only count and fingerprints, never message payloads. */
 internal data class MessageBaseline(
     val directMessageCount: Int,
