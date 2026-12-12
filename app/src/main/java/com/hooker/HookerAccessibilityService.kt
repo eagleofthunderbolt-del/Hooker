@@ -8,6 +8,9 @@ import android.graphics.Rect
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
+import java.util.concurrent.ExecutorService
+import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicInteger
 
 /** Accessibility bridge for diagnostics and the explicitly user-triggered transfers. */
 class HookerAccessibilityService : AccessibilityService() {
@@ -55,8 +58,8 @@ class HookerAccessibilityService : AccessibilityService() {
             configuredChatGptPackage = chatGptPackage
         }
 
-        fun armChatGptTreeDump(): Boolean =
-            activeService?.armChatGptCaptureInternal() ?: false
+        fun armChatGptTreeDump(targetText: String = "test123"): Boolean =
+            activeService?.armChatGptCaptureInternal(targetText) ?: false
 
         fun armChatGptSafetyGateTest(): Boolean =
             activeService?.armChatGptSafetyGateTestInternal() ?: false
@@ -106,6 +109,13 @@ class HookerAccessibilityService : AccessibilityService() {
     private var chatGptCapturePollCount = 0
     private var chatGptCaptureLastPollReason = "NO_POLL_OBSERVATION"
     private var chatGptCaptureLastChatGptScanReason = "NO_CHATGPT_ROOT_OBSERVED"
+    private var chatGptCaptureTargetText = "test123"
+    private val diagnosticExecutor: ExecutorService = Executors.newSingleThreadExecutor { runnable ->
+        Thread(runnable, "Hooker-ReadOnly-Diagnostics").apply { isDaemon = true }
+    }
+    private val diagnosticGeneration = AtomicInteger(0)
+    @Volatile private var captureScanInProgress = false
+    private var activeDiagnosticGeneration = -1
     @Volatile private var safetyGateTestArmed = false
     @Volatile private var chatGptDiscoveryTestArmed = false
     private var safetyGateTestDeadline = 0L
@@ -117,6 +127,17 @@ class HookerAccessibilityService : AccessibilityService() {
     private var chatGptInsertionDiagnostic: ChatGptInsertionDiagnostic? = null
 
     private enum class ChatGptCaptureMode { TREE }
+
+    private data class ChatGptTreeInspection(
+        val ready: Boolean,
+        val contextLimitDetected: Boolean,
+        val scanTruncated: Boolean,
+        val dump: String?,
+        val contextReport: String,
+        val probeReport: String?,
+        val probeStatus: String?,
+        val failureReason: String
+    )
 
     private val chatGptCapturePoll = object : Runnable {
         override fun run() {
@@ -435,8 +456,13 @@ class HookerAccessibilityService : AccessibilityService() {
         LongToastNotifier.show(this, "Hooker safety gate: " + result)
     }
 
-    private fun armChatGptCaptureInternal(): Boolean {
+    private fun armChatGptCaptureInternal(targetText: String): Boolean {
         val packageName = configuredChatGptPackage
+        if (targetText.isBlank() || targetText.length > 256) {
+            latestChatGptCaptureStatus = "FAILED_INVALID_PROBE_TARGET"
+            DiagnosticLogger.w(TAG, "ChatGPT diagnostic not armed: probe target must contain 1..256 characters")
+            return false
+        }
         if (packageName.isNullOrBlank() || packageName !in targetPackages) {
             latestChatGptCaptureStatus = "FAILED_CHATGPT_PACKAGE_NOT_DETECTED"
             DiagnosticLogger.w(TAG, "ChatGPT diagnostic not armed: launcher package was not identified")
@@ -445,6 +471,7 @@ class HookerAccessibilityService : AccessibilityService() {
 
         mainHandler.removeCallbacks(chatGptCapturePoll)
         latestDump = null
+        chatGptCaptureTargetText = targetText
         chatGptCaptureMode = ChatGptCaptureMode.TREE
         chatGptCaptureDeadline = SystemClock.elapsedRealtime() + 60_000L
         chatGptCapturePollCount = 0
@@ -463,6 +490,7 @@ class HookerAccessibilityService : AccessibilityService() {
 
     private fun pollForChatGptCapture() {
         val mode = chatGptCaptureMode ?: return
+        if (captureScanInProgress) return
         val packageName = configuredChatGptPackage
         if (packageName.isNullOrBlank()) {
             chatGptCaptureMode = null
@@ -487,115 +515,62 @@ class HookerAccessibilityService : AccessibilityService() {
             return
         }
 
-        var capturedRoot: AccessibilityNodeInfo? = null
-        var capturedWindowBounds: Rect? = null
-        var scanResult: ContextLimitIndicatorScanner.Result? = null
-        var activePackage = "<null>"
-        var pollReason = "TARGET_WINDOW_UNAVAILABLE"
-        // Do not use rootInActiveWindow: Hooker may own the active window while
-        // ChatGPT remains visible in another split-screen application window.
-        val targetWindow = ChatGptWindowResolver.resolve(this, packageName)
-        val root = targetWindow.root
+        val resolution = ChatGptWindowResolver.resolve(this, packageName)
+        val root = resolution.root
         try {
-            if (root != null) {
-                activePackage = root.packageName?.toString() ?: "<null-package>"
-                if (activePackage != packageName || root.windowId != targetWindow.windowId) {
-                    pollReason = "TARGET_WINDOW_ROOT_MISMATCH"
-                } else {
-                    scanResult = ContextLimitIndicatorScanner.scan(root)
-                    val result = scanResult
-                    chatGptCaptureLastChatGptScanReason = when {
-                        result?.hasFocusedVisibleEditable == true -> "FOCUSED_VISIBLE_EDITABLE_FOUND"
-                        result?.hasIndicator == true -> "CONTEXT_INDICATOR_FOUND"
-                        result?.truncated == true -> "SCAN_TRUNCATED_NO_MATCH"
-                        else -> "NO_FOCUSED_EDITABLE_OR_CONTEXT_INDICATOR"
-                    }
-                    pollReason = chatGptCaptureLastChatGptScanReason
-                    // Capture within ChatGPT's own window and retain its actual bounds.
-                    if (result?.hasFocusedVisibleEditable == true || result?.hasIndicator == true) {
-                        capturedRoot = AccessibilityNodeInfo.obtain(root)
-                        capturedWindowBounds = Rect(targetWindow.bounds!!)
-                        pollReason = "CAPTURE_READY"
-                    }
-                }
-            } else {
-                pollReason = targetWindow.status
+            if (root == null) {
+                chatGptCaptureLastPollReason = resolution.status
+                chatGptCapturePollCount++
+                DiagnosticLogger.i(
+                    TAG,
+                    "ChatGPT capture poll=" + chatGptCapturePollCount +
+                        "; TIMEOUT_REASON=" + resolution.status +
+                        "; targetPackage=" + packageName
+                )
+                scheduleNextChatGptCapturePoll()
+                return
             }
+
+            val rootPackage = root.packageName?.toString()
+            if (rootPackage != packageName || root.windowId != resolution.windowId) {
+                chatGptCaptureLastPollReason = "TARGET_WINDOW_ROOT_MISMATCH"
+                chatGptCapturePollCount++
+                DiagnosticLogger.w(
+                    TAG,
+                    "ChatGPT capture root mismatch; targetPackage=" + packageName +
+                        "; rootPackage=" + (rootPackage ?: "<null>") +
+                        "; rootWindowId=" + root.windowId +
+                        "; resolvedWindowId=" + resolution.windowId
+                )
+                scheduleNextChatGptCapturePoll()
+                return
+            }
+
+            val bounds = resolution.bounds
+            if (bounds == null || bounds.isEmpty) {
+                chatGptCaptureLastPollReason = "TARGET_WINDOW_BOUNDS_UNAVAILABLE"
+                chatGptCapturePollCount++
+                DiagnosticLogger.w(TAG, "ChatGPT capture deferred; resolved target window has no usable bounds")
+                scheduleNextChatGptCapturePoll()
+                return
+            }
+
+            DiagnosticLogger.i(
+                TAG,
+                "ChatGPT target accepted; rootPackage=" + rootPackage +
+                    "; windowId=" + root.windowId +
+                    "; rootVisibleToUser=" + root.isVisibleToUser +
+                    "; windowBounds=[" + bounds.left + "," + bounds.top + "," +
+                    bounds.right + "," + bounds.bottom + "]"
+            )
+            scheduleChatGptCaptureScan(root, Rect(bounds), packageName, mode, chatGptCaptureTargetText)
         } finally {
             root?.recycle()
         }
+    }
 
-        if (capturedRoot != null) {
-            chatGptCaptureLastPollReason = "CAPTURE_READY"
-            DiagnosticLogger.i(
-                TAG,
-                "ChatGPT capture poll ready; pollCount=" + chatGptCapturePollCount +
-                    "; TIMEOUT_REASON=CAPTURE_READY" +
-                    "; LAST_CHATGPT_SCAN_REASON=" + chatGptCaptureLastChatGptScanReason +
-                    "; activePackage=" + activePackage
-            )
-            try {
-                val contextScan = scanResult
-                val contextLimitDetected = contextScan?.hasIndicator == true
-                // This capture is structural-only. Raw node text is never collected.
-                val dump = AccessibilityTreeDumper.dump(
-                    packageName,
-                    capturedRoot,
-                    applyFilter = false
-                )
-                // Read-only observability probe: compare only against the user-provided
-                // harmless target. Raw conversation text is never logged or appended.
-                val probeBounds = capturedWindowBounds
-                val textProbe = if (probeBounds == null) {
-                    ChatGptTextObservabilityProbe.Result(
-                        "FAILED_WINDOW_BOUNDS", 0, 0, 0, 0, "WINDOW_BOUNDS_UNAVAILABLE"
-                    )
-                } else {
-                    ChatGptTextObservabilityProbe.evaluate(capturedRoot, "test123", probeBounds)
-                }
-                val probeReport = textProbe.toReport()
-                DiagnosticLogger.i(
-                    TAG,
-                    "ChatGPT read-only text probe result=" + textProbe.status +
-                        "; scrollableCount=" + textProbe.scrollableCount +
-                        "; composerCount=" + textProbe.composerCount +
-                        "; matchedTextViews=" + textProbe.matchedTextViews +
-                        "; visitedNodes=" + textProbe.visitedNodes +
-                        "; incompleteReason=" + textProbe.incompleteReason
-                )
-                val contextReport = contextScan?.report ?: "CONTEXT_LIMIT_SCAN unavailable"
-                latestDump = dump + "\n\n" + contextReport + "\n\n" + probeReport
-                latestChatGptCaptureStatus = when {
-                    contextLimitDetected -> "CAPTURED_CONTEXT_LIMIT_INDICATOR"
-                    contextScan?.truncated == true -> "CAPTURED_SCAN_TRUNCATED"
-                    else -> "CAPTURED"
-                }
-                chatGptCaptureMode = null
-                DiagnosticLogger.i(
-                    TAG,
-                    "ChatGPT diagnostic captured; mode=" + mode +
-                        "; contextLimit=" + contextLimitDetected +
-                        "; scanTruncated=" + (contextScan?.truncated == true) +
-                        "; chars=" + dump.length
-                )
-                HookerNotifications.postOutcome(this, "ChatGPT capture", latestChatGptCaptureStatus ?: "CAPTURED")
-                LongToastNotifier.show(this, "Hooker: ChatGPT diagnostic captured")
-                return
-            } finally {
-                capturedRoot.recycle()
-            }
-        }
-
-        chatGptCapturePollCount++
-        chatGptCaptureLastPollReason = pollReason
-        DiagnosticLogger.i(
-            TAG,
-            "ChatGPT capture poll=" + chatGptCapturePollCount +
-                " TIMEOUT_REASON=" + pollReason +
-                " activePackage=" + activePackage +
-                " scanTruncated=" + (scanResult?.truncated ?: false)
-        )
-
+    private fun scheduleNextChatGptCapturePoll() {
+        if (chatGptCaptureMode == null || captureScanInProgress) return
         if (!mainHandler.postDelayed(chatGptCapturePoll, 500L)) {
             chatGptCaptureMode = null
             latestChatGptCaptureStatus = "FAILED_POLL_SCHEDULING"
@@ -603,6 +578,248 @@ class HookerAccessibilityService : AccessibilityService() {
             DiagnosticLogger.e(TAG, "ChatGPT capture poll scheduling failed; TIMEOUT_REASON=POLL_SCHEDULING_FAILED")
             HookerNotifications.postOutcome(this, "ChatGPT capture", "FAILED_POLL_SCHEDULING")
         }
+    }
+
+    private fun scheduleChatGptCaptureScan(
+        root: AccessibilityNodeInfo,
+        windowBounds: Rect,
+        packageName: String,
+        mode: ChatGptCaptureMode,
+        targetText: String
+    ) {
+        if (captureScanInProgress) {
+            DiagnosticLogger.w(TAG, "ChatGPT diagnostic scan request ignored; captureScanInProgress=true")
+            return
+        }
+
+        val generation = diagnosticGeneration.incrementAndGet()
+        val ownedRoot = AccessibilityNodeInfo.obtain(root)
+        val ownedBounds = Rect(windowBounds)
+        captureScanInProgress = true
+        activeDiagnosticGeneration = generation
+        DiagnosticLogger.i(
+            TAG,
+            "ChatGPT diagnostic worker queued; generation=" + generation +
+                "; thread=" + Thread.currentThread().name +
+                "; windowBounds=[" + ownedBounds.left + "," + ownedBounds.top + "," +
+                ownedBounds.right + "," + ownedBounds.bottom + "]" +
+                "; targetChars=" + targetText.length
+        )
+
+        try {
+            diagnosticExecutor.execute {
+                val inspection = try {
+                    inspectChatGptTree(ownedRoot, ownedBounds, targetText)
+                } catch (error: Exception) {
+                    val failure = if (error is InterruptedException) {
+                        "WORKER_INTERRUPTED"
+                    } else {
+                        "INSPECT_EXCEPTION:" + error.javaClass.name
+                    }
+                    DiagnosticLogger.e(
+                        TAG,
+                        "ChatGPT diagnostic worker exception; thread=" +
+                            Thread.currentThread().name + "; failure=" + failure
+                    )
+                    ChatGptTreeInspection(
+                        ready = false,
+                        contextLimitDetected = false,
+                        scanTruncated = true,
+                        dump = null,
+                        contextReport = "CONTEXT_LIMIT_SCAN failure=" + failure,
+                        probeReport = null,
+                        probeStatus = null,
+                        failureReason = failure
+                    )
+                } finally {
+                    ownedRoot.recycle()
+                }
+
+                val posted = mainHandler.post {
+                    if (activeDiagnosticGeneration == generation) {
+                        captureScanInProgress = false
+                        activeDiagnosticGeneration = -1
+                    }
+                    if (generation != diagnosticGeneration.get()) {
+                        DiagnosticLogger.i(TAG, "Discarding stale ChatGPT diagnostic result; generation=" + generation)
+                        return@post
+                    }
+                    if (chatGptCaptureMode == null) return@post
+
+                    if (!inspection.ready) {
+                        chatGptCaptureLastChatGptScanReason = inspection.failureReason
+                        chatGptCaptureLastPollReason = inspection.failureReason
+                        chatGptCapturePollCount++
+                        DiagnosticLogger.i(
+                            TAG,
+                            "ChatGPT diagnostic worker not ready; generation=" + generation +
+                                "; failureReason=" + inspection.failureReason +
+                                "; pollCount=" + chatGptCapturePollCount
+                        )
+                        scheduleNextChatGptCapturePoll()
+                        return@post
+                    }
+
+                    latestDump = (inspection.dump ?: "") + "\n\n" +
+                        inspection.contextReport + "\n\n" + (inspection.probeReport ?: "")
+                    latestChatGptCaptureStatus = when {
+                        inspection.contextLimitDetected -> "CAPTURED_CONTEXT_LIMIT_INDICATOR"
+                        inspection.scanTruncated -> "CAPTURED_SCAN_TRUNCATED"
+                        else -> "CAPTURED"
+                    }
+                    chatGptCaptureLastChatGptScanReason = "BACKGROUND_SCAN_CAPTURED"
+                    chatGptCaptureLastPollReason = "CAPTURE_READY"
+                    chatGptCaptureMode = null
+                    DiagnosticLogger.i(
+                        TAG,
+                        "ChatGPT diagnostic worker captured; mode=" + mode +
+                            "; generation=" + generation +
+                            "; contextLimit=" + inspection.contextLimitDetected +
+                            "; scanTruncated=" + inspection.scanTruncated +
+                            "; probeStatus=" + (inspection.probeStatus ?: "NOT_RUN") +
+                            "; dumpChars=" + (inspection.dump?.length ?: 0)
+                    )
+                    HookerNotifications.postOutcome(
+                        this,
+                        "ChatGPT capture",
+                        latestChatGptCaptureStatus ?: "CAPTURED"
+                    )
+                    LongToastNotifier.show(this, "Hooker: ChatGPT diagnostic captured")
+                }
+                if (!posted) {
+                    DiagnosticLogger.e(TAG, "Unable to post diagnostic result to main thread; generation=" + generation)
+                    if (activeDiagnosticGeneration == generation) {
+                        captureScanInProgress = false
+                        activeDiagnosticGeneration = -1
+                    }
+                }
+            }
+        } catch (error: Exception) {
+            ownedRoot.recycle()
+            if (activeDiagnosticGeneration == generation) {
+                captureScanInProgress = false
+                activeDiagnosticGeneration = -1
+            }
+            chatGptCaptureLastPollReason = "WORKER_SUBMISSION_FAILED:" + error.javaClass.name
+            DiagnosticLogger.e(TAG, "ChatGPT diagnostic worker submission failed: " + error.javaClass.name)
+            scheduleNextChatGptCapturePoll()
+        }
+    }
+
+    private fun inspectChatGptTree(
+        root: AccessibilityNodeInfo,
+        windowBounds: Rect,
+        targetText: String
+    ): ChatGptTreeInspection {
+        val workerThread = Thread.currentThread().name
+        val rootPackage = root.packageName?.toString()
+        val rootWindowId = root.windowId
+        DiagnosticLogger.i(
+            TAG,
+            "Worker inspection starting; thread=" + workerThread +
+                "; rootPackage=" + (rootPackage ?: "<null>") +
+                "; rootWindowId=" + rootWindowId +
+                "; windowBounds=[" + windowBounds.left + "," + windowBounds.top + "," +
+                windowBounds.right + "," + windowBounds.bottom + "]" +
+                "; targetChars=" + targetText.length
+        )
+        if (rootPackage != configuredChatGptPackage) {
+            return ChatGptTreeInspection(
+                ready = false,
+                contextLimitDetected = false,
+                scanTruncated = false,
+                dump = null,
+                contextReport = "CONTEXT_LIMIT_SCAN failure=ROOT_PACKAGE_MISMATCH",
+                probeReport = null,
+                probeStatus = null,
+                failureReason = "ROOT_PACKAGE_MISMATCH"
+            )
+        }
+
+        val contextScan = try {
+            ContextLimitIndicatorScanner.scan(root, windowBounds)
+        } catch (error: Exception) {
+            val failure = if (error is InterruptedException) {
+                "CONTEXT_SCAN_INTERRUPTED"
+            } else {
+                "CONTEXT_SCAN_EXCEPTION:" + error.javaClass.name
+            }
+            DiagnosticLogger.e(TAG, "Context-limit scan exception; thread=" + workerThread + "; failure=" + failure)
+            return ChatGptTreeInspection(
+                ready = false,
+                contextLimitDetected = false,
+                scanTruncated = true,
+                dump = null,
+                contextReport = "CONTEXT_LIMIT_SCAN failure=" + failure,
+                probeReport = null,
+                probeStatus = null,
+                failureReason = failure
+            )
+        }
+
+        val missingEditable = !contextScan.hasFocusedVisibleEditable
+        val missingIndicator = !contextScan.hasIndicator
+        if (missingEditable || missingIndicator) {
+            val failure = when {
+                contextScan.truncated -> "CONTEXT_SCAN_INCOMPLETE"
+                missingEditable && missingIndicator -> "NO_FOCUSED_EDITABLE_AND_NO_CONTEXT_INDICATOR"
+                missingEditable -> "NO_FOCUSED_VISIBLE_EDITABLE"
+                else -> "NO_CONTEXT_LIMIT_INDICATOR"
+            }
+            DiagnosticLogger.w(
+                TAG,
+                "Context-limit gate detail; hasFocusedVisibleEditable=" +
+                    contextScan.hasFocusedVisibleEditable +
+                    "; hasIndicator=" + contextScan.hasIndicator +
+                    "; missingFocusedEditable=" + missingEditable +
+                    "; missingIndicator=" + missingIndicator +
+                    "; scanTruncated=" + contextScan.truncated +
+                    "; failure=" + failure
+            )
+            return ChatGptTreeInspection(
+                ready = false,
+                contextLimitDetected = contextScan.hasIndicator,
+                scanTruncated = contextScan.truncated,
+                dump = null,
+                contextReport = contextScan.report,
+                probeReport = null,
+                probeStatus = null,
+                failureReason = failure
+            )
+        }
+
+        if (Thread.currentThread().isInterrupted) throw InterruptedException("diagnostic interrupted")
+        val dump = AccessibilityTreeDumper.dump(
+            packageName = rootPackage.orEmpty(),
+            root = root,
+            applyFilter = false
+        )
+        if (Thread.currentThread().isInterrupted) throw InterruptedException("diagnostic interrupted")
+        val probe = ChatGptTextObservabilityProbe.evaluate(root, targetText, windowBounds)
+        DiagnosticLogger.i(
+            TAG,
+            "ChatGPT read-only text probe; thread=" + workerThread +
+                "; status=" + probe.status +
+                "; targetChars=" + targetText.length +
+                "; scrollableCount=" + probe.scrollableCount +
+                "; composerCount=" + probe.composerCount +
+                "; matchedTextViews=" + probe.matchedTextViews +
+                "; visibleMatches=" + probe.visibleMatches +
+                "; offscreenMatches=" + probe.offscreenMatches +
+                "; visitedNodes=" + probe.visitedNodes +
+                "; incompleteReason=" + probe.incompleteReason
+        )
+
+        return ChatGptTreeInspection(
+            ready = true,
+            contextLimitDetected = contextScan.hasIndicator,
+            scanTruncated = contextScan.truncated,
+            dump = dump,
+            contextReport = contextScan.report,
+            probeReport = probe.toReport(targetText.length, windowBounds),
+            probeStatus = probe.status,
+            failureReason = "NONE"
+        )
     }
 
     private fun startDeepSeekTestInternal(): Boolean {
@@ -796,6 +1013,8 @@ class HookerAccessibilityService : AccessibilityService() {
 
     override fun onInterrupt() {
         chatGptCaptureMode = null
+        diagnosticGeneration.incrementAndGet()
+        DiagnosticLogger.w(TAG, "Invalidated pending read-only diagnostic results on service interrupt")
         safetyGateTestArmed = false
         chatGptDiscoveryTestArmed = false
         safetyGateForegroundEventSeen = false
@@ -815,6 +1034,8 @@ class HookerAccessibilityService : AccessibilityService() {
         lastMessageDumpArmed = false
         crossAppTransferArmed = false
         chatGptCaptureMode = null
+        diagnosticGeneration.incrementAndGet()
+        diagnosticExecutor.shutdown()
         safetyGateTestArmed = false
         chatGptDiscoveryTestArmed = false
         mainHandler.removeCallbacks(safetyGatePoll)
