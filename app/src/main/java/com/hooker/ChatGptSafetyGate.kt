@@ -104,12 +104,24 @@ internal object ChatGptSafetyGate {
             val plausibleHistory = if (composer == null) {
                 emptyList()
             } else {
-                phaseOne.scrollables.filter { isPlausibleMessageRegion(it.bounds, composer, window) }
+                phaseOne.scrollables.filter { isPlausibleMessageRegion(it.bounds, composer, window, it.childCount) }
             }
 
             diagnostics += "phase1ComposerCount=${phaseOne.composers.size}"
             diagnostics += "phase1ScrollableCount=${phaseOne.scrollables.size}"
             diagnostics += "plausibleMessageHistoryCount=${plausibleHistory.size}"
+            phaseOne.scrollables.forEachIndexed { index, candidate ->
+                val overlap = composer?.let { horizontalOverlap(candidate.bounds, it) } ?: 0
+                val overlapFraction = overlap.toFloat() /
+                    (composer?.width()?.coerceAtLeast(1) ?: 1).toFloat()
+                val plausible = composer != null &&
+                    isPlausibleMessageRegion(candidate.bounds, composer, window, candidate.childCount)
+                diagnostics += "scrollable[$index] bounds=${candidate.bounds.flattenToString()}" +
+                    ";class=${candidate.className};childCount=${candidate.childCount}" +
+                    ";horizontalOverlapFraction=${"%.2f".format(Locale.ROOT, overlapFraction)}" +
+                    ";decision=${if (plausible) "MESSAGE_HISTORY_CANDIDATE" else "REJECT"}" +
+                    ";reason=${if (plausible) "VISIBLE_SCROLLABLE_WITH_CHILDREN_AND_COMPOSER_GEOMETRY" else "STRUCTURE_OR_GEOMETRY_NOT_MATCHED"}"
+            }
 
             val uniqueHistory = plausibleHistory.singleOrNull()
             if (uniqueHistory != null) {
@@ -276,7 +288,7 @@ internal object ChatGptSafetyGate {
         // Prune only after positive identification using a unique composer and
         // the established scrollable geometry. The candidate node itself was read.
         if (isScrollable && composers.size == 1 &&
-            isPlausibleMessageRegion(bounds, composers.single(), window)) {
+            isPlausibleMessageRegion(bounds, composers.single(), window, childCount)) {
             diagnostics += "skipped_subtree=scrollable_message_history;phase=1;path=${formatPath(path)};bounds=${bounds.flattenToString()};reason=unique_composer_geometry_and_scrollable_structure"
             return
         }
@@ -435,14 +447,15 @@ internal object ChatGptSafetyGate {
         }
     }
 
-    private fun isPlausibleMessageRegion(candidate: Rect, composer: Rect, window: Rect): Boolean {
+    private fun isPlausibleMessageRegion(candidate: Rect, composer: Rect, window: Rect, childCount: Int): Boolean {
         val overlap = horizontalOverlap(candidate, composer)
         val overlapFraction = overlap.toFloat() / composer.width().coerceAtLeast(1).toFloat()
         val clippedTop = maxOf(candidate.top, window.top)
         val clippedBottom = minOf(candidate.bottom, composer.top, window.bottom)
         val regionAboveComposer = (clippedBottom - clippedTop).coerceAtLeast(0)
         val minRegionHeight = (window.height() * MIN_MESSAGE_REGION_HEIGHT_FRACTION).toInt()
-        return candidate.width() > 0 &&
+        return childCount > 0 &&
+            candidate.width() > 0 &&
             candidate.top < composer.top &&
             regionAboveComposer >= minRegionHeight &&
             overlapFraction >= MIN_HORIZONTAL_OVERLAP_FRACTION
