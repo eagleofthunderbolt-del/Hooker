@@ -8,6 +8,9 @@ val hookerCommit = providers.gradleProperty("hookerCommit").orElse("unknown").ge
 android {
     namespace = "com.hooker"
     compileSdk = 35
+    buildFeatures {
+        buildConfig = true
+    }
     defaultConfig {
         applicationId = "com.hooker"
         minSdk = 26
