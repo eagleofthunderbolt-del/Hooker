@@ -338,7 +338,11 @@ class HookerAccessibilityService : AccessibilityService() {
         try {
             diagnosticExecutor.execute {
                 val report = try {
-                    LastMessageDumper.dumpStructure(packageName, ownedRoot, packageName)
+                    LastMessageDumper.dumpStructure(
+                        packageName, ownedRoot, packageName,
+                        windowActive = resolution.isActive,
+                        windowFocused = resolution.isFocused
+                    )
                 } catch (error: Exception) {
                     DiagnosticLogger.e(TAG, "Background structure inspection exception=" + error.javaClass.simpleName); null
                 } finally { ownedRoot.recycle() }
