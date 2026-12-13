@@ -193,14 +193,15 @@ internal object LastMessageDumper {
         }
 
         val (container, containerPath) = scrollables.single()
+        val captureBudget = StructureBudget()
         val directChildren = mutableListOf<AccessibilityNodeInfo?>()
         try {
             val childCount = container.childCount
             val firstCandidate = (childCount - MESSAGE_COUNT).coerceAtLeast(0)
             val directReports = mutableListOf<String>()
             for (index in 0 until childCount) {
-                if (budget.remaining <= 0) {
-                    budget.complete = false
+                if (captureBudget.remaining <= 0) {
+                    captureBudget.complete = false
                     break
                 }
                 val child = container.getChild(index)
@@ -218,7 +219,7 @@ internal object LastMessageDumper {
             val lastIndex = minOf(childCount, directChildren.size)
             for (index in firstCandidate until lastIndex) {
                 val candidate = directChildren[index] ?: continue
-                val metrics = inspectStructureSubtree(candidate, "$containerPath/$index", 0, budget)
+                val metrics = inspectStructureSubtree(candidate, "$containerPath/$index", 0, captureBudget)
                 var siblingActionControls = 0
                 for (siblingIndex in 0 until lastIndex) {
                     if (siblingIndex == index) continue
@@ -236,7 +237,7 @@ internal object LastMessageDumper {
                     "actionControlCountSiblingDirectChildren=$siblingActionControls"
             }
 
-            val complete = budget.complete &&
+            val complete = budget.complete && captureBudget.complete &&
                 directReports.size == childCount &&
                 candidateReports.size == minOf(MESSAGE_COUNT, childCount)
             return buildString {
@@ -254,7 +255,8 @@ internal object LastMessageDumper {
                 appendLine("messageContents=NEVER_READ_OR_EMITTED")
                 directReports.forEach(::appendLine)
                 candidateReports.forEach(::appendLine)
-                appendLine("traversalNodes=${STRUCTURE_MAX_NODES - budget.remaining}")
+                appendLine("containerSearchNodes=${STRUCTURE_MAX_NODES - budget.remaining}")
+                appendLine("candidateTraversalNodes=${STRUCTURE_MAX_NODES - captureBudget.remaining}")
                 appendLine("traversalComplete=$complete")
                 appendLine("traversalLimit=nodes:$STRUCTURE_MAX_NODES,depth:$STRUCTURE_MAX_DEPTH")
                 appendLine("HOOKER_LAST_MESSAGE_STRUCTURE_END")
@@ -279,7 +281,10 @@ internal object LastMessageDumper {
         budget.remaining--
         if (node.isVisibleToUser && node.isScrollable) {
             matches += AccessibilityNodeInfo.obtain(node) to path
-            if (matches.size > 1) return
+            if (matches.size > 1) {
+                budget.complete = false
+                return
+            }
         }
         for (index in 0 until node.childCount) {
             if (budget.remaining <= 0 || matches.size > 1) {
