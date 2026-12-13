@@ -12,9 +12,9 @@ internal object BackgroundChatGptWindowResolver {
 
     internal fun isEligibleInactiveTargetWindow(
         rootPackage: String?, expectedPackage: String, isApplicationWindow: Boolean,
-        isActive: Boolean, isVisible: Boolean, rootWindowId: Int, windowId: Int, bounds: Rect
+        isActive: Boolean, isVisible: Boolean, rootWindowId: Int, windowId: Int, hasNonEmptyBounds: Boolean
     ): Boolean = rootPackage == expectedPackage && isApplicationWindow && !isActive &&
-        isVisible && rootWindowId == windowId && !bounds.isEmpty
+        isVisible && rootWindowId == windowId && hasNonEmptyBounds
 
     fun resolve(service: AccessibilityService, expectedPackage: String): Resolution {
         if (expectedPackage.isBlank() || expectedPackage == "com.hooker")
@@ -39,7 +39,7 @@ internal object BackgroundChatGptWindowResolver {
                     if (root == null || rootPackage.isNullOrBlank()) { unresolved++; continue }
                     val eligible = isEligibleInactiveTargetWindow(
                         rootPackage, expectedPackage, true, window.isActive, root.isVisibleToUser,
-                        root.windowId, window.id, bounds
+                        root.windowId, window.id, !bounds.isEmpty
                     )
                     if (eligible) { candidates += Candidate(root, window.id, Rect(bounds)); root = null }
                 } finally { root?.recycle(); window.recycle() }
