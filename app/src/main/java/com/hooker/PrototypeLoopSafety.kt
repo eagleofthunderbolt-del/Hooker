@@ -70,19 +70,19 @@ internal data class MessageCandidate(
 internal data class NewMessageEvidence(
     val countIncreased: Boolean,
     val candidateIsNew: Boolean,
-    val candidateIsTextView: Boolean,
+    val candidateHasAccessibleText: Boolean,
     val candidateIsVisible: Boolean,
     val candidateIsNotUiStatus: Boolean
 ) {
     val accepted: Boolean
-        get() = countIncreased && candidateIsNew && candidateIsTextView &&
+        get() = countIncreased && candidateIsNew && candidateHasAccessibleText &&
             candidateIsVisible && candidateIsNotUiStatus
 }
 
 /**
  * Filters obvious controls/status/error rows and requires a newly observed
- * TextView candidate plus an increased direct-child count in the conversation
- * container. It is a prototype heuristic, not semantic role verification.
+ * accessible text candidate plus an increased direct-child count in the identified
+ * conversation container. It supports virtual Compose nodes; it is not semantic role verification.
  */
 internal object MessageEvidenceFilter {
     private val exactStatus = setOf(
@@ -96,8 +96,8 @@ internal object MessageEvidenceFilter {
         "(?i)^(error|failed|unable to|network error|message sent|copied|retry|try again|regenerate)(\\b|:).*"
     )
 
-    fun isEligibleTextView(candidate: MessageCandidate): Boolean {
-        if (candidate.className != "android.widget.TextView" || !candidate.visible) return false
+    fun isEligibleAccessibleText(candidate: MessageCandidate): Boolean {
+        if (candidate.className.isNullOrBlank() || !candidate.visible) return false
         val text = candidate.text?.trim().orEmpty()
         if (text.isBlank()) return false
         val normalized = text.lowercase()
@@ -110,15 +110,15 @@ internal object MessageEvidenceFilter {
         currentDirectMessageCount: Int,
         candidate: MessageCandidate
     ): NewMessageEvidence {
-        val textView = candidate.className == "android.widget.TextView"
+        val hasAccessibleText = !candidate.className.isNullOrBlank()
         val visible = candidate.visible
         val text = candidate.text?.trim().orEmpty()
-        val eligible = isEligibleTextView(candidate)
+        val eligible = isEligibleAccessibleText(candidate)
         val fingerprint = fingerprint(text)
         return NewMessageEvidence(
             countIncreased = currentDirectMessageCount > baseline.directMessageCount,
             candidateIsNew = fingerprint.isNotEmpty() && fingerprint !in baseline.fingerprints,
-            candidateIsTextView = textView,
+            candidateHasAccessibleText = hasAccessibleText,
             candidateIsVisible = visible,
             candidateIsNotUiStatus = eligible
         )
