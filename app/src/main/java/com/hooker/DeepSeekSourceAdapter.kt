@@ -53,14 +53,15 @@ internal class DeepSeekSourceAdapter(
         repeat(2) { attempt ->
             var root: AccessibilityNodeInfo? = null
             try {
-                root = guarded { service.rootInActiveWindow }
+                val activeRoot = guarded { service.rootInActiveWindow }
                     ?: throw IncompleteScan("ACTIVE_ROOT_UNAVAILABLE")
-                val packageName = guarded { root.packageName?.toString() }
-                val windowId = guarded { root.windowId }
+                root = activeRoot
+                val packageName = guarded { activeRoot.packageName?.toString() }
+                val windowId = guarded { activeRoot.windowId }
                 if (packageName != SOURCE_PACKAGE || windowId != expectedWindow.windowId) {
                     throw IncompleteScan("ACTIVE_WINDOW_IDENTITY_MISMATCH")
                 }
-                return scan(root, expectedWindow)
+                return scan(activeRoot, expectedWindow)
             } catch (_: StaleDataException) {
                 DiagnosticLogger.w(
                     "Hooker",
