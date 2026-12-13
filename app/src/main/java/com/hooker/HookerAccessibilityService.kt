@@ -370,7 +370,7 @@ class HookerAccessibilityService : AccessibilityService() {
         if (transferEngine?.isRunning == true || crossAppTransferArmed ||
             pendingChatGPTPayload != null || chatGptDestinationAdapter?.isRunning == true ||
             chatGptInsertionDiagnostic?.isRunning == true || safetyGateTestArmed ||
-            chatGptDiscoveryTestArmed
+            chatGptDiscoveryTestArmed || backgroundChatGptInspectionArmed
         ) {
             latestChatGptInsertionStatus = "FAILED_DIAGNOSTIC_CONFIGURATION_OR_OTHER_OPERATION_ACTIVE"
             return false
@@ -424,7 +424,8 @@ class HookerAccessibilityService : AccessibilityService() {
             chatGptInsertionDiagnostic?.isRunning == true ||
             chatGptSendTestAdapter != null || safetyGateTestArmed ||
             chatGptDiscoveryTestArmed || chatGptCaptureMode != null ||
-            crossAppTransferArmed || pendingChatGPTPayload != null
+            crossAppTransferArmed || pendingChatGPTPayload != null ||
+            backgroundChatGptInspectionArmed
         ) {
             latestChatGptSendTestStatus = "FAILED_SEND_TEST_DISABLED_OR_OTHER_OPERATION_ACTIVE"
             return false
@@ -1199,7 +1200,7 @@ class HookerAccessibilityService : AccessibilityService() {
             chatGptInsertionDiagnostic?.isRunning == true ||
             safetyGateTestArmed || chatGptDiscoveryTestArmed ||
             chatGptCaptureMode != null || crossAppTransferArmed ||
-            pendingChatGPTPayload != null
+            pendingChatGPTPayload != null || backgroundChatGptInspectionArmed
         ) {
             latestAutomationLoopStatus = "FAILED_OTHER_OPERATION_ACTIVE"
             return false
@@ -1267,8 +1268,12 @@ class HookerAccessibilityService : AccessibilityService() {
             DiagnosticLogger.w(TAG, "DeepSeek send test blocked by build safety flags")
             return false
         }
-        if (transferEngine?.isRunning == true) {
-            latestTransferStatus = "FAILED_TRANSFER_ALREADY_RUNNING"
+        if (transferEngine?.isRunning == true || backgroundChatGptInspectionArmed) {
+            latestTransferStatus = if (backgroundChatGptInspectionArmed) {
+                "FAILED_BACKGROUND_INSPECTION_ACTIVE"
+            } else {
+                "FAILED_TRANSFER_ALREADY_RUNNING"
+            }
             return false
         }
         latestTransferStatus = "RUNNING"
@@ -1489,6 +1494,8 @@ class HookerAccessibilityService : AccessibilityService() {
         chatGptDiscoveryTestArmed = false
         mainHandler.removeCallbacks(safetyGatePoll)
         mainHandler.removeCallbacks(chatGptCapturePoll)
+        mainHandler.removeCallbacks(backgroundChatGptInspectionPoll)
+        backgroundChatGptInspectionArmed = false
         pendingChatGPTPayload = null
         automationCoordinator?.cancel()
         automationCoordinator = null
