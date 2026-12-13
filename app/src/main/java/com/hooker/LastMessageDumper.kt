@@ -359,8 +359,11 @@ internal object LastMessageDumper {
                 }
             }
             val lowerRegionTop = windowBounds.top + (windowBounds.height() * 0.60f).toInt()
-            if (isActionControlCandidate(node) && !bounds.isEmpty &&
-                windowBounds.intersects(bounds) && bounds.top >= lowerRegionTop
+            val overlapsWindow = bounds.left < windowBounds.right &&
+                bounds.right > windowBounds.left && bounds.top < windowBounds.bottom &&
+                bounds.bottom > windowBounds.top
+            if (isActionControlCandidate(node) && bounds.right > bounds.left &&
+                bounds.bottom > bounds.top && overlapsWindow && bounds.top >= lowerRegionTop
             ) {
                 lowerActionCount++
                 if (lines.count { it.startsWith("LOWER_ACTION_CONTROL_CANDIDATE") } < 20) {
