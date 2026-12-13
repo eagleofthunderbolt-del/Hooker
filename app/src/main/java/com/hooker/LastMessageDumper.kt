@@ -1,6 +1,7 @@
 package com.hooker
 
 import android.graphics.Rect
+import android.graphics.Rect
 import android.view.accessibility.AccessibilityNodeInfo
 
 /**
@@ -286,10 +287,7 @@ internal object LastMessageDumper {
         budget.remaining--
         if (node.isVisibleToUser && node.isScrollable) {
             matches += AccessibilityNodeInfo.obtain(node) to path
-            if (matches.size > 1) {
-                budget.complete = false
-                return
-            }
+            if (matches.size > 1) return
         }
         for (index in 0 until node.childCount) {
             if (budget.remaining <= 0 || matches.size > 1) {
