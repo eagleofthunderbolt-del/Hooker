@@ -191,7 +191,7 @@ internal object LastMessageDumper {
     }
 
     private fun collectText(
-        node: AccessibilityNodeInfo, messageBounds: Rect,
+        node: AccessibilityNodeInfo, messageBounds: DiagnosticBounds,
         path: List<Int>, state: WalkState
     ) {
         if (state.failure != "NONE") return
