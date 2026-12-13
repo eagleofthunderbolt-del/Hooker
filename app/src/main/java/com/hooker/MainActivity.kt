@@ -175,6 +175,18 @@ class MainActivity : Activity() {
                 }
             }
         }
+        val testBackgroundChatGptInspection = Button(this).apply {
+            text = "INSPECT INACTIVE CHATGPT SPLIT-SCREEN WINDOW"
+            setOnClickListener {
+                refreshTargets()
+                HookerAccessibilityService.configureTargetPackages(detectedTargets, detectedChatGptPackage)
+                if (HookerAccessibilityService.startBackgroundChatGptInspection()) {
+                    status.text = "Passive inspection armed. Keep Hooker foreground and ChatGPT inactive in the other split-screen pane. Do not switch apps or interact with ChatGPT."
+                } else {
+                    status.text = HookerAccessibilityService.latestBackgroundChatGptInspectionStatus ?: "FAILED_SERVICE_DISCONNECTED"
+                }
+            }
+        }
         val testChatGptInsertion = Button(this).apply {
             text = "TEST CHATGPT DISCOVERY + INSERTION (NO SEND)"
             setOnClickListener {
@@ -250,6 +262,7 @@ class MainActivity : Activity() {
                 addView(dump)
                 addView(armChatGptDump)
                 addView(armLastMessagesStructureDump)
+                addView(testBackgroundChatGptInspection)
                 addView(testChatGptInsertion)
                 addView(testChatGptSend)
                 addView(copy)
@@ -336,6 +349,9 @@ class MainActivity : Activity() {
         }
         HookerAccessibilityService.latestChatGptSendTestStatus?.let { result ->
             status.text = "ChatGPT send test: " + result
+        }
+        HookerAccessibilityService.latestBackgroundChatGptInspectionStatus?.let { result ->
+            status.text = "Background ChatGPT inspection: " + result
         }
         HookerAccessibilityService.latestAutomationLoopStatus?.let { result ->
             status.text = "Automation loop: " + result

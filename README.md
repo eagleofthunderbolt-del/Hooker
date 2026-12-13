@@ -67,3 +67,11 @@ CI success verifies compilation and artifact upload only. It does not prove the 
 - This is **policy and unit-test scaffolding only**. It is not wired to live accessibility actions, profile discovery, UI acceptance observation, or ChatGPT conversation capture.
 - Critical platform blocker: the current accessibility window resolver observes package name, window ID, and bounds, but does not establish the Android user ID/profile type for each target app window. Do not mark a profile binding verified based on package/window geometry or active-window order. Live execution remains disabled until a trustworthy Android profile-identity source is implemented and validated on-device.
 - The existing DeepSeek adapters and five-hop coordinator are not used by this GPT-to-GPT policy component and are preserved unchanged.
+
+
+## Separate ChatGPT split-screen test stages
+
+- **Background inspection** is passive. Hooker remains the active app while ChatGPT is resolved from one inactive split-screen application window. The diagnostic captures only the bounded metadata-only structure report and then revalidates that Hooker remains foreground and the same ChatGPT window remains inactive.
+- Background inspection does not launch or activate ChatGPT, change focus, insert text, click controls, dispatch gestures, or send messages. It fails closed if the target is absent, ambiguous, inaccessible, or any application window cannot be resolved.
+- **Foreground sending** remains the existing user-confirmed one-shot test and explicitly launches ChatGPT. It is not evidence of background operation.
+- **Background sending** is not implemented and remains blocked until background inspection is validated on a physical split-screen device and separately reviewed.
