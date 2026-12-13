@@ -80,15 +80,15 @@ class GptToGptLoopStateMachineTest {
     }
 
     @Test fun uncertainOrRejectedUiSubmissionHaltsAndCannotBeRetried() {
-        listOf(false, true, false)
-            .forEach { isUncertain ->
+        listOf(
+            acceptance().copy(outcomeUnambiguous = false),
+            acceptance().copy(exactPayloadVisibleInMessageItem = false),
+            acceptance().copy(targetProfileMatched = false)
+        ).forEach { uncertainEvidence ->
                 val m = machine()
                 val payload = prepareHandoff(m)
                 assertTrue(m.recordReviewerSubmissionAttempt(payload))
-                assertFalse(m.recordReviewerContextAcceptance(acceptance().copy(
-                    outcomeUnambiguous = status == AcceptanceStatus.ACCEPTED,
-                    exactPayloadVisibleInMessageItem = status == AcceptanceStatus.ACCEPTED
-                )))
+                assertFalse(m.recordReviewerContextAcceptance(uncertainEvidence))
                 assertEquals(GptLoopPhase.HALTED, m.phase)
                 assertFalse(m.recordReviewerSubmissionAttempt(payload))
                 assertEquals(1, m.submissionAttemptsForTest())
