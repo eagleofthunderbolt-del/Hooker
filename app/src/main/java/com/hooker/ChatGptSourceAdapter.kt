@@ -192,7 +192,6 @@ internal class ChatGptSourceAdapter(
                     val bounds = Rect().also(node::getBoundsInScreen)
                     node.isVisibleToUser &&
                         !node.text.isNullOrBlank() &&
-                        !node.text.isNullOrBlank() &&
                         !bounds.isEmpty &&
                         windowBounds.contains(bounds) &&
                         bounds.bottom <= messageRegionBottom
