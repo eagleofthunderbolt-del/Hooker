@@ -83,6 +83,9 @@ class HookerAccessibilityService : AccessibilityService() {
         fun armChatGptTreeDump(targetText: String = "Test123"): Boolean =
             activeService?.armChatGptCaptureInternal(targetText) ?: false
 
+        fun armChatGptLastMessagesStructureDump(): Boolean =
+            activeService?.armChatGptCaptureInternal("STRUCTURE_ONLY", ChatGptCaptureMode.LAST_MESSAGES_STRUCTURE) ?: false
+
         fun armChatGptSafetyGateTest(): Boolean =
             activeService?.armChatGptSafetyGateTestInternal() ?: false
 
@@ -150,7 +153,7 @@ class HookerAccessibilityService : AccessibilityService() {
     private var chatGptDestinationAdapter: ChatGptDestinationAdapter? = null
     private var chatGptInsertionDiagnostic: ChatGptInsertionDiagnostic? = null
 
-    private enum class ChatGptCaptureMode { TREE }
+    private enum class ChatGptCaptureMode { TREE, LAST_MESSAGES_STRUCTURE }
 
     private data class ChatGptTreeInspection(
         val ready: Boolean,
@@ -481,9 +484,12 @@ class HookerAccessibilityService : AccessibilityService() {
         LongToastNotifier.show(this, "Hooker safety gate: " + result)
     }
 
-    private fun armChatGptCaptureInternal(targetText: String): Boolean {
+    private fun armChatGptCaptureInternal(
+        targetText: String,
+        mode: ChatGptCaptureMode = ChatGptCaptureMode.TREE
+    ): Boolean {
         val packageName = configuredChatGptPackage
-        if (targetText.isBlank() || targetText.length > 256) {
+        if (mode == ChatGptCaptureMode.TREE && (targetText.isBlank() || targetText.length > 256)) {
             latestChatGptCaptureStatus = "FAILED_INVALID_PROBE_TARGET"
             DiagnosticLogger.w(TAG, "ChatGPT diagnostic not armed: probe target must contain 1..256 characters")
             return false
@@ -498,13 +504,13 @@ class HookerAccessibilityService : AccessibilityService() {
         mainHandler.removeCallbacks(chatGptCapturePoll)
         latestDump = null
         chatGptCaptureTargetText = targetText
-        chatGptCaptureMode = ChatGptCaptureMode.TREE
+        chatGptCaptureMode = mode
         chatGptCaptureDeadline = SystemClock.elapsedRealtime() + 60_000L
         chatGptCapturePollCount = 0
         chatGptCaptureLastPollReason = "NO_POLL_OBSERVATION"
         chatGptCaptureLastChatGptScanReason = "NO_CHATGPT_ROOT_OBSERVED"
         latestChatGptCaptureStatus = "ARMED_WAITING_FOR_VISIBLE_CHATGPT_WINDOW"
-        DiagnosticLogger.i(TAG, "Read-only ChatGPT capture armed for visible window package=" + packageName + "; polling every 500ms for up to 60s; composer focus is not required")
+        DiagnosticLogger.i(TAG, "Read-only ChatGPT capture armed; mode=" + mode + "; package=" + packageName + "; polling every 500ms for up to 60s")
         if (!mainHandler.post(chatGptCapturePoll)) {
             chatGptCaptureMode = null
             latestChatGptCaptureStatus = "FAILED_POLL_SCHEDULING"
@@ -659,7 +665,25 @@ class HookerAccessibilityService : AccessibilityService() {
                             failureReason = "STALE_BEFORE_START"
                         )
                     } else {
-                        inspectChatGptTree(ownedRoot, ownedBounds, targetText)
+                        if (mode == ChatGptCaptureMode.LAST_MESSAGES_STRUCTURE) {
+                            val report = LastMessageDumper.dumpStructure(
+                                packageName = ownedRoot.packageName?.toString().orEmpty(),
+                                root = ownedRoot,
+                                expectedPackage = configuredChatGptPackage.orEmpty()
+                            )
+                            ChatGptTreeInspection(
+                                ready = report != null,
+                                contextLimitDetected = false,
+                                scanTruncated = report?.contains("traversalComplete=false") == true,
+                                dump = report,
+                                contextReport = "STRUCTURE_DIAGNOSTIC_ONLY",
+                                probeReport = null,
+                                probeStatus = "NOT_RUN",
+                                failureReason = if (report == null) "STRUCTURE_CONTAINER_NOT_FOUND" else "CAPTURED"
+                            )
+                        } else {
+                            inspectChatGptTree(ownedRoot, ownedBounds, targetText)
+                        }
                     }
                 } catch (error: Exception) {
                     val failure = if (error is InterruptedException) {
