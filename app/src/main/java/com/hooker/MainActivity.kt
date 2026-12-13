@@ -111,7 +111,7 @@ class MainActivity : Activity() {
         val runAutomationLoop = Button(this).apply {
             text = "START SAFE PROTOTYPE"
             textSize = 18f
-            setOnClickListener { startAutomationLoop() }
+            setOnClickListener { beginAutomationCountdown() }
         }
         val stopAutomationLoop = Button(this).apply {
             text = "STOP LOOP"
