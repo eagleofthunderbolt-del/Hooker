@@ -143,6 +143,7 @@ internal class GptToGptLoopStateMachine(
         if (payload.isBlank() || payload.length > MAX_HANDOFF_CHARS ||
             implementerResponse.isNullOrBlank() ||
             !payload.contains(taskId.orEmpty()) ||
+            !payload.contains(authorizedTask.orEmpty()) ||
             !payload.contains(implementerResponse.orEmpty())
         ) {
             halt()
