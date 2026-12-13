@@ -308,7 +308,8 @@ internal object LastMessageDumper {
         if (!node.isClickable) return false
         val nodeText = node.text?.toString()?.trim()?.lowercase()
         val description = node.contentDescription?.toString()?.trim()?.lowercase()
-        return nodeText in ACTION_LABELS || description in ACTION_LABELS
+        return (nodeText != null && nodeText in ACTION_LABELS) ||
+            (description != null && description in ACTION_LABELS)
     }
     private fun inspectStructureSubtree(
         node: AccessibilityNodeInfo,
@@ -325,10 +326,10 @@ internal object LastMessageDumper {
         val nodeText = node.text
         val description = node.contentDescription
         if (nodeText != null) result.textNodeCount++
-        if (node.isClickable &&
-            (nodeText?.toString()?.trim()?.lowercase() in ACTION_LABELS ||
-             description?.toString()?.trim()?.lowercase() in ACTION_LABELS)
-        ) result.actionControlCount++
+        val isKnownAction =
+            (nodeText != null && nodeText.toString().trim().lowercase() in ACTION_LABELS) ||
+            (description != null && description.toString().trim().lowercase() in ACTION_LABELS)
+        if (node.isClickable && isKnownAction) result.actionControlCount++
 
         for (index in 0 until node.childCount) {
             if (budget.remaining <= 0) {
