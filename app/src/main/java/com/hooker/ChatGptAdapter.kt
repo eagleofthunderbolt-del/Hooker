@@ -219,7 +219,93 @@ internal class ChatGptAdapter(
         prepared: PreparedSubmission,
         callback: (AdapterResult<SubmissionAttempt>) -> Unit
     ) {
-        val bounds = prepared.sendBounds
+        // The preflight scan can take time. Re-resolve the exact same application
+        // window and reacquire the composer/Send control immediately before the
+        // irreversible gesture; never tap the bounds captured before this check.
+        val expected = expectedUiEvidence[prepared.runId]
+        if (expected == null) {
+            callback(AdapterResult.Unknown("SEND_EXPECTED_PAYLOAD_EVIDENCE_MISSING"))
+            return
+        }
+        val fresh = when (
+            val result = AccessibilityWindowResolver.matches(service, prepared.destinationWindow)
+        ) {
+            is AdapterResult.Ready -> result.value
+            is AdapterResult.Failed -> {
+                expectedUiEvidence.remove(prepared.runId)
+                callback(result)
+                return
+            }
+            is AdapterResult.Unknown -> {
+                expectedUiEvidence.remove(prepared.runId)
+                callback(result)
+                return
+            }
+        }
+
+        val bounds = try {
+            when (val safety = checkContextLimitPreflight(fresh.root, fresh.window)) {
+                is AdapterResult.Ready -> Unit
+                is AdapterResult.Failed -> {
+                    expectedUiEvidence.remove(prepared.runId)
+                    callback(safety)
+                    return
+                }
+                is AdapterResult.Unknown -> {
+                    expectedUiEvidence.remove(prepared.runId)
+                    callback(safety)
+                    return
+                }
+            }
+
+            val controls = findControls(fresh.root, fresh.window)
+            try {
+                controls.failure?.let {
+                    expectedUiEvidence.remove(prepared.runId)
+                    callback(AdapterResult.Unknown("PRE_SEND_REVALIDATION_$it"))
+                    return
+                }
+                val composer = controls.composer
+                    ?: run {
+                        expectedUiEvidence.remove(prepared.runId)
+                        callback(AdapterResult.Unknown("PRE_SEND_REVALIDATION_COMPOSER_UNAVAILABLE"))
+                        return
+                    }
+                if (composer.text?.toString() != expected.payload) {
+                    expectedUiEvidence.remove(prepared.runId)
+                    callback(AdapterResult.Unknown("PRE_SEND_REVALIDATION_EXACT_PAYLOAD_MISMATCH"))
+                    return
+                }
+                val send = controls.sendAction
+                    ?: run {
+                        expectedUiEvidence.remove(prepared.runId)
+                        callback(AdapterResult.Unknown("PRE_SEND_REVALIDATION_SEND_UNAVAILABLE"))
+                        return
+                    }
+                if (!send.isEnabled || !send.isVisibleToUser || !send.isClickable) {
+                    expectedUiEvidence.remove(prepared.runId)
+                    callback(AdapterResult.Unknown("PRE_SEND_REVALIDATION_SEND_NOT_ACTIONABLE"))
+                    return
+                }
+                val currentBounds = controls.sendBounds
+                    ?: run {
+                        expectedUiEvidence.remove(prepared.runId)
+                        callback(AdapterResult.Unknown("PRE_SEND_REVALIDATION_SEND_BOUNDS_UNAVAILABLE"))
+                        return
+                    }
+                if (currentBounds.isEmpty || !fresh.window.asRect().contains(currentBounds)) {
+                    expectedUiEvidence.remove(prepared.runId)
+                    callback(AdapterResult.Unknown("PRE_SEND_REVALIDATION_SEND_BOUNDS_INVALID"))
+                    return
+                }
+                Rect(currentBounds)
+            } finally {
+                controls.recycle()
+            }
+        } finally {
+            fresh.root.recycle()
+        }
+
         val windowBounds = prepared.destinationWindow.asRect()
         if (bounds.isEmpty || !windowBounds.contains(bounds)) {
             expectedUiEvidence.remove(prepared.runId)
