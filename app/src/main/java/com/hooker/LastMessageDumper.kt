@@ -8,6 +8,24 @@ import android.view.accessibility.AccessibilityNodeInfo
  * last three direct children of the unique message-list container. It does not
  * classify senders and its output is not delivery-acceptance evidence.
  */
+internal data class DiagnosticBounds(val left: Int, val top: Int, val right: Int, val bottom: Int) {
+    val isEmpty: Boolean get() = right <= left || bottom <= top
+
+    fun relativeTo(parent: DiagnosticBounds): DiagnosticBounds =
+        DiagnosticBounds(left - parent.left, top - parent.top, right - parent.left, bottom - parent.top)
+
+    /** Candidate geometry only. This deliberately does not infer a sender role. */
+    fun horizontalPositionCandidate(root: DiagnosticBounds): String {
+        if (isEmpty || root.isEmpty) return "UNAVAILABLE"
+        val midpoint = root.left + (root.right - root.left) / 2
+        return when {
+            right < midpoint -> "LEFT_OF_ROOT_CENTER"
+            left > midpoint -> "RIGHT_OF_ROOT_CENTER"
+            else -> "CROSSES_ROOT_CENTER"
+        }
+    }
+}
+
 internal object LastMessageDumper {
     private const val DEFAULT_TARGET_PACKAGE = "com.deepseek.chat"
     private const val MESSAGE_LIST_ID = "chat_message_list"
@@ -21,7 +39,7 @@ internal object LastMessageDumper {
 
     private data class TextRecord(
         val path: String, val className: String, val viewId: String?,
-        val screenBounds: Rect, val relativeBounds: Rect,
+        val screenBounds: DiagnosticBounds, val relativeBounds: DiagnosticBounds,
         val visible: Boolean, val text: String
     )
     private data class WalkState(
@@ -29,21 +47,6 @@ internal object LastMessageDumper {
         var visited: Int = 0, var failure: String = "NONE"
     )
     private data class SearchState(var visited: Int = 0, var failure: String = "NONE")
-
-    /** Geometry is emitted only as candidate evidence. No sender role is inferred. */
-    internal fun horizontalPositionCandidate(message: Rect, root: Rect): String {
-        if (message.isEmpty || root.isEmpty) return "UNAVAILABLE"
-        val midpoint = root.centerX()
-        return when {
-            message.right < midpoint -> "LEFT_OF_ROOT_CENTER"
-            message.left > midpoint -> "RIGHT_OF_ROOT_CENTER"
-            else -> "CROSSES_ROOT_CENTER"
-        }
-    }
-
-    internal fun relativeBounds(message: Rect, node: Rect): Rect =
-        Rect(node.left - message.left, node.top - message.top,
-            node.right - message.left, node.bottom - message.top)
 
     fun dump(
         packageName: String, root: AccessibilityNodeInfo?,
@@ -69,7 +72,7 @@ internal object LastMessageDumper {
             val selectedCount = container.childCount - first
             if (selectedCount !in 1..MESSAGE_COUNT) return null
 
-            val rootBounds = Rect().also(root::getBoundsInScreen)
+            val rootBounds = Rect().also(root::getBoundsInScreen).toDiagnosticBounds()
             val out = StringBuilder()
             var totalChars = 0
             var complete = true
@@ -94,7 +97,7 @@ internal object LastMessageDumper {
                     break
                 }
                 try {
-                    val messageBounds = Rect().also(message::getBoundsInScreen)
+                    val messageBounds = Rect().also(message::getBoundsInScreen).toDiagnosticBounds()
                     val walk = WalkState()
                     collectText(message, messageBounds, emptyList(), walk)
                     if (walk.failure != "NONE") {
@@ -107,7 +110,7 @@ internal object LastMessageDumper {
                         "MESSAGE_CHILD index=$index class=${message.className ?: "null"} " +
                             "viewId=${message.viewIdResourceName ?: "null"} " +
                             "bounds=${bounds(messageBounds)} " +
-                            "horizontalPositionCandidate=${horizontalPositionCandidate(messageBounds, rootBounds)}"
+                            "horizontalPositionCandidate=${messageBounds.horizontalPositionCandidate(rootBounds)}"
                     )
                     var messageChars = 0
                     for (record in walk.records) {
@@ -202,7 +205,7 @@ internal object LastMessageDumper {
                 state.records += TextRecord(
                     if (path.isEmpty()) "root" else path.joinToString("."),
                     node.className?.toString() ?: "null", node.viewIdResourceName,
-                    screen, relativeBounds(messageBounds, screen), node.isVisibleToUser, ownText
+                    screen, screen.toDiagnosticBounds().relativeTo(messageBounds), node.isVisibleToUser, ownText
                 )
             }
             for (i in 0 until node.childCount) {
@@ -218,7 +221,9 @@ internal object LastMessageDumper {
         } catch (_: Exception) { state.failure = "TEXT_TRAVERSAL_EXCEPTION" }
     }
 
-    private fun bounds(rect: Rect): String =
+    private fun Rect.toDiagnosticBounds() = DiagnosticBounds(left, top, right, bottom)
+
+    private fun bounds(rect: DiagnosticBounds): String =
         "[${rect.left},${rect.top},${rect.right},${rect.bottom}]"
 
     private fun safeRecycle(node: AccessibilityNodeInfo) {
