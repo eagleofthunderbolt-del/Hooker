@@ -208,6 +208,16 @@ internal class DeepSeekAdapter(
                     ) {
                         return AdapterResult.Unknown("DEEPSEEK_LATEST_MESSAGE_GEOMETRY_INVALID")
                     }
+                    if (!MessageEvidenceFilter.isEligibleAccessibleText(
+                            MessageCandidate(
+                                className = candidate.className?.toString(),
+                                visible = candidate.isVisibleToUser,
+                                text = text
+                            )
+                        )
+                    ) {
+                        return AdapterResult.Unknown("DEEPSEEK_LATEST_MESSAGE_IS_NOT_ELIGIBLE_TEXT")
+                    }
                     val centerX = windowBounds.centerX()
                     val evidence = when {
                         bounds.right < centerX -> RoleEvidence.GEOMETRIC_EXPERIMENTAL
