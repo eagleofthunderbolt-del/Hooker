@@ -239,11 +239,11 @@ internal object LastMessageDumper {
                         }
                     }
 
-                    var siblingActionControls = 0
-                    for ((siblingIndex, sibling) in directChildren) {
-                        if (siblingIndex != index && sibling != null &&
-                            isActionControlCandidate(sibling)
-                        ) siblingActionControls++
+                    var directChildActionControls = 0
+                    for ((_, child) in directChildren) {
+                        if (child != null && isActionControlCandidate(child)) {
+                            directChildActionControls++
+                        }
                     }
 
                     var textNodeCount = 0
@@ -271,7 +271,7 @@ internal object LastMessageDumper {
                         "childCount=$childCount directChildrenReported=${directReports.size} " +
                         "candidateRange=$candidateRange " +
                         "textNodeCount=$textNodeCount actionableControlCandidates=$actionControlCount " +
-                        "actionableSiblingRootsAmongLastThree=$siblingActionControls " +
+                        "actionableDirectChildRootsAmongLastThree=$directChildActionControls " +
                         "classification=UNVERIFIED confidence=LOW"
                     directReports.forEach { candidateReports += it }
                 } finally {
