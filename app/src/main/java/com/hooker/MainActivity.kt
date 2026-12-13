@@ -168,7 +168,7 @@ class MainActivity : Activity() {
                 HookerAccessibilityService.configureTargetPackages(detectedTargets, detectedChatGptPackage)
                 if (HookerAccessibilityService.armChatGptLastMessagesStructureDump()) {
                     displayedDump = null
-                    status.text = "Read-only metadata diagnostic armed. Keep ChatGPT visible. It reports the unique scrollable container, ordered direct children, and the last three candidate subtrees. Message contents are never emitted; no sender classification or sending occurs."
+                    status.text = "Read-only metadata diagnostic armed. Keep ChatGPT visible. It reports all visible scrollable candidates, including nested candidates, and the last three direct children of each. It does not emit message text, infer sender identity, or send."
                 } else {
                     status.text = HookerAccessibilityService.latestChatGptCaptureStatus
                         ?: "FAILED_SERVICE_DISCONNECTED"
