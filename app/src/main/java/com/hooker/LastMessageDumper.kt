@@ -1,5 +1,6 @@
 package com.hooker
 
+import android.graphics.Rect
 import android.view.accessibility.AccessibilityNodeInfo
 
 /**
@@ -115,10 +116,7 @@ internal object LastMessageDumper {
         val id = node.viewIdResourceName
         if (id == messageListId || id == "$expectedPackage:id/$messageListId") {
             matches += AccessibilityNodeInfo.obtain(node)
-            if (matches.size > 1) {
-                budget.complete = false
-                return
-            }
+            if (matches.size > 1) return
         }
 
         for (index in 0 until node.childCount) {
@@ -234,7 +232,9 @@ internal object LastMessageDumper {
                     "actionControlsDescendants=${metrics.actionControlCount > 0} " +
                     "actionControlCountDescendants=${metrics.actionControlCount} " +
                     "actionControlsSiblingDirectChildren=${siblingActionControls > 0} " +
-                    "actionControlCountSiblingDirectChildren=$siblingActionControls"
+                    "actionControlCountSiblingDirectChildren=$siblingActionControls " +
+                    "candidateRationale=LAST_THREE_DIRECT_CHILDREN_OF_UNIQUE_VISIBLE_SCROLLABLE;TEXT_NODE_COUNT_IS_STRUCTURAL_ONLY " +
+                    "classification=UNVERIFIED_CANDIDATE confidence=LOW"
             }
 
             val complete = budget.complete && captureBudget.complete &&
@@ -244,7 +244,10 @@ internal object LastMessageDumper {
                 appendLine("HOOKER_LAST_MESSAGE_STRUCTURE_BEGIN")
                 appendLine("package=$packageName")
                 appendLine("containerStatus=UNIQUE_VISIBLE_SCROLLABLE_CANDIDATE")
-                appendLine("candidateClassification=UNCLASSIFIED_DIRECT_CHILDREN")
+                appendLine("candidateClassification=UNVERIFIED_STRUCTURAL_CANDIDATES")
+                appendLine("candidateSelectionRule=LAST_THREE_DIRECT_CHILDREN_IN_ACCESSIBILITY_CHILD_ORDER")
+                appendLine("candidateConfidence=LOW; direct-child position and text-node presence do not prove message boundaries or sender identity")
+                appendLine("actionControlReporting=known action controls counted among candidate descendants and direct sibling roots; no sender inferred")
                 appendLine("containerClass=${container.className ?: "null"}")
                 appendLine("containerPath=$containerPath")
                 appendLine("containerBounds=${Rect().also(container::getBoundsInScreen).flattenToString()}")
