@@ -181,6 +181,14 @@ internal object LastMessageDumper {
         var visitedNodes: Int = 0
     )
 
+    private data class InteractionCandidateSummary(
+        val editableCount: Int,
+        val lowerActionCount: Int,
+        val reportLines: List<String>,
+        val complete: Boolean,
+        val incompleteReason: String
+    )
+
     /**
      * Reports all visible scrollable candidates, not an assumed unique message list.
      * Nested candidates are retained with their hierarchy relationship. Only the last
@@ -192,7 +200,9 @@ internal object LastMessageDumper {
     fun dumpStructure(
         packageName: String,
         root: AccessibilityNodeInfo?,
-        expectedPackage: String
+        expectedPackage: String,
+        windowActive: Boolean? = null,
+        windowFocused: Boolean? = null
     ): String? {
         if (root == null || packageName != expectedPackage ||
             root.packageName?.toString() != expectedPackage
@@ -207,6 +217,7 @@ internal object LastMessageDumper {
         val candidateReports = mutableListOf<String>()
         val nodeReports = mutableListOf<String>()
         val candidatePaths = scrollables.map { it.path }
+        val interactionCandidates = collectInteractionCandidates(root, rootBounds)
 
         try {
             for ((candidateNumber, candidate) in scrollables.withIndex()) {
@@ -284,6 +295,13 @@ internal object LastMessageDumper {
                 appendLine("package=$packageName")
                 appendLine("windowId=${root.windowId}")
                 appendLine("windowBounds=${rootBounds.flattenToString()}")
+                appendLine("windowActive=${windowActive?.toString() ?: "NOT_REPORTED"}")
+                appendLine("windowFocused=${windowFocused?.toString() ?: "NOT_REPORTED"}")
+                appendLine("editableNodeCandidateCount=${interactionCandidates.editableCount}")
+                appendLine("lowerActionControlCandidateCount=${interactionCandidates.lowerActionCount}")
+                appendLine("interactionCandidateTraversalComplete=${interactionCandidates.complete}")
+                appendLine("interactionCandidateTraversalIncompleteReason=${interactionCandidates.incompleteReason}")
+                interactionCandidates.reportLines.forEach(::appendLine)
                 appendLine("scrollableCandidateCount=${scrollables.size}")
                 appendLine("containerStatus=" + when {
                     scrollables.isEmpty() -> "NO_VISIBLE_SCROLLABLE_CANDIDATE"
@@ -312,6 +330,57 @@ internal object LastMessageDumper {
         } finally {
             scrollables.forEach { it.node.recycle() }
         }
+    }
+
+    /**
+     * Finds composer-like and lower-screen action candidates without reading node text,
+     * hints, or content descriptions. Candidate identity is deliberately unverified.
+     */
+    private fun collectInteractionCandidates(
+        root: AccessibilityNodeInfo,
+        windowBounds: Rect
+    ): InteractionCandidateSummary {
+        val budget = StructureBudget()
+        val lines = mutableListOf<String>()
+        var editableCount = 0
+        var lowerActionCount = 0
+        fun visit(node: AccessibilityNodeInfo, path: String, depth: Int) {
+            if (depth > STRUCTURE_MAX_DEPTH) { budget.exhaust("DEPTH_LIMIT"); return }
+            if (budget.remaining <= 0) { budget.exhaust("NODE_BUDGET"); return }
+            budget.remaining--
+            val bounds = Rect().also(node::getBoundsInScreen)
+            if (node.isVisibleToUser && node.isEditable) {
+                editableCount++
+                if (lines.count { it.startsWith("EDITABLE_NODE_CANDIDATE") } < 20) {
+                    lines += "EDITABLE_NODE_CANDIDATE path=$path class=${node.className ?: "null"} " +
+                        "viewId=${node.viewIdResourceName ?: "null"} bounds=${bounds.flattenToString()} " +
+                        "relativeToWindow=${relativeBounds(bounds, windowBounds)} enabled=${node.isEnabled} " +
+                        "focused=${node.isFocused} candidateRole=COMPOSER_UNVERIFIED"
+                }
+            }
+            val lowerRegionTop = windowBounds.top + (windowBounds.height() * 0.60f).toInt()
+            if (isActionControlCandidate(node) && !bounds.isEmpty &&
+                windowBounds.intersects(bounds) && bounds.top >= lowerRegionTop
+            ) {
+                lowerActionCount++
+                if (lines.count { it.startsWith("LOWER_ACTION_CONTROL_CANDIDATE") } < 20) {
+                    lines += "LOWER_ACTION_CONTROL_CANDIDATE path=$path class=${node.className ?: "null"} " +
+                        "viewId=${node.viewIdResourceName ?: "null"} bounds=${bounds.flattenToString()} " +
+                        "relativeToWindow=${relativeBounds(bounds, windowBounds)} enabled=${node.isEnabled} " +
+                        "clickable=${node.isClickable} candidateRole=SEND_OR_OTHER_ACTION_UNVERIFIED"
+                }
+            }
+            for (index in 0 until node.childCount) {
+                if (budget.remaining <= 0) { budget.exhaust("NODE_BUDGET"); break }
+                val child = try { node.getChild(index) } catch (_: Exception) { null }
+                if (child == null) { budget.exhaust("CHILD_UNAVAILABLE"); continue }
+                try { visit(child, "$path/$index", depth + 1) } finally { child.recycle() }
+            }
+        }
+        visit(root, "root", 0)
+        return InteractionCandidateSummary(
+            editableCount, lowerActionCount, lines, budget.complete, budget.incompleteReason
+        )
     }
 
     private fun collectVisibleScrollables(
