@@ -55,6 +55,24 @@ internal object GptAgentProfileConfiguration {
     }
 }
 
+internal data class GptReviewerDeliveryEvidence(
+    val targetProfileMatched: Boolean,
+    val targetWindowMatched: Boolean,
+    val baselineEstablished: Boolean,
+    val composerEmpty: Boolean,
+    val newOutgoingMessageObserved: Boolean,
+    val exactPayloadVisibleInMessageItem: Boolean,
+    val senderSemanticallyVerified: Boolean,
+    val stableObservations: Int,
+    val outcomeUnambiguous: Boolean
+) {
+    val isPositive: Boolean
+        get() = targetProfileMatched && targetWindowMatched &&
+            baselineEstablished && composerEmpty && newOutgoingMessageObserved &&
+            exactPayloadVisibleInMessageItem && senderSemanticallyVerified &&
+            stableObservations >= 2 && outcomeUnambiguous
+}
+
 internal enum class GptLoopPhase {
     READY,
     TASK_AUTHORIZED,
@@ -147,7 +165,7 @@ internal class GptToGptLoopStateMachine(
     }
 
     /** UI acceptance means the reviewer received the payload, not that it agreed. */
-    fun recordReviewerContextAcceptance(evidence: UiAcceptanceEvidence): Boolean {
+    fun recordReviewerContextAcceptance(evidence: GptReviewerDeliveryEvidence): Boolean {
         if (phase != GptLoopPhase.REVIEWER_SUBMISSION_ATTEMPTED) return false
         if (!evidence.isPositive) {
             halt() // Includes ambiguous and timed-out submissions: never auto-resend.
