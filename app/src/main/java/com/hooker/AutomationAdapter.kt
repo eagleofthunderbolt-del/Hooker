@@ -62,17 +62,47 @@ internal data class SubmissionAttempt(
     val sendActionCompleted: Boolean
 )
 
+internal enum class AcceptanceStatus {
+    ACCEPTED,
+    REJECTED,
+    AMBIGUOUS,
+    TIMED_OUT
+}
+
+internal enum class SenderEvidence {
+    SEMANTIC,
+    GEOMETRIC_EXPERIMENTAL,
+    UNKNOWN
+}
+
+/**
+ * Evidence observed in the destination UI after one submission attempt.
+ *
+ * A positive result is deliberately conjunctive: a caller cannot authorize a
+ * hop by setting a status flag while omitting sender, payload, baseline,
+ * window, or stability evidence. Geometric evidence is never sufficient.
+ */
 internal data class UiAcceptanceEvidence(
+    val status: AcceptanceStatus,
+    val targetWindowMatched: Boolean,
+    val baselineEstablished: Boolean,
     val composerEmpty: Boolean,
-    /**
-     * True only when the exact payload is observed inside a validated outgoing
-     * message item, not merely somewhere in the app's visible TextViews.
-     */
-    val newOutgoingMessageObserved: Boolean = false,
-    /** Diagnostic evidence; this alone must never authorize the next hop. */
-    val exactPayloadVisible: Boolean = false
+    val newOutgoingMessageObserved: Boolean,
+    val exactPayloadVisible: Boolean,
+    val senderEvidence: SenderEvidence,
+    val stableObservations: Int,
+    val reasonCode: String
 ) {
-    val isPositive: Boolean get() = composerEmpty && newOutgoingMessageObserved
+    val isPositive: Boolean
+        get() = status == AcceptanceStatus.ACCEPTED &&
+            targetWindowMatched &&
+            baselineEstablished &&
+            composerEmpty &&
+            newOutgoingMessageObserved &&
+            exactPayloadVisible &&
+            senderEvidence == SenderEvidence.SEMANTIC &&
+            stableObservations >= 2 &&
+            reasonCode == "ACCEPTED"
 }
 
 /** Window-scoped adapter contracts. Destination submission completes asynchronously. */

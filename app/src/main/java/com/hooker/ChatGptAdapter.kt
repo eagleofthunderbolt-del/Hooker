@@ -330,9 +330,15 @@ internal class ChatGptAdapter(
                 // Do not mislabel a window-wide TextView match as an outgoing message.
                 return AdapterResult.Ready(
                     UiAcceptanceEvidence(
+                        status = AcceptanceStatus.AMBIGUOUS,
+                        targetWindowMatched = true,
+                        baselineEstablished = true,
                         composerEmpty = true,
                         newOutgoingMessageObserved = false,
-                        exactPayloadVisible = exactPayloadVisible
+                        exactPayloadVisible = exactPayloadVisible,
+                        senderEvidence = SenderEvidence.UNKNOWN,
+                        stableObservations = 1,
+                        reasonCode = "OUTGOING_MESSAGE_CONTAINER_NOT_SEMANTICALLY_IDENTIFIED"
                     )
                 )
             } finally {
