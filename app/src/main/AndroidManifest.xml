@@ -1,4 +1,5 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <queries>
         <intent>
             <action android:name="android.intent.action.MAIN" />
@@ -20,7 +21,7 @@
             android:name=".HookerAccessibilityService"
             android:description="@string/accessibility_service_description"
             android:exported="true"
-            android:label="Hooker read-only diagnostics"
+            android:label="Hooker accessibility bridge"
             android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
             <intent-filter>
                 <action android:name="android.accessibilityservice.AccessibilityService" />
