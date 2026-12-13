@@ -39,7 +39,7 @@ class StructureDiagnosticPolicyTest {
     @Test
     fun onlyStrictPathPrefixesCountAsAncestors() {
         assertEquals(
-            "root",
+            "root/2",
             nearestScrollableAncestorPath("root/2/5", listOf("root", "root/2"))
         )
         assertEquals(
