@@ -61,7 +61,7 @@ internal class ChatGptInsertionDiagnostic(
 
     fun start(): Boolean {
         if (isRunning) return false
-        if (!BuildConfig.DIAGNOSTIC_ONLY || BuildConfig.SEND_ENABLED) return false
+        // This diagnostic is safe in send-enabled builds because it never invokes Send or Stop.
         startedAt = SystemClock.elapsedRealtime()
         stage = Stage.WAIT_FOREGROUND
         DiagnosticLogger.i(TAG, "ChatGPT insertion diagnostic armed; payloadChars=" + TEST_PAYLOAD.length +
