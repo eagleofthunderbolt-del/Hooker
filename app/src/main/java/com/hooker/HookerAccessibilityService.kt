@@ -57,6 +57,32 @@ class HookerAccessibilityService : AccessibilityService() {
             private set
 
         @Volatile
+        var latestChatGptSendTestStatus: String? = null
+            private set
+
+        @Volatile
+        var latestBackgroundChatGptInspectionStatus: String? = null
+            private set
+
+        fun startBackgroundChatGptInspection(): Boolean {
+            val service = activeService
+            if (service == null) {
+                latestBackgroundChatGptInspectionStatus = "FAILED_SERVICE_DISCONNECTED"
+                return false
+            }
+            return service.startBackgroundChatGptInspectionInternal()
+        }
+
+        fun startChatGptSendTest(): Boolean {
+            val service = activeService
+            if (service == null) {
+                latestChatGptSendTestStatus = "FAILED_SERVICE_DISCONNECTED"
+                return false
+            }
+            return service.startChatGptSendTestInternal()
+        }
+
+        @Volatile
         var latestAutomationLoopStatus: String? = null
             private set
 
@@ -82,6 +108,9 @@ class HookerAccessibilityService : AccessibilityService() {
 
         fun armChatGptTreeDump(targetText: String = "Test123"): Boolean =
             activeService?.armChatGptCaptureInternal(targetText) ?: false
+
+        fun armChatGptLastMessagesStructureDump(): Boolean =
+            activeService?.armChatGptCaptureInternal("STRUCTURE_ONLY", ChatGptCaptureMode.LAST_MESSAGES_STRUCTURE) ?: false
 
         fun armChatGptSafetyGateTest(): Boolean =
             activeService?.armChatGptSafetyGateTestInternal() ?: false
@@ -149,8 +178,28 @@ class HookerAccessibilityService : AccessibilityService() {
     private var automationCoordinator: HookerAutomationLoop.Coordinator? = null
     private var chatGptDestinationAdapter: ChatGptDestinationAdapter? = null
     private var chatGptInsertionDiagnostic: ChatGptInsertionDiagnostic? = null
+    private var chatGptSendTestAdapter: ChatGptAdapter? = null
+    private var chatGptSendTestPoll: Runnable? = null
+    private var chatGptSendTestVerifyDeadlineAt = 0L
+    private var chatGptSendTestPositiveObservations = 0
+    private var chatGptSendTestLastVerifyReason = "NOT_STARTED"
+    @Volatile private var backgroundChatGptInspectionArmed = false
+    private var backgroundChatGptInspectionDeadline = 0L
+    private var backgroundChatGptInspectionPollInProgress = false
+    private val backgroundChatGptInspectionPoll = object : Runnable {
+        override fun run() { pollBackgroundChatGptInspection() }
+    }
+    private val backgroundInspectionForegroundSession = BackgroundInspectionForegroundSession()
+    private val automaticBackgroundInspectionArm = object : Runnable {
+        override fun run() {
+            if (!backgroundInspectionForegroundSession.isHookerForeground() ||
+                backgroundChatGptInspectionArmed
+            ) return
+            startBackgroundChatGptInspectionInternal(automatic = true)
+        }
+    }
 
-    private enum class ChatGptCaptureMode { TREE }
+    private enum class ChatGptCaptureMode { TREE, LAST_MESSAGES_STRUCTURE }
 
     private data class ChatGptTreeInspection(
         val ready: Boolean,
@@ -182,6 +231,10 @@ class HookerAccessibilityService : AccessibilityService() {
     }
 
     private fun armDeepSeekToChatGPTTransferInternal(): Boolean {
+        if (backgroundChatGptInspectionArmed) {
+            latestCrossAppStatus = "FAILED_BACKGROUND_INSPECTION_ACTIVE"
+            return false
+        }
         if (TransferEngine.DEEPSEEK_PACKAGE !in targetPackages ||
             ChatGptDestinationAdapter.PACKAGE_NAME !in targetPackages
         ) {
@@ -231,6 +284,103 @@ class HookerAccessibilityService : AccessibilityService() {
 
  
 
+    /** Passive inspection only: no app launch, focus change, insertion, or Send. */
+    private fun startBackgroundChatGptInspectionInternal(automatic: Boolean = false): Boolean {
+        val packageName = configuredChatGptPackage
+        if (packageName != ChatGptDestinationAdapter.PACKAGE_NAME || packageName !in targetPackages) {
+            latestBackgroundChatGptInspectionStatus = "FAILED_CHATGPT_PACKAGE_NOT_DETECTED"; return false
+        }
+        if (backgroundChatGptInspectionArmed || transferEngine?.isRunning == true ||
+            automationCoordinator != null || chatGptDestinationAdapter?.isRunning == true ||
+            chatGptInsertionDiagnostic?.isRunning == true || chatGptSendTestAdapter != null ||
+            safetyGateTestArmed || chatGptDiscoveryTestArmed || chatGptCaptureMode != null ||
+            crossAppTransferArmed || pendingChatGPTPayload != null || captureScanInProgress) {
+            latestBackgroundChatGptInspectionStatus = "FAILED_OTHER_OPERATION_ACTIVE"; return false
+        }
+        latestDump = null
+        backgroundChatGptInspectionArmed = true
+        backgroundChatGptInspectionPollInProgress = false
+        backgroundChatGptInspectionDeadline = SystemClock.elapsedRealtime() + 20_000L
+        latestBackgroundChatGptInspectionStatus = if (automatic) {
+            "AUTO_ARMED_WAITING_FOR_INACTIVE_CHATGPT_WINDOW"
+        } else {
+            "ARMED_WAITING_FOR_HOOKER_FOREGROUND_AND_INACTIVE_CHATGPT_WINDOW"
+        }
+        DiagnosticLogger.i(TAG, "Passive background ChatGPT inspection armed; automatic=" + automatic +
+            "; no app activation, insertion, or send")
+        if (!mainHandler.post(backgroundChatGptInspectionPoll)) {
+            backgroundChatGptInspectionArmed = false
+            latestBackgroundChatGptInspectionStatus = "FAILED_POLL_SCHEDULING"; return false
+        }
+        return true
+    }
+
+    private fun pollBackgroundChatGptInspection() {
+        if (!backgroundChatGptInspectionArmed || backgroundChatGptInspectionPollInProgress) return
+        if (SystemClock.elapsedRealtime() >= backgroundChatGptInspectionDeadline) {
+            finishBackgroundChatGptInspection("FAILED_TIMEOUT_NO_INACTIVE_CHATGPT_WINDOW"); return
+        }
+        val packageName = configuredChatGptPackage
+        if (packageName.isNullOrBlank()) { finishBackgroundChatGptInspection("FAILED_CHATGPT_PACKAGE_NOT_DETECTED"); return }
+        val resolution = BackgroundChatGptWindowResolver.resolve(this, packageName)
+        val root = resolution.root
+        if (root == null) {
+            latestBackgroundChatGptInspectionStatus = "WAITING:" + resolution.status
+            if (!mainHandler.postDelayed(backgroundChatGptInspectionPoll, 500L)) finishBackgroundChatGptInspection("FAILED_POLL_SCHEDULING")
+            return
+        }
+        val capturedWindowId = resolution.windowId
+        val capturedBounds = resolution.bounds ?: Rect()
+        if (capturedBounds.isEmpty) { root.recycle(); finishBackgroundChatGptInspection("FAILED_TARGET_WINDOW_BOUNDS_UNAVAILABLE"); return }
+        backgroundChatGptInspectionPollInProgress = true
+        val ownedRoot = AccessibilityNodeInfo.obtain(root)
+        root.recycle()
+        try {
+            diagnosticExecutor.execute {
+                val report = try {
+                    LastMessageDumper.dumpStructure(
+                        packageName, ownedRoot, packageName,
+                        windowActive = resolution.isActive,
+                        windowFocused = resolution.isFocused
+                    )
+                } catch (error: Exception) {
+                    DiagnosticLogger.e(TAG, "Background structure inspection exception=" + error.javaClass.simpleName); null
+                } finally { ownedRoot.recycle() }
+                mainHandler.post {
+                    backgroundChatGptInspectionPollInProgress = false
+                    if (!backgroundChatGptInspectionArmed) return@post
+                    val verification = BackgroundChatGptWindowResolver.resolve(this, packageName)
+                    val verifiedRoot = verification.root
+                    val sameWindow = verification.status == "FOUND_INACTIVE_CHATGPT_WINDOW" &&
+                        verification.windowId == capturedWindowId &&
+                        verification.bounds == capturedBounds &&
+                        verification.isActive == false
+                    verifiedRoot?.recycle()
+                    if (!sameWindow) { finishBackgroundChatGptInspection("FAILED_BACKGROUND_WINDOW_CHANGED:" + verification.status); return@post }
+                    if (report.isNullOrBlank()) { finishBackgroundChatGptInspection("FAILED_STRUCTURE_CAPTURE_UNAVAILABLE"); return@post }
+                    latestDump = report + "\n\ninspectionMode=BACKGROUND_INACTIVE_SPLIT_SCREEN" +
+                        "\nhookerForegroundVerified=true" + "\nchatGptWindowId=" + capturedWindowId +
+                        "\nchatGptWindowBounds=" + capturedBounds.flattenToString() +
+                        "\nappActivation=NOT_REQUESTED" + "\ntextInsertion=NOT_PERFORMED" + "\nsend=NOT_PERFORMED"
+                    finishBackgroundChatGptInspection("CAPTURED_BACKGROUND_INACTIVE_WINDOW_STRUCTURE_ONLY")
+                }
+            }
+        } catch (error: Exception) {
+            ownedRoot.recycle(); backgroundChatGptInspectionPollInProgress = false
+            finishBackgroundChatGptInspection("FAILED_WORKER_SUBMISSION:" + error.javaClass.simpleName)
+        }
+    }
+
+    private fun finishBackgroundChatGptInspection(result: String) {
+        backgroundChatGptInspectionArmed = false
+        backgroundChatGptInspectionPollInProgress = false
+        mainHandler.removeCallbacks(backgroundChatGptInspectionPoll)
+        latestBackgroundChatGptInspectionStatus = result
+        DiagnosticLogger.i(TAG, "Background ChatGPT inspection finished result=" + result)
+        HookerNotifications.postOutcome(this, "Background ChatGPT inspection", result)
+        LongToastNotifier.show(this, "Hooker background inspection: " + result)
+    }
+
     /**
      * User-triggered ChatGPT insertion-only diagnostic. No Send or Stop control is
      * ever activated; cleanup is allowed only for the exact fixed test payload.
@@ -241,11 +391,11 @@ class HookerAccessibilityService : AccessibilityService() {
             latestChatGptInsertionStatus = "FAILED_CHATGPT_PACKAGE_NOT_DETECTED"
             return false
         }
-        if (!BuildConfig.DIAGNOSTIC_ONLY || BuildConfig.SEND_ENABLED ||
-            transferEngine?.isRunning == true || crossAppTransferArmed ||
+        // This diagnostic only inserts and clears its own exact test draft; it never sends.
+        if (transferEngine?.isRunning == true || crossAppTransferArmed ||
             pendingChatGPTPayload != null || chatGptDestinationAdapter?.isRunning == true ||
             chatGptInsertionDiagnostic?.isRunning == true || safetyGateTestArmed ||
-            chatGptDiscoveryTestArmed
+            chatGptDiscoveryTestArmed || backgroundChatGptInspectionArmed
         ) {
             latestChatGptInsertionStatus = "FAILED_DIAGNOSTIC_CONFIGURATION_OR_OTHER_OPERATION_ACTIVE"
             return false
@@ -284,6 +434,154 @@ class HookerAccessibilityService : AccessibilityService() {
     }
 
     /**
+     * Explicit, one-shot test send into the currently visible ChatGPT conversation.
+     * The user must confirm in MainActivity. Uncertain delivery is reported and never retried.
+     */
+    private fun startChatGptSendTestInternal(): Boolean {
+        val packageName = configuredChatGptPackage
+        if (packageName != ChatGptDestinationAdapter.PACKAGE_NAME || packageName !in targetPackages) {
+            latestChatGptSendTestStatus = "FAILED_CHATGPT_PACKAGE_NOT_DETECTED"
+            return false
+        }
+        if (!BuildConfig.SEND_ENABLED || BuildConfig.DIAGNOSTIC_ONLY ||
+            automationCoordinator != null || transferEngine?.isRunning == true ||
+            chatGptDestinationAdapter?.isRunning == true ||
+            chatGptInsertionDiagnostic?.isRunning == true ||
+            chatGptSendTestAdapter != null || safetyGateTestArmed ||
+            chatGptDiscoveryTestArmed || chatGptCaptureMode != null ||
+            crossAppTransferArmed || pendingChatGPTPayload != null ||
+            backgroundChatGptInspectionArmed
+        ) {
+            latestChatGptSendTestStatus = "FAILED_SEND_TEST_DISABLED_OR_OTHER_OPERATION_ACTIVE"
+            return false
+        }
+        val launchIntent = packageManager.getLaunchIntentForPackage(packageName)
+        if (launchIntent == null) {
+            latestChatGptSendTestStatus = "FAILED_CHATGPT_LAUNCH_INTENT_NOT_FOUND"
+            return false
+        }
+        val adapter = ChatGptAdapter(this)
+        chatGptSendTestAdapter = adapter
+        latestChatGptSendTestStatus = "LAUNCHING_CHATGPT_FOR_ONE_SHOT_SEND_TEST"
+        val payload = "HOOKER_SEND_TEST_${SystemClock.elapsedRealtime()}"
+        val runId = "chatgpt-send-test-${SystemClock.elapsedRealtime()}"
+        return try {
+            launchIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            startActivity(launchIntent)
+            val send = Runnable {
+                chatGptSendTestPoll = null
+                if (chatGptSendTestAdapter !== adapter) return@Runnable
+                latestChatGptSendTestStatus = "PREPARING_AND_DISPATCHING_ONE_SEND_ATTEMPT"
+                adapter.injectAndSend(payload, runId) { attemptResult ->
+                    when (attemptResult) {
+                        is AdapterResult.Ready -> {
+                            latestChatGptSendTestStatus = "ANDROID_SEND_GESTURE_COMPLETED_VERIFYING_UI"
+                            beginChatGptSendTestVerification(adapter, attemptResult.value)
+                        }
+                        is AdapterResult.Failed ->
+                            finishChatGptSendTest(adapter, "SEND_NOT_ATTEMPTED:" + attemptResult.reason)
+                        is AdapterResult.Unknown ->
+                            finishChatGptSendTest(adapter, "SEND_OUTCOME_UNKNOWN_NO_RETRY:" + attemptResult.reason)
+                    }
+                }
+            }
+            chatGptSendTestPoll = send
+            mainHandler.postDelayed(send, 1_500L)
+            DiagnosticLogger.w(TAG, "User-confirmed one-shot ChatGPT send test armed; payloadChars=" + payload.length)
+            true
+        } catch (error: Exception) {
+            finishChatGptSendTest(adapter, "FAILED_CHATGPT_LAUNCH_EXCEPTION:" + error.javaClass.simpleName)
+            false
+        }
+    }
+
+
+    /**
+     * A completed Android gesture proves only that the tap gesture ran. Poll the
+     * destination UI for bounded, repeated evidence; never retry the submission.
+     * Even a cleared composer plus exact visible text does not prove outgoing
+     * message ownership or backend delivery.
+     */
+    private fun beginChatGptSendTestVerification(
+        adapter: ChatGptAdapter,
+        attempt: SubmissionAttempt
+    ) {
+        chatGptSendTestVerifyDeadlineAt = SystemClock.elapsedRealtime() + 6_000L
+        chatGptSendTestPositiveObservations = 0
+        chatGptSendTestLastVerifyReason = "NO_POST_SEND_OBSERVATION"
+        pollChatGptSendTestVerification(adapter, attempt)
+    }
+
+    private fun pollChatGptSendTestVerification(
+        adapter: ChatGptAdapter,
+        attempt: SubmissionAttempt
+    ) {
+        if (chatGptSendTestAdapter !== adapter) return
+        if (SystemClock.elapsedRealtime() >= chatGptSendTestVerifyDeadlineAt) {
+            val result = if (chatGptSendTestPositiveObservations == 1) {
+                "SEND_GESTURE_COMPLETED_ONE_POSITIVE_UI_OBSERVATION_STABILITY_NOT_CONFIRMED_OUTGOING_OWNERSHIP_UNVERIFIED"
+            } else {
+                "SEND_GESTURE_COMPLETED_UI_VERIFICATION_TIMED_OUT_DELIVERY_UNCERTAIN:" +
+                    chatGptSendTestLastVerifyReason
+            }
+            finishChatGptSendTest(adapter, result)
+            return
+        }
+
+        when (val evidence = adapter.verifyUiAcceptance(attempt)) {
+            is AdapterResult.Ready -> {
+                if (evidence.value.composerEmpty && evidence.value.exactPayloadVisible) {
+                    chatGptSendTestPositiveObservations++
+                    chatGptSendTestLastVerifyReason = "COMPOSER_EMPTY_AND_EXACT_PAYLOAD_VISIBLE"
+                    if (chatGptSendTestPositiveObservations >= 2) {
+                        finishChatGptSendTest(
+                            adapter,
+                            "SEND_GESTURE_COMPLETED_TWO_STABLE_UI_OBSERVATIONS_COMPOSER_CLEARED_EXACT_PAYLOAD_VISIBLE_OUTGOING_OWNERSHIP_UNVERIFIED_BACKEND_UNCONFIRMED"
+                        )
+                        return
+                    }
+                } else {
+                    chatGptSendTestPositiveObservations = 0
+                    chatGptSendTestLastVerifyReason = if (evidence.value.composerEmpty) {
+                        "COMPOSER_EMPTY_PAYLOAD_NOT_REOBSERVED"
+                    } else {
+                        "COMPOSER_NOT_EMPTY"
+                    }
+                }
+            }
+            is AdapterResult.Failed -> {
+                finishChatGptSendTest(adapter, "SEND_GESTURE_COMPLETED_UI_VERIFY_FAILED:" + evidence.reason)
+                return
+            }
+            is AdapterResult.Unknown -> {
+                chatGptSendTestPositiveObservations = 0
+                chatGptSendTestLastVerifyReason = evidence.reason
+            }
+        }
+
+        val next = Runnable {
+            chatGptSendTestPoll = null
+            pollChatGptSendTestVerification(adapter, attempt)
+        }
+        chatGptSendTestPoll = next
+        if (!mainHandler.postDelayed(next, 500L)) {
+            finishChatGptSendTest(adapter, "SEND_GESTURE_COMPLETED_UI_VERIFY_POLL_SCHEDULING_FAILED")
+        }
+    }
+
+    private fun finishChatGptSendTest(adapter: ChatGptAdapter, result: String) {
+        if (chatGptSendTestAdapter !== adapter) return
+        chatGptSendTestPoll?.let(mainHandler::removeCallbacks)
+        chatGptSendTestPoll = null
+        adapter.cancel()
+        chatGptSendTestAdapter = null
+        latestChatGptSendTestStatus = result
+        DiagnosticLogger.i(TAG, "ChatGPT one-shot send test finished result=" + result)
+        HookerNotifications.postOutcome(this, "ChatGPT one-shot send test", result)
+        LongToastNotifier.show(this, "Hooker ChatGPT send test: " + result)
+    }
+
+    /**
      * Launch ChatGPT and invoke the read-only destination adapter with a fixed,
      * non-user dummy value. The adapter records only its length and performs no
      * text insertion, click, gesture, or submission.
@@ -298,7 +596,7 @@ class HookerAccessibilityService : AccessibilityService() {
         }
         if (transferEngine?.isRunning == true || crossAppTransferArmed ||
             pendingChatGPTPayload != null || chatGptDestinationAdapter?.isRunning == true ||
-            safetyGateTestArmed || chatGptDiscoveryTestArmed
+            safetyGateTestArmed || chatGptDiscoveryTestArmed || backgroundChatGptInspectionArmed
         ) {
             latestChatGptDiscoveryStatus = "FAILED_OTHER_OPERATION_ACTIVE"
             return false
@@ -346,7 +644,8 @@ class HookerAccessibilityService : AccessibilityService() {
             latestChatGptSafetyGateStatus = "FAILED_SAFETY_CHECK:CHATGPT_PACKAGE_NOT_DETECTED"
             return false
         }
-        if (transferEngine?.isRunning == true || crossAppTransferArmed || pendingChatGPTPayload != null) {
+        if (transferEngine?.isRunning == true || crossAppTransferArmed ||
+            pendingChatGPTPayload != null || backgroundChatGptInspectionArmed) {
             latestChatGptSafetyGateStatus = "FAILED_SAFETY_CHECK:OTHER_TRANSFER_ACTIVE"
             return false
         }
@@ -481,9 +780,12 @@ class HookerAccessibilityService : AccessibilityService() {
         LongToastNotifier.show(this, "Hooker safety gate: " + result)
     }
 
-    private fun armChatGptCaptureInternal(targetText: String): Boolean {
+    private fun armChatGptCaptureInternal(
+        targetText: String,
+        mode: ChatGptCaptureMode = ChatGptCaptureMode.TREE
+    ): Boolean {
         val packageName = configuredChatGptPackage
-        if (targetText.isBlank() || targetText.length > 256) {
+        if (mode == ChatGptCaptureMode.TREE && (targetText.isBlank() || targetText.length > 256)) {
             latestChatGptCaptureStatus = "FAILED_INVALID_PROBE_TARGET"
             DiagnosticLogger.w(TAG, "ChatGPT diagnostic not armed: probe target must contain 1..256 characters")
             return false
@@ -498,13 +800,13 @@ class HookerAccessibilityService : AccessibilityService() {
         mainHandler.removeCallbacks(chatGptCapturePoll)
         latestDump = null
         chatGptCaptureTargetText = targetText
-        chatGptCaptureMode = ChatGptCaptureMode.TREE
+        chatGptCaptureMode = mode
         chatGptCaptureDeadline = SystemClock.elapsedRealtime() + 60_000L
         chatGptCapturePollCount = 0
         chatGptCaptureLastPollReason = "NO_POLL_OBSERVATION"
         chatGptCaptureLastChatGptScanReason = "NO_CHATGPT_ROOT_OBSERVED"
         latestChatGptCaptureStatus = "ARMED_WAITING_FOR_VISIBLE_CHATGPT_WINDOW"
-        DiagnosticLogger.i(TAG, "Read-only ChatGPT capture armed for visible window package=" + packageName + "; polling every 500ms for up to 60s; composer focus is not required")
+        DiagnosticLogger.i(TAG, "Read-only ChatGPT capture armed; mode=" + mode + "; package=" + packageName + "; polling every 500ms for up to 60s")
         if (!mainHandler.post(chatGptCapturePoll)) {
             chatGptCaptureMode = null
             latestChatGptCaptureStatus = "FAILED_POLL_SCHEDULING"
@@ -659,7 +961,25 @@ class HookerAccessibilityService : AccessibilityService() {
                             failureReason = "STALE_BEFORE_START"
                         )
                     } else {
-                        inspectChatGptTree(ownedRoot, ownedBounds, targetText)
+                        if (mode == ChatGptCaptureMode.LAST_MESSAGES_STRUCTURE) {
+                            val report = LastMessageDumper.dumpStructure(
+                                packageName = ownedRoot.packageName?.toString().orEmpty(),
+                                root = ownedRoot,
+                                expectedPackage = configuredChatGptPackage.orEmpty()
+                            )
+                            ChatGptTreeInspection(
+                                ready = report != null,
+                                contextLimitDetected = false,
+                                scanTruncated = report?.contains("traversalComplete=false") == true,
+                                dump = report,
+                                contextReport = "STRUCTURE_DIAGNOSTIC_ONLY",
+                                probeReport = null,
+                                probeStatus = "NOT_RUN",
+                                failureReason = if (report == null) "STRUCTURE_CONTAINER_NOT_FOUND" else "CAPTURED"
+                            )
+                        } else {
+                            inspectChatGptTree(ownedRoot, ownedBounds, targetText)
+                        }
                     }
                 } catch (error: Exception) {
                     val failure = if (error is InterruptedException) {
@@ -906,7 +1226,7 @@ class HookerAccessibilityService : AccessibilityService() {
             chatGptInsertionDiagnostic?.isRunning == true ||
             safetyGateTestArmed || chatGptDiscoveryTestArmed ||
             chatGptCaptureMode != null || crossAppTransferArmed ||
-            pendingChatGPTPayload != null
+            pendingChatGPTPayload != null || backgroundChatGptInspectionArmed
         ) {
             latestAutomationLoopStatus = "FAILED_OTHER_OPERATION_ACTIVE"
             return false
@@ -974,8 +1294,12 @@ class HookerAccessibilityService : AccessibilityService() {
             DiagnosticLogger.w(TAG, "DeepSeek send test blocked by build safety flags")
             return false
         }
-        if (transferEngine?.isRunning == true) {
-            latestTransferStatus = "FAILED_TRANSFER_ALREADY_RUNNING"
+        if (transferEngine?.isRunning == true || backgroundChatGptInspectionArmed) {
+            latestTransferStatus = if (backgroundChatGptInspectionArmed) {
+                "FAILED_BACKGROUND_INSPECTION_ACTIVE"
+            } else {
+                "FAILED_TRANSFER_ALREADY_RUNNING"
+            }
             return false
         }
         latestTransferStatus = "RUNNING"
@@ -1032,6 +1356,26 @@ class HookerAccessibilityService : AccessibilityService() {
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
         if (event == null) return
         val packageName = event.packageName?.toString() ?: return
+
+        // Automatically arm one bounded, read-only background-window inspection
+        // when Hooker enters the foreground. A transition to another app ends
+        // that session and cancels pending/active inspection; content-change
+        // events from an inactive split-screen pane do not reset the session.
+        if (event.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) {
+            val wasHookerForeground = backgroundInspectionForegroundSession.isHookerForeground()
+            val shouldAutoArm = backgroundInspectionForegroundSession.onWindowStateChanged(packageName)
+            if (shouldAutoArm) {
+                mainHandler.removeCallbacks(automaticBackgroundInspectionArm)
+                if (!mainHandler.postDelayed(automaticBackgroundInspectionArm, 750L)) {
+                    latestBackgroundChatGptInspectionStatus = "FAILED_AUTO_ARM_SCHEDULING"
+                }
+            } else if (packageName != "com.hooker" && wasHookerForeground) {
+                mainHandler.removeCallbacks(automaticBackgroundInspectionArm)
+                if (backgroundChatGptInspectionArmed) {
+                    finishBackgroundChatGptInspection("FAILED_HOOKER_LEFT_FOREGROUND")
+                }
+            }
+        }
 
         // The test scan is gated by a real foreground transition event from the
         // discovered ChatGPT package, not merely by Hooker's current root window.
@@ -1165,6 +1509,11 @@ class HookerAccessibilityService : AccessibilityService() {
     }
 
     override fun onInterrupt() {
+        backgroundInspectionForegroundSession.reset()
+        mainHandler.removeCallbacks(automaticBackgroundInspectionArm)
+        if (backgroundChatGptInspectionArmed) {
+            finishBackgroundChatGptInspection("CANCELLED_SERVICE_INTERRUPTED")
+        }
         chatGptCaptureMode = null
         cancelDiagnosticScan("SERVICE_INTERRUPTED")
         safetyGateTestArmed = false
@@ -1177,6 +1526,10 @@ class HookerAccessibilityService : AccessibilityService() {
         chatGptDestinationAdapter = null
         chatGptInsertionDiagnostic?.cancel()
         chatGptInsertionDiagnostic = null
+        chatGptSendTestPoll?.let(mainHandler::removeCallbacks)
+        chatGptSendTestPoll = null
+        chatGptSendTestAdapter?.cancel()
+        chatGptSendTestAdapter = null
         pendingChatGPTPayload = null
         DiagnosticLogger.w(TAG, "Accessibility service interrupted; pending ChatGPT work cancelled")
     }
@@ -1192,6 +1545,10 @@ class HookerAccessibilityService : AccessibilityService() {
         chatGptDiscoveryTestArmed = false
         mainHandler.removeCallbacks(safetyGatePoll)
         mainHandler.removeCallbacks(chatGptCapturePoll)
+        mainHandler.removeCallbacks(backgroundChatGptInspectionPoll)
+        mainHandler.removeCallbacks(automaticBackgroundInspectionArm)
+        backgroundInspectionForegroundSession.reset()
+        backgroundChatGptInspectionArmed = false
         pendingChatGPTPayload = null
         automationCoordinator?.cancel()
         automationCoordinator = null
@@ -1201,6 +1558,10 @@ class HookerAccessibilityService : AccessibilityService() {
         chatGptDestinationAdapter = null
         chatGptInsertionDiagnostic?.shutdown()
         chatGptInsertionDiagnostic = null
+        chatGptSendTestPoll?.let(mainHandler::removeCallbacks)
+        chatGptSendTestPoll = null
+        chatGptSendTestAdapter?.cancel()
+        chatGptSendTestAdapter = null
         if (activeService === this) activeService = null
         super.onDestroy()
     }

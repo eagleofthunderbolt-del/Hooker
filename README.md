@@ -13,6 +13,10 @@ Hooker is an Android accessibility-based UI automation experiment. The default `
 - ChatGPT diagnostics poll the active window every 500 ms for up to 60 seconds. Capture occurs when either:
   - a visible, focused, editable node with non-empty screen bounds is present; or
   - a known context-limit phrase is found in a visible, on-screen node.
+- Provides **Arm ChatGPT Last 3 Message Structure Dump**. It reports every visible scrollable candidate found within the bounded traversal, including nested candidates and their hierarchy relationship. For each candidate it reports only the last three direct children in accessibility order, subtree paths, class/resource IDs, screen and relative bounds, visibility/control flags, text-node presence counts, and clickable-control candidates. It does not stringify or emit message text or content descriptions. Scrollable candidates and their children remain unclassified; sender identity and message boundaries are explicitly NOT_PERFORMED.
+- Provides **TEST CHATGPT DISCOVERY + INSERTION (NO SEND)**. It inserts a fixed diagnostic draft and clears it only if the unique, freshly reacquired composer still contains that exact test value. It never activates Send or Stop.
+- Provides **SEND ONE CHATGPT TEST MESSAGE**, behind a separate confirmation dialog. It sends one generated HOOKER_SEND_TEST marker to the currently open ChatGPT conversation. It does not retry an uncertain submission. Immediately before the one Send gesture, it reacquires the same ChatGPT window, reruns the context-limit preflight, and verifies the exact test payload remains in the unique composer and that the freshly located Send control is actionable.
+- After the Android Send gesture callback, the send test polls UI evidence for up to six seconds and requires two consecutive positive observations of an empty composer plus the exact marker visible in the window. This is evidence that the UI reacted, not proof that the marker belongs to a validated outgoing message or that a backend accepted it. The diagnostic reports outgoing ownership as unverified and backend delivery as unconfirmed.
 - The ChatGPT context scanner checks only these phrases: `Continue in a new chat`, `Message too long`, and `Context limit`. It reports the matched phrase and node metadata (class, resource ID, visibility, enabled state, and bounds). It does not copy arbitrary node text into the dump or logs.
 - A context-limit-triggered capture is structural-only. It does not invoke the last-message raw-text dumper.
 - The scanner is bounded to 3,000 nodes and 40 levels. Its report identifies a truncated scan; absence of a match in a truncated scan is inconclusive.
@@ -51,3 +55,23 @@ Before ChatGPT insertion, the destination adapter performs a fresh bounded conte
 ## Validation status
 
 CI success verifies compilation and artifact upload only. It does not prove the diagnostic capture works on a physical device, that the detected ChatGPT package is correct on a given device, or that any message reached a backend. The ChatGPT tree and context-limit capture paths still require device validation.
+
+
+## Experimental GPT-to-GPT Personal/Work loop
+
+- The first two-agent target is ChatGPT in two Android profiles: an explicitly configured Implementer and an independently configured Reviewer. The role assignment is not inferred from whichever profile is currently active.
+- `GptToGptLoopStateMachine` is a pure, fail-closed policy component. It requires distinct Personal/Work profile slots, distinct verified Android user IDs, the ChatGPT package, and window IDs before it can start.
+- The handoff requires a complete Implementer response and preservation of the exact task ID, task, response, and caller-supplied evidence payload before a Reviewer submission attempt.
+- Each exact payload gets one submission attempt. Uncertain, ambiguous, or timed-out delivery halts; it is never automatically resent.
+- Reviewer UI receipt and Reviewer verdict are separate states. Only an independently evidenced `ACCEPTED` verdict completes the review; `REJECTED` requires an owner-authorized correction cycle; `AMBIGUOUS` halts.
+- This is **policy and unit-test scaffolding only**. It is not wired to live accessibility actions, profile discovery, UI acceptance observation, or ChatGPT conversation capture.
+- Critical platform blocker: the current accessibility window resolver observes package name, window ID, and bounds, but does not establish the Android user ID/profile type for each target app window. Do not mark a profile binding verified based on package/window geometry or active-window order. Live execution remains disabled until a trustworthy Android profile-identity source is implemented and validated on-device.
+- The existing DeepSeek adapters and five-hop coordinator are not used by this GPT-to-GPT policy component and are preserved unchanged.
+
+
+## Separate ChatGPT split-screen test stages
+
+- **Background inspection** is passive. Hooker remains the active app while ChatGPT is resolved from one inactive split-screen application window. The diagnostic captures only the bounded metadata-only structure report and then revalidates that Hooker remains foreground and the same ChatGPT window remains inactive.
+- Background inspection does not launch or activate ChatGPT, change focus, insert text, click controls, dispatch gestures, or send messages. It fails closed if the target is absent, ambiguous, inaccessible, or any application window cannot be resolved.
+- **Foreground sending** remains the existing user-confirmed one-shot test and explicitly launches ChatGPT. It is not evidence of background operation.
+- **Background sending** is not implemented and remains blocked until background inspection is validated on a physical split-screen device and separately reviewed.

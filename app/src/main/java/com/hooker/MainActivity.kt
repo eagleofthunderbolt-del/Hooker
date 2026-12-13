@@ -161,6 +161,32 @@ class MainActivity : Activity() {
                 }
             }
         }
+        val armLastMessagesStructureDump = Button(this).apply {
+            text = "Arm ChatGPT Last 3 Message Structure Dump"
+            setOnClickListener {
+                refreshTargets()
+                HookerAccessibilityService.configureTargetPackages(detectedTargets, detectedChatGptPackage)
+                if (HookerAccessibilityService.armChatGptLastMessagesStructureDump()) {
+                    displayedDump = null
+                    status.text = "Read-only metadata diagnostic armed. Keep ChatGPT visible. It reports all visible scrollable candidates, including nested candidates, and the last three direct children of each. It does not emit message text, infer sender identity, or send."
+                } else {
+                    status.text = HookerAccessibilityService.latestChatGptCaptureStatus
+                        ?: "FAILED_SERVICE_DISCONNECTED"
+                }
+            }
+        }
+        val testBackgroundChatGptInspection = Button(this).apply {
+            text = "INSPECT INACTIVE CHATGPT SPLIT-SCREEN WINDOW"
+            setOnClickListener {
+                refreshTargets()
+                HookerAccessibilityService.configureTargetPackages(detectedTargets, detectedChatGptPackage)
+                if (HookerAccessibilityService.startBackgroundChatGptInspection()) {
+                    status.text = "Passive inspection armed. Keep Hooker foreground and ChatGPT inactive in the other split-screen pane. Do not switch apps or interact with ChatGPT."
+                } else {
+                    status.text = HookerAccessibilityService.latestBackgroundChatGptInspectionStatus ?: "FAILED_SERVICE_DISCONNECTED"
+                }
+            }
+        }
         val testChatGptInsertion = Button(this).apply {
             text = "TEST CHATGPT DISCOVERY + INSERTION (NO SEND)"
             setOnClickListener {
@@ -172,6 +198,26 @@ class MainActivity : Activity() {
                     status.text = HookerAccessibilityService.latestChatGptInsertionStatus
                         ?: "FAILED_SERVICE_DISCONNECTED"
                 }
+            }
+        }
+        val testChatGptSend = Button(this).apply {
+            text = "SEND ONE CHATGPT TEST MESSAGE"
+            setOnClickListener {
+                AlertDialog.Builder(this@MainActivity)
+                    .setTitle("Send a test message?")
+                    .setMessage("Hooker will send one clearly marked test message to the currently open ChatGPT conversation. It will not retry if delivery is uncertain. Continue?")
+                    .setNegativeButton("Cancel", null)
+                    .setPositiveButton("Send once") { _, _ ->
+                        refreshTargets()
+                        HookerAccessibilityService.configureTargetPackages(detectedTargets, detectedChatGptPackage)
+                        if (HookerAccessibilityService.startChatGptSendTest()) {
+                            status.text = "One-shot ChatGPT send test started. Do not tap Send manually while it runs."
+                        } else {
+                            status.text = HookerAccessibilityService.latestChatGptSendTestStatus
+                                ?: "FAILED_SERVICE_DISCONNECTED"
+                        }
+                    }
+                    .show()
             }
         }
         val copy = Button(this).apply {
@@ -215,7 +261,10 @@ class MainActivity : Activity() {
                 addView(diagnostics)
                 addView(dump)
                 addView(armChatGptDump)
+                addView(armLastMessagesStructureDump)
+                addView(testBackgroundChatGptInspection)
                 addView(testChatGptInsertion)
+                addView(testChatGptSend)
                 addView(copy)
                 addView(save)
                 addView(refresh)
@@ -297,6 +346,12 @@ class MainActivity : Activity() {
         }
         HookerAccessibilityService.latestChatGptInsertionStatus?.let { result ->
             status.text = "ChatGPT insertion diagnostic: " + result
+        }
+        HookerAccessibilityService.latestChatGptSendTestStatus?.let { result ->
+            status.text = "ChatGPT send test: " + result
+        }
+        HookerAccessibilityService.latestBackgroundChatGptInspectionStatus?.let { result ->
+            status.text = "Background ChatGPT inspection: " + result
         }
         HookerAccessibilityService.latestAutomationLoopStatus?.let { result ->
             status.text = "Automation loop: " + result

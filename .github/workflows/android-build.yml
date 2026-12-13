@@ -2,9 +2,9 @@ name: Android build
 
 on:
   push:
-    branches: [main, feature/hooker-dest-001, feature/reverse-adapters-atomic]
+    branches: [main, feature/hooker-dest-001, feature/reverse-adapters-atomic, feature/gpt-to-gpt-personal-work-loop]
   pull_request:
-    branches: [main]
+    branches: [main, feature/reverse-adapters-atomic]
   workflow_dispatch:
 
 permissions:
