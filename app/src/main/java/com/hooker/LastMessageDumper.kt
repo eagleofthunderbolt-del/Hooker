@@ -389,7 +389,7 @@ internal object LastMessageDumper {
         val bounds = Rect().also(node::getBoundsInScreen)
         reports +=
             "NODE path=$path class=${node.className ?: "null"} viewId=${node.viewIdResourceName ?: "null"} " +
-            "bounds=${bounds.flattenToString()} relativeToParentMessage=${relativeBounds(bounds, parentBounds)} " +
+            "bounds=${bounds.flattenToString()} relativeToScrollableContainer=${relativeBounds(bounds, parentBounds)} " +
             "relativeToWindow=${relativeBounds(bounds, windowBounds)} visible=${node.isVisibleToUser} " +
             "enabled=${node.isEnabled} clickable=${node.isClickable} focusable=${node.isFocusable} " +
             "focused=${node.isFocused} editable=${node.isEditable} scrollable=${node.isScrollable} " +
