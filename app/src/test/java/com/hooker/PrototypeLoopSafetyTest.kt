@@ -4,22 +4,50 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class PrototypeLoopSafetyTest {
+    private fun acceptanceEvidence(
+        status: AcceptanceStatus = AcceptanceStatus.ACCEPTED,
+        targetWindowMatched: Boolean = true,
+        baselineEstablished: Boolean = true,
+        composerEmpty: Boolean = true,
+        newOutgoingMessageObserved: Boolean = true,
+        exactPayloadVisible: Boolean = true,
+        senderEvidence: SenderEvidence = SenderEvidence.SEMANTIC,
+        stableObservations: Int = 2,
+        reasonCode: String = "ACCEPTED"
+    ) = UiAcceptanceEvidence(
+        status = status,
+        targetWindowMatched = targetWindowMatched,
+        baselineEstablished = baselineEstablished,
+        composerEmpty = composerEmpty,
+        newOutgoingMessageObserved = newOutgoingMessageObserved,
+        exactPayloadVisible = exactPayloadVisible,
+        senderEvidence = senderEvidence,
+        stableObservations = stableObservations,
+        reasonCode = reasonCode
+    )
+
     @Test fun composerClearingAloneCannotAuthorizeTheNextHop() {
-        assertFalse(UiAcceptanceEvidence(composerEmpty = true).isPositive)
+        assertFalse(
+            acceptanceEvidence(
+                status = AcceptanceStatus.AMBIGUOUS,
+                targetWindowMatched = false,
+                baselineEstablished = false,
+                composerEmpty = true,
+                newOutgoingMessageObserved = false,
+                exactPayloadVisible = false,
+                senderEvidence = SenderEvidence.UNKNOWN,
+                stableObservations = 0,
+                reasonCode = "INSUFFICIENT_EVIDENCE"
+            ).isPositive
+        )
     }
 
     @Test fun nextHopRequiresComposerClearAndNewOutgoingMessage() {
         assertTrue(
-            UiAcceptanceEvidence(
-                composerEmpty = true,
-                newOutgoingMessageObserved = true
-            ).isPositive
+            acceptanceEvidence(composerEmpty = true, newOutgoingMessageObserved = true).isPositive
         )
         assertFalse(
-            UiAcceptanceEvidence(
-                composerEmpty = false,
-                newOutgoingMessageObserved = true
-            ).isPositive
+            acceptanceEvidence(composerEmpty = false, newOutgoingMessageObserved = true).isPositive
         )
     }
 
@@ -121,7 +149,7 @@ class PrototypeLoopSafetyTest {
     }
 
     @Test fun exactPayloadVisibilityAloneCannotAuthorizeNextHop() {
-        val evidence = UiAcceptanceEvidence(
+        val evidence = acceptanceEvidence(
             composerEmpty = true,
             newOutgoingMessageObserved = false,
             exactPayloadVisible = true
