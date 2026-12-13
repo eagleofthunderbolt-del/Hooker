@@ -222,6 +222,10 @@ class HookerAccessibilityService : AccessibilityService() {
     }
 
     private fun armDeepSeekToChatGPTTransferInternal(): Boolean {
+        if (backgroundChatGptInspectionArmed) {
+            latestCrossAppStatus = "FAILED_BACKGROUND_INSPECTION_ACTIVE"
+            return false
+        }
         if (TransferEngine.DEEPSEEK_PACKAGE !in targetPackages ||
             ChatGptDestinationAdapter.PACKAGE_NAME !in targetPackages
         ) {
@@ -571,7 +575,7 @@ class HookerAccessibilityService : AccessibilityService() {
         }
         if (transferEngine?.isRunning == true || crossAppTransferArmed ||
             pendingChatGPTPayload != null || chatGptDestinationAdapter?.isRunning == true ||
-            safetyGateTestArmed || chatGptDiscoveryTestArmed
+            safetyGateTestArmed || chatGptDiscoveryTestArmed || backgroundChatGptInspectionArmed
         ) {
             latestChatGptDiscoveryStatus = "FAILED_OTHER_OPERATION_ACTIVE"
             return false
@@ -619,7 +623,8 @@ class HookerAccessibilityService : AccessibilityService() {
             latestChatGptSafetyGateStatus = "FAILED_SAFETY_CHECK:CHATGPT_PACKAGE_NOT_DETECTED"
             return false
         }
-        if (transferEngine?.isRunning == true || crossAppTransferArmed || pendingChatGPTPayload != null) {
+        if (transferEngine?.isRunning == true || crossAppTransferArmed ||
+            pendingChatGPTPayload != null || backgroundChatGptInspectionArmed) {
             latestChatGptSafetyGateStatus = "FAILED_SAFETY_CHECK:OTHER_TRANSFER_ACTIVE"
             return false
         }
