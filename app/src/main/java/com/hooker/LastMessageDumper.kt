@@ -205,7 +205,7 @@ internal object LastMessageDumper {
                 state.records += TextRecord(
                     if (path.isEmpty()) "root" else path.joinToString("."),
                     node.className?.toString() ?: "null", node.viewIdResourceName,
-                    screen, screen.toDiagnosticBounds().relativeTo(messageBounds), node.isVisibleToUser, ownText
+                    screen.toDiagnosticBounds(), screen.toDiagnosticBounds().relativeTo(messageBounds), node.isVisibleToUser, ownText
                 )
             }
             for (i in 0 until node.childCount) {
