@@ -43,8 +43,8 @@ class StructureDiagnosticPolicyTest {
             nearestScrollableAncestorPath("root/2/5", listOf("root", "root/2"))
         )
         assertEquals(
-            "root/2",
-            nearestScrollableAncestorPath("root/2/5", listOf("root", "root/2"))
+            "root",
+            nearestScrollableAncestorPath("root/20/5", listOf("root", "root/2"))
         )
     }
 }
