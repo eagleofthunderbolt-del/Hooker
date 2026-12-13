@@ -45,17 +45,17 @@ class LastMessageDumperGeometryTest {
     @Test
     fun computesTextNodeBoundsRelativeToEachParentMessage() {
         val fixtures = listOf(
-            Pair(
+            Triple(
                 DiagnosticBounds(100, 200, 500, 500),
                 DiagnosticBounds(120, 240, 300, 280),
                 DiagnosticBounds(20, 40, 200, 80)
             ),
-            Pair(
+            Triple(
                 DiagnosticBounds(650, 700, 1150, 1000),
                 DiagnosticBounds(690, 750, 1050, 810),
                 DiagnosticBounds(40, 50, 400, 110)
             ),
-            Pair(
+            Triple(
                 DiagnosticBounds(40, 1100, 480, 1400),
                 DiagnosticBounds(64, 1140, 420, 1200),
                 DiagnosticBounds(24, 40, 380, 100)
