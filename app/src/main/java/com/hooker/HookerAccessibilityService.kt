@@ -351,7 +351,10 @@ class HookerAccessibilityService : AccessibilityService() {
                     if (!backgroundChatGptInspectionArmed) return@post
                     val verification = BackgroundChatGptWindowResolver.resolve(this, packageName)
                     val verifiedRoot = verification.root
-                    val sameWindow = verification.status == "FOUND_INACTIVE_CHATGPT_WINDOW" && verification.windowId == capturedWindowId
+                    val sameWindow = verification.status == "FOUND_INACTIVE_CHATGPT_WINDOW" &&
+                        verification.windowId == capturedWindowId &&
+                        verification.bounds == capturedBounds &&
+                        verification.isActive == false
                     verifiedRoot?.recycle()
                     if (!sameWindow) { finishBackgroundChatGptInspection("FAILED_BACKGROUND_WINDOW_CHANGED:" + verification.status); return@post }
                     if (report.isNullOrBlank()) { finishBackgroundChatGptInspection("FAILED_STRUCTURE_CAPTURE_UNAVAILABLE"); return@post }
