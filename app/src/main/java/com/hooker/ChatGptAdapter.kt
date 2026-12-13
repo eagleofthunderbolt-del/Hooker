@@ -379,7 +379,7 @@ internal class ChatGptAdapter(
         ) {
             return AdapterResult.Failed("INVALID_SUBMISSION_ATTEMPT")
         }
-        val expected = expectedUiEvidence.remove(attempt.runId)
+        val expected = expectedUiEvidence[attempt.runId]
             ?: return AdapterResult.Unknown("POST_SEND_EXPECTED_PAYLOAD_EVIDENCE_MISSING")
         val resolved = when (
             val result = AccessibilityWindowResolver.matches(service, attempt.destinationWindow)
