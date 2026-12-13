@@ -7,8 +7,21 @@ import android.view.accessibility.AccessibilityWindowInfo
 
 /** Resolves ChatGPT from an inactive app window only while Hooker owns the active window. */
 internal object BackgroundChatGptWindowResolver {
-    data class Resolution(val status: String, val root: AccessibilityNodeInfo?, val windowId: Int, val bounds: Rect?)
-    private data class Candidate(val root: AccessibilityNodeInfo, val windowId: Int, val bounds: Rect)
+    data class Resolution(
+        val status: String,
+        val root: AccessibilityNodeInfo?,
+        val windowId: Int,
+        val bounds: Rect?,
+        val isActive: Boolean? = null,
+        val isFocused: Boolean? = null
+    )
+    private data class Candidate(
+        val root: AccessibilityNodeInfo,
+        val windowId: Int,
+        val bounds: Rect,
+        val isActive: Boolean,
+        val isFocused: Boolean
+    )
 
     internal fun isEligibleInactiveTargetWindow(
         rootPackage: String?, expectedPackage: String, isApplicationWindow: Boolean,
@@ -41,7 +54,10 @@ internal object BackgroundChatGptWindowResolver {
                         rootPackage, expectedPackage, true, window.isActive, root.isVisibleToUser,
                         root.windowId, window.id, !bounds.isEmpty
                     )
-                    if (eligible) { candidates += Candidate(root, window.id, Rect(bounds)); root = null }
+                    if (eligible) {
+                        candidates += Candidate(root, window.id, Rect(bounds), window.isActive, window.isFocused)
+                        root = null
+                    }
                 } finally { root?.recycle(); window.recycle() }
             }
         } catch (error: Exception) {
@@ -52,6 +68,9 @@ internal object BackgroundChatGptWindowResolver {
         if (candidates.isEmpty()) return Resolution("INACTIVE_CHATGPT_WINDOW_NOT_FOUND", null, -1, null)
         if (candidates.size != 1) { candidates.forEach { it.root.recycle() }; return Resolution("INACTIVE_CHATGPT_WINDOW_AMBIGUOUS:" + candidates.size, null, -1, null) }
         val selected = candidates.single()
-        return Resolution("FOUND_INACTIVE_CHATGPT_WINDOW", selected.root, selected.windowId, selected.bounds)
+        return Resolution(
+            "FOUND_INACTIVE_CHATGPT_WINDOW", selected.root, selected.windowId,
+            selected.bounds, selected.isActive, selected.isFocused
+        )
     }
 }
