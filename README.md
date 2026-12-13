@@ -51,3 +51,15 @@ Before ChatGPT insertion, the destination adapter performs a fresh bounded conte
 ## Validation status
 
 CI success verifies compilation and artifact upload only. It does not prove the diagnostic capture works on a physical device, that the detected ChatGPT package is correct on a given device, or that any message reached a backend. The ChatGPT tree and context-limit capture paths still require device validation.
+
+
+## Experimental GPT-to-GPT Personal/Work loop
+
+- The first two-agent target is ChatGPT in two Android profiles: an explicitly configured Implementer and an independently configured Reviewer. The role assignment is not inferred from whichever profile is currently active.
+- `GptToGptLoopStateMachine` is a pure, fail-closed policy component. It requires distinct Personal/Work profile slots, distinct verified Android user IDs, the ChatGPT package, and window IDs before it can start.
+- The handoff requires a complete Implementer response and preservation of the exact task ID, task, response, and caller-supplied evidence payload before a Reviewer submission attempt.
+- Each exact payload gets one submission attempt. Uncertain, ambiguous, or timed-out delivery halts; it is never automatically resent.
+- Reviewer UI receipt and Reviewer verdict are separate states. Only an independently evidenced `ACCEPTED` verdict completes the review; `REJECTED` requires an owner-authorized correction cycle; `AMBIGUOUS` halts.
+- This is **policy and unit-test scaffolding only**. It is not wired to live accessibility actions, profile discovery, UI acceptance observation, or ChatGPT conversation capture.
+- Critical platform blocker: the current accessibility window resolver observes package name, window ID, and bounds, but does not establish the Android user ID/profile type for each target app window. Do not mark a profile binding verified based on package/window geometry or active-window order. Live execution remains disabled until a trustworthy Android profile-identity source is implemented and validated on-device.
+- The existing DeepSeek adapters and five-hop coordinator are not used by this GPT-to-GPT policy component and are preserved unchanged.
