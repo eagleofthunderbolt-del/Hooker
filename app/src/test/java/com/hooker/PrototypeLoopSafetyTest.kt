@@ -228,7 +228,7 @@ class PrototypeLoopSafetyTest {
         assertFalse(token.beginUiMutation())
     }
 
-    @Test fun newVisibleTextViewRequiresIncreasedMessageCountAndNewFingerprint() {
+    @Test fun newVisibleAccessibleTextRequiresIncreasedMessageCountAndNewFingerprint() {
         val old = "Earlier assistant answer"
         val baseline = MessageEvidenceFilter.baseline(4, listOf(old))
         val candidate = MessageCandidate("android.widget.TextView", true, "A genuinely new response")
@@ -261,11 +261,13 @@ class PrototypeLoopSafetyTest {
         assertFalse(evidence.candidateIsNew)
     }
 
-    @Test fun nonTextViewAndInvisibleNodesAreRejected() {
+    @Test fun missingClassAndInvisibleNodesAreRejected() {
         val baseline = MessageEvidenceFilter.baseline(0, emptyList())
-        val nonText = MessageCandidate("android.view.View", true, "Response")
-        val invisible = MessageCandidate("android.widget.TextView", false, "Response")
-        assertFalse(MessageEvidenceFilter.evaluate(baseline, 1, nonText).accepted)
+        val virtualComposeNode = MessageCandidate("android.view.View", true, "Response")
+        val missingClass = MessageCandidate(null, true, "Response")
+        val invisible = MessageCandidate("android.view.View", false, "Response")
+        assertTrue(MessageEvidenceFilter.evaluate(baseline, 1, virtualComposeNode).accepted)
+        assertFalse(MessageEvidenceFilter.evaluate(baseline, 1, missingClass).accepted)
         assertFalse(MessageEvidenceFilter.evaluate(baseline, 1, invisible).accepted)
     }
 }
