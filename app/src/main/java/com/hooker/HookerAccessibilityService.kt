@@ -57,6 +57,19 @@ class HookerAccessibilityService : AccessibilityService() {
             private set
 
         @Volatile
+        var latestChatGptSendTestStatus: String? = null
+            private set
+
+        fun startChatGptSendTest(): Boolean {
+            val service = activeService
+            if (service == null) {
+                latestChatGptSendTestStatus = "FAILED_SERVICE_DISCONNECTED"
+                return false
+            }
+            return service.startChatGptSendTestInternal()
+        }
+
+        @Volatile
         var latestAutomationLoopStatus: String? = null
             private set
 
@@ -152,6 +165,8 @@ class HookerAccessibilityService : AccessibilityService() {
     private var automationCoordinator: HookerAutomationLoop.Coordinator? = null
     private var chatGptDestinationAdapter: ChatGptDestinationAdapter? = null
     private var chatGptInsertionDiagnostic: ChatGptInsertionDiagnostic? = null
+    private var chatGptSendTestAdapter: ChatGptAdapter? = null
+    private var chatGptSendTestPoll: Runnable? = null
 
     private enum class ChatGptCaptureMode { TREE, LAST_MESSAGES_STRUCTURE }
 
@@ -284,6 +299,95 @@ class HookerAccessibilityService : AccessibilityService() {
             DiagnosticLogger.e(TAG, "ChatGPT insertion diagnostic launch failed: " + error.javaClass.simpleName)
             false
         }
+    }
+
+    /**
+     * Explicit, one-shot test send into the currently visible ChatGPT conversation.
+     * The user must confirm in MainActivity. Uncertain delivery is reported and never retried.
+     */
+    private fun startChatGptSendTestInternal(): Boolean {
+        val packageName = configuredChatGptPackage
+        if (packageName != ChatGptDestinationAdapter.PACKAGE_NAME || packageName !in targetPackages) {
+            latestChatGptSendTestStatus = "FAILED_CHATGPT_PACKAGE_NOT_DETECTED"
+            return false
+        }
+        if (!BuildConfig.SEND_ENABLED || BuildConfig.DIAGNOSTIC_ONLY ||
+            automationCoordinator != null || transferEngine?.isRunning == true ||
+            chatGptDestinationAdapter?.isRunning == true ||
+            chatGptInsertionDiagnostic?.isRunning == true ||
+            chatGptSendTestAdapter != null || safetyGateTestArmed ||
+            chatGptDiscoveryTestArmed || chatGptCaptureMode != null ||
+            crossAppTransferArmed || pendingChatGPTPayload != null
+        ) {
+            latestChatGptSendTestStatus = "FAILED_SEND_TEST_DISABLED_OR_OTHER_OPERATION_ACTIVE"
+            return false
+        }
+        val launchIntent = packageManager.getLaunchIntentForPackage(packageName)
+        if (launchIntent == null) {
+            latestChatGptSendTestStatus = "FAILED_CHATGPT_LAUNCH_INTENT_NOT_FOUND"
+            return false
+        }
+        val adapter = ChatGptAdapter(this)
+        chatGptSendTestAdapter = adapter
+        latestChatGptSendTestStatus = "LAUNCHING_CHATGPT_FOR_ONE_SHOT_SEND_TEST"
+        val payload = "HOOKER_SEND_TEST_${SystemClock.elapsedRealtime()}"
+        val runId = "chatgpt-send-test-${SystemClock.elapsedRealtime()}"
+        return try {
+            launchIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            startActivity(launchIntent)
+            val send = Runnable {
+                chatGptSendTestPoll = null
+                if (chatGptSendTestAdapter !== adapter) return@Runnable
+                latestChatGptSendTestStatus = "PREPARING_AND_DISPATCHING_ONE_SEND_ATTEMPT"
+                adapter.injectAndSend(payload, runId) { attemptResult ->
+                    when (attemptResult) {
+                        is AdapterResult.Ready -> {
+                            latestChatGptSendTestStatus = "ANDROID_SEND_GESTURE_COMPLETED_VERIFYING_UI"
+                            val verify = Runnable {
+                                if (chatGptSendTestAdapter !== adapter) return@Runnable
+                                val status = when (val evidence = adapter.verifyUiAcceptance(attemptResult.value)) {
+                                    is AdapterResult.Ready -> when {
+                                        evidence.value.composerEmpty && evidence.value.exactPayloadVisible ->
+                                            "SEND_TAP_COMPLETED_COMPOSER_CLEARED_EXACT_PAYLOAD_VISIBLE_OUTGOING_OWNERSHIP_UNVERIFIED"
+                                        evidence.value.composerEmpty ->
+                                            "SEND_TAP_COMPLETED_COMPOSER_CLEARED_PAYLOAD_NOT_REOBSERVED"
+                                        else -> "SEND_TAP_COMPLETED_BUT_COMPOSER_NOT_CLEARED_DELIVERY_UNCERTAIN"
+                                    }
+                                    is AdapterResult.Failed -> "SEND_TAP_COMPLETED_UI_VERIFY_FAILED:" + evidence.reason
+                                    is AdapterResult.Unknown -> "SEND_TAP_COMPLETED_UI_VERIFY_UNKNOWN:" + evidence.reason
+                                }
+                                finishChatGptSendTest(adapter, status)
+                            }
+                            mainHandler.postDelayed(verify, 1_200L)
+                            chatGptSendTestPoll = verify
+                        }
+                        is AdapterResult.Failed ->
+                            finishChatGptSendTest(adapter, "SEND_NOT_ATTEMPTED:" + attemptResult.reason)
+                        is AdapterResult.Unknown ->
+                            finishChatGptSendTest(adapter, "SEND_OUTCOME_UNKNOWN_NO_RETRY:" + attemptResult.reason)
+                    }
+                }
+            }
+            chatGptSendTestPoll = send
+            mainHandler.postDelayed(send, 1_500L)
+            DiagnosticLogger.w(TAG, "User-confirmed one-shot ChatGPT send test armed; payloadChars=" + payload.length)
+            true
+        } catch (error: Exception) {
+            finishChatGptSendTest(adapter, "FAILED_CHATGPT_LAUNCH_EXCEPTION:" + error.javaClass.simpleName)
+            false
+        }
+    }
+
+    private fun finishChatGptSendTest(adapter: ChatGptAdapter, result: String) {
+        if (chatGptSendTestAdapter !== adapter) return
+        chatGptSendTestPoll?.let(mainHandler::removeCallbacks)
+        chatGptSendTestPoll = null
+        adapter.cancel()
+        chatGptSendTestAdapter = null
+        latestChatGptSendTestStatus = result
+        DiagnosticLogger.i(TAG, "ChatGPT one-shot send test finished result=" + result)
+        HookerNotifications.postOutcome(this, "ChatGPT one-shot send test", result)
+        LongToastNotifier.show(this, "Hooker ChatGPT send test: " + result)
     }
 
     /**
@@ -1201,6 +1305,10 @@ class HookerAccessibilityService : AccessibilityService() {
         chatGptDestinationAdapter = null
         chatGptInsertionDiagnostic?.cancel()
         chatGptInsertionDiagnostic = null
+        chatGptSendTestPoll?.let(mainHandler::removeCallbacks)
+        chatGptSendTestPoll = null
+        chatGptSendTestAdapter?.cancel()
+        chatGptSendTestAdapter = null
         pendingChatGPTPayload = null
         DiagnosticLogger.w(TAG, "Accessibility service interrupted; pending ChatGPT work cancelled")
     }
@@ -1225,6 +1333,10 @@ class HookerAccessibilityService : AccessibilityService() {
         chatGptDestinationAdapter = null
         chatGptInsertionDiagnostic?.shutdown()
         chatGptInsertionDiagnostic = null
+        chatGptSendTestPoll?.let(mainHandler::removeCallbacks)
+        chatGptSendTestPoll = null
+        chatGptSendTestAdapter?.cancel()
+        chatGptSendTestAdapter = null
         if (activeService === this) activeService = null
         super.onDestroy()
     }
