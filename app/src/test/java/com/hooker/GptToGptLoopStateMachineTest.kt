@@ -108,6 +108,17 @@ class GptToGptLoopStateMachineTest {
         assertEquals(GptLoopPhase.HALTED, second.phase)
     }
 
+
+    @Test fun handoffCannotOmitOrRewriteAuthorizedTask() {
+        val m = machine()
+        assertTrue(m.authorizeTask("TASK-9", "Preserve the original requirement.", true))
+        assertTrue(m.recordImplementerResponse("Completed implementation.", true))
+        assertFalse(m.preserveExactHandoff(
+            "TASK ID: TASK-9\\nTASK: A different requirement.\\nIMPLEMENTER RESPONSE: Completed implementation."
+        ))
+        assertEquals(GptLoopPhase.HALTED, m.phase)
+    }
+
     @Test fun reviewerRejectionReturnsToImplementerOnlyThroughAuthorizedCorrectionCycle() {
         val m = machine()
         var payload = prepareHandoff(m)
