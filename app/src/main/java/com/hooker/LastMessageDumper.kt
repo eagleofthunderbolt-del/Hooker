@@ -153,4 +153,188 @@ internal object LastMessageDumper {
             }
         }
     }
+
+    private const val STRUCTURE_MAX_NODES = 3_000
+    private const val STRUCTURE_MAX_DEPTH = 60
+    private val ACTION_LABELS = setOf("copy", "read aloud", "share", "more", "more options")
+
+    private data class StructureBudget(var remaining: Int = STRUCTURE_MAX_NODES, var complete: Boolean = true)
+    private data class StructureMetrics(var textNodeCount: Int = 0, var actionControlCount: Int = 0)
+
+    /** Metadata-only ChatGPT diagnostic. Message contents are never emitted or retained. */
+    fun dumpStructure(
+        packageName: String,
+        root: AccessibilityNodeInfo?,
+        expectedPackage: String
+    ): String? {
+        if (root == null || packageName != expectedPackage ||
+            root.packageName?.toString() != expectedPackage
+        ) return null
+
+        val budget = StructureBudget()
+        val scrollables = mutableListOf<Pair<AccessibilityNodeInfo, String>>()
+        findVisibleScrollables(root, "root", 0, budget, scrollables)
+
+        if (scrollables.size != 1) {
+            scrollables.forEach { it.first.recycle() }
+            return buildString {
+                appendLine("HOOKER_LAST_MESSAGE_STRUCTURE_BEGIN")
+                appendLine("package=$packageName")
+                appendLine("scrollableContainerCount=${scrollables.size}")
+                appendLine("containerStatus=" + if (scrollables.isEmpty()) "NOT_FOUND" else "AMBIGUOUS")
+                appendLine("traversalComplete=${budget.complete}")
+                appendLine("traversalNodes=${STRUCTURE_MAX_NODES - budget.remaining}")
+                appendLine("messageContents=NEVER_READ_OR_EMITTED")
+                appendLine("HOOKER_LAST_MESSAGE_STRUCTURE_END")
+            }
+        }
+
+        val (container, containerPath) = scrollables.single()
+        val directChildren = mutableListOf<AccessibilityNodeInfo?>()
+        try {
+            val childCount = container.childCount
+            val firstCandidate = (childCount - MESSAGE_COUNT).coerceAtLeast(0)
+            val directReports = mutableListOf<String>()
+            val allMetrics = mutableListOf<StructureMetrics>()
+            for (index in 0 until childCount) {
+                if (budget.remaining <= 0) {
+                    budget.complete = false
+                    break
+                }
+                val child = container.getChild(index)
+                directChildren += child
+                if (child == null) {
+                    budget.complete = false
+                    directReports += "DIRECT_CHILD index=$index unavailable=true"
+                    allMetrics += StructureMetrics()
+                    continue
+                }
+                val bounds = Rect().also(child::getBoundsInScreen)
+                directReports += "DIRECT_CHILD index=$index class=${child.className ?: "null"} path=$containerPath/$index bounds=${bounds.flattenToString()} visible=${child.isVisibleToUser}"
+                allMetrics += inspectStructureSubtree(child, "$containerPath/$index", 0, budget)
+            }
+
+            val candidateReports = mutableListOf<String>()
+            val lastIndex = minOf(childCount, directChildren.size)
+            for (index in firstCandidate until lastIndex) {
+                val candidate = directChildren[index] ?: continue
+                val metrics = allMetrics[index]
+                val siblingActionControls = allMetrics.indices
+                    .filter { it != index }
+                    .sumOf { allMetrics[it].actionControlCount }
+                val bounds = Rect().also(candidate::getBoundsInScreen)
+                candidateReports +=
+                    "CANDIDATE index=$index class=${candidate.className ?: "null"} " +
+                    "path=$containerPath/$index bounds=${bounds.flattenToString()} " +
+                    "visible=${candidate.isVisibleToUser} textNodeCount=${metrics.textNodeCount} " +
+                    "actionControlsDescendants=${metrics.actionControlCount > 0} " +
+                    "actionControlCountDescendants=${metrics.actionControlCount} " +
+                    "actionControlsSiblingDirectChildren=${siblingActionControls > 0} " +
+                    "actionControlCountSiblingDirectChildren=$siblingActionControls"
+            }
+
+            val complete = budget.complete &&
+                directReports.size == childCount &&
+                candidateReports.size == minOf(MESSAGE_COUNT, childCount)
+            return buildString {
+                appendLine("HOOKER_LAST_MESSAGE_STRUCTURE_BEGIN")
+                appendLine("package=$packageName")
+                appendLine("containerClass=${container.className ?: "null"}")
+                appendLine("containerPath=$containerPath")
+                appendLine("containerBounds=${Rect().also(container::getBoundsInScreen).flattenToString()}")
+                appendLine("containerVisible=${container.isVisibleToUser}")
+                appendLine("containerScrollable=${container.isScrollable}")
+                appendLine("directChildCount=$childCount")
+                appendLine("directChildrenReported=${directReports.size}")
+                appendLine("candidateCount=${candidateReports.size}")
+                appendLine("candidateRange=$firstCandidate..${(lastIndex - 1).coerceAtLeast(firstCandidate)}")
+                appendLine("messageContents=NEVER_READ_OR_EMITTED")
+                directReports.forEach(::appendLine)
+                candidateReports.forEach(::appendLine)
+                appendLine("traversalNodes=${STRUCTURE_MAX_NODES - budget.remaining}")
+                appendLine("traversalComplete=$complete")
+                appendLine("traversalLimit=nodes:$STRUCTURE_MAX_NODES,depth:$STRUCTURE_MAX_DEPTH")
+                appendLine("HOOKER_LAST_MESSAGE_STRUCTURE_END")
+            }
+        } finally {
+            directChildren.forEach { it?.recycle() }
+            container.recycle()
+        }
+    }
+
+    private fun findVisibleScrollables(
+        node: AccessibilityNodeInfo,
+        path: String,
+        depth: Int,
+        budget: StructureBudget,
+        matches: MutableList<Pair<AccessibilityNodeInfo, String>>
+    ) {
+        if (depth > STRUCTURE_MAX_DEPTH || budget.remaining <= 0) {
+            budget.complete = false
+            return
+        }
+        budget.remaining--
+        if (node.isVisibleToUser && node.isScrollable) {
+            matches += AccessibilityNodeInfo.obtain(node) to path
+            if (matches.size > 1) return
+        }
+        for (index in 0 until node.childCount) {
+            if (budget.remaining <= 0 || matches.size > 1) {
+                budget.complete = false
+                return
+            }
+            val child = node.getChild(index)
+            if (child == null) {
+                budget.complete = false
+                continue
+            }
+            try {
+                findVisibleScrollables(child, "$path/$index", depth + 1, budget, matches)
+            } finally {
+                child.recycle()
+            }
+        }
+    }
+
+    private fun inspectStructureSubtree(
+        node: AccessibilityNodeInfo,
+        path: String,
+        depth: Int,
+        budget: StructureBudget
+    ): StructureMetrics {
+        val result = StructureMetrics()
+        if (depth > STRUCTURE_MAX_DEPTH || budget.remaining <= 0) {
+            budget.complete = false
+            return result
+        }
+        budget.remaining--
+        val nodeText = node.text
+        val description = node.contentDescription
+        if (nodeText != null) result.textNodeCount++
+        if (node.isClickable &&
+            (nodeText?.toString()?.trim()?.lowercase() in ACTION_LABELS ||
+             description?.toString()?.trim()?.lowercase() in ACTION_LABELS)
+        ) result.actionControlCount++
+
+        for (index in 0 until node.childCount) {
+            if (budget.remaining <= 0) {
+                budget.complete = false
+                break
+            }
+            val child = node.getChild(index)
+            if (child == null) {
+                budget.complete = false
+                continue
+            }
+            try {
+                val childMetrics = inspectStructureSubtree(child, "$path/$index", depth + 1, budget)
+                result.textNodeCount += childMetrics.textNodeCount
+                result.actionControlCount += childMetrics.actionControlCount
+            } finally {
+                child.recycle()
+            }
+        }
+        return result
+    }
+
 }
