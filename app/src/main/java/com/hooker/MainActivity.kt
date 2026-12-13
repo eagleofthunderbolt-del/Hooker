@@ -188,6 +188,26 @@ class MainActivity : Activity() {
                 }
             }
         }
+        val testChatGptSend = Button(this).apply {
+            text = "SEND ONE CHATGPT TEST MESSAGE"
+            setOnClickListener {
+                AlertDialog.Builder(this@MainActivity)
+                    .setTitle("Send a test message?")
+                    .setMessage("Hooker will send one clearly marked test message to the currently open ChatGPT conversation. It will not retry if delivery is uncertain. Continue?")
+                    .setNegativeButton("Cancel", null)
+                    .setPositiveButton("Send once") { _, _ ->
+                        refreshTargets()
+                        HookerAccessibilityService.configureTargetPackages(detectedTargets, detectedChatGptPackage)
+                        if (HookerAccessibilityService.startChatGptSendTest()) {
+                            status.text = "One-shot ChatGPT send test started. Do not tap Send manually while it runs."
+                        } else {
+                            status.text = HookerAccessibilityService.latestChatGptSendTestStatus
+                                ?: "FAILED_SERVICE_DISCONNECTED"
+                        }
+                    }
+                    .show()
+            }
+        }
         val copy = Button(this).apply {
             text = "Copy Dump"
             setOnClickListener { copyDump() }
@@ -231,6 +251,7 @@ class MainActivity : Activity() {
                 addView(armChatGptDump)
                 addView(armLastMessagesStructureDump)
                 addView(testChatGptInsertion)
+                addView(testChatGptSend)
                 addView(copy)
                 addView(save)
                 addView(refresh)
@@ -312,6 +333,9 @@ class MainActivity : Activity() {
         }
         HookerAccessibilityService.latestChatGptInsertionStatus?.let { result ->
             status.text = "ChatGPT insertion diagnostic: " + result
+        }
+        HookerAccessibilityService.latestChatGptSendTestStatus?.let { result ->
+            status.text = "ChatGPT send test: " + result
         }
         HookerAccessibilityService.latestAutomationLoopStatus?.let { result ->
             status.text = "Automation loop: " + result
