@@ -121,7 +121,7 @@ internal class DeepSeekSourceAdapter(
                     if (entry.depth > 0 &&
                         (!visible || !intersectsWindow || bounds.bottom <= bottomRegionTop ||
                             (composerTop != null && bounds.bottom <= composerTop!!)
-                    ) {
+                    )) {
                         continue
                     }
 
@@ -159,7 +159,7 @@ internal class DeepSeekSourceAdapter(
             }
         } finally {
             while (queue.isNotEmpty()) {
-                try { guarded { queue.removeFirst().node.recycle() } catch (_: Exception) { }
+                try { guarded { queue.removeFirst().node.recycle() } } catch (_: Exception) { }
             }
         }
 
@@ -244,7 +244,7 @@ internal class DeepSeekSourceAdapter(
 
                     val childCount = guarded { node.childCount }
                     for (index in 0 until childCount) {
-                        if (budget.discovered >= MAX_DISCOVERED) {
+                        if (budget.discovered + queue.size >= MAX_DISCOVERED) {
                             throw IncompleteScan("MAX_DISCOVERED_256")
                         }
                         val child = guarded { node.getChild(index) }
@@ -252,12 +252,12 @@ internal class DeepSeekSourceAdapter(
                         queue.addLast(child)
                     }
                 } finally {
-                    try { guarded { node.recycle() } catch (_: Exception) { }
+                    try { guarded { node.recycle() } } catch (_: Exception) { }
                 }
             }
         } finally {
             while (queue.isNotEmpty()) {
-                try { guarded { queue.removeFirst().recycle() } catch (_: Exception) { }
+                try { guarded { queue.removeFirst().recycle() } } catch (_: Exception) { }
             }
         }
         return chunks.joinToString("\n").trim()
