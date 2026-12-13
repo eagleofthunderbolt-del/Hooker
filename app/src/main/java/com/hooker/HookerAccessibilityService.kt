@@ -189,6 +189,15 @@ class HookerAccessibilityService : AccessibilityService() {
     private val backgroundChatGptInspectionPoll = object : Runnable {
         override fun run() { pollBackgroundChatGptInspection() }
     }
+    private val backgroundInspectionForegroundSession = BackgroundInspectionForegroundSession()
+    private val automaticBackgroundInspectionArm = object : Runnable {
+        override fun run() {
+            if (!backgroundInspectionForegroundSession.isHookerForeground() ||
+                backgroundChatGptInspectionArmed
+            ) return
+            startBackgroundChatGptInspectionInternal(automatic = true)
+        }
+    }
 
     private enum class ChatGptCaptureMode { TREE, LAST_MESSAGES_STRUCTURE }
 
@@ -276,7 +285,7 @@ class HookerAccessibilityService : AccessibilityService() {
  
 
     /** Passive inspection only: no app launch, focus change, insertion, or Send. */
-    private fun startBackgroundChatGptInspectionInternal(): Boolean {
+    private fun startBackgroundChatGptInspectionInternal(automatic: Boolean = false): Boolean {
         val packageName = configuredChatGptPackage
         if (packageName != ChatGptDestinationAdapter.PACKAGE_NAME || packageName !in targetPackages) {
             latestBackgroundChatGptInspectionStatus = "FAILED_CHATGPT_PACKAGE_NOT_DETECTED"; return false
@@ -292,8 +301,13 @@ class HookerAccessibilityService : AccessibilityService() {
         backgroundChatGptInspectionArmed = true
         backgroundChatGptInspectionPollInProgress = false
         backgroundChatGptInspectionDeadline = SystemClock.elapsedRealtime() + 20_000L
-        latestBackgroundChatGptInspectionStatus = "ARMED_WAITING_FOR_HOOKER_FOREGROUND_AND_INACTIVE_CHATGPT_WINDOW"
-        DiagnosticLogger.i(TAG, "Passive background ChatGPT inspection armed; no app activation, insertion, or send")
+        latestBackgroundChatGptInspectionStatus = if (automatic) {
+            "AUTO_ARMED_WAITING_FOR_INACTIVE_CHATGPT_WINDOW"
+        } else {
+            "ARMED_WAITING_FOR_HOOKER_FOREGROUND_AND_INACTIVE_CHATGPT_WINDOW"
+        }
+        DiagnosticLogger.i(TAG, "Passive background ChatGPT inspection armed; automatic=" + automatic +
+            "; no app activation, insertion, or send")
         if (!mainHandler.post(backgroundChatGptInspectionPoll)) {
             backgroundChatGptInspectionArmed = false
             latestBackgroundChatGptInspectionStatus = "FAILED_POLL_SCHEDULING"; return false
@@ -1336,6 +1350,26 @@ class HookerAccessibilityService : AccessibilityService() {
         if (event == null) return
         val packageName = event.packageName?.toString() ?: return
 
+        // Automatically arm one bounded, read-only background-window inspection
+        // when Hooker enters the foreground. A transition to another app ends
+        // that session and cancels pending/active inspection; content-change
+        // events from an inactive split-screen pane do not reset the session.
+        if (event.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) {
+            val wasHookerForeground = backgroundInspectionForegroundSession.isHookerForeground()
+            val shouldAutoArm = backgroundInspectionForegroundSession.onWindowStateChanged(packageName)
+            if (shouldAutoArm) {
+                mainHandler.removeCallbacks(automaticBackgroundInspectionArm)
+                if (!mainHandler.postDelayed(automaticBackgroundInspectionArm, 750L)) {
+                    latestBackgroundChatGptInspectionStatus = "FAILED_AUTO_ARM_SCHEDULING"
+                }
+            } else if (packageName != "com.hooker" && wasHookerForeground) {
+                mainHandler.removeCallbacks(automaticBackgroundInspectionArm)
+                if (backgroundChatGptInspectionArmed) {
+                    finishBackgroundChatGptInspection("FAILED_HOOKER_LEFT_FOREGROUND")
+                }
+            }
+        }
+
         // The test scan is gated by a real foreground transition event from the
         // discovered ChatGPT package, not merely by Hooker's current root window.
         if (safetyGateTestArmed &&
@@ -1468,6 +1502,11 @@ class HookerAccessibilityService : AccessibilityService() {
     }
 
     override fun onInterrupt() {
+        backgroundInspectionForegroundSession.reset()
+        mainHandler.removeCallbacks(automaticBackgroundInspectionArm)
+        if (backgroundChatGptInspectionArmed) {
+            finishBackgroundChatGptInspection("CANCELLED_SERVICE_INTERRUPTED")
+        }
         chatGptCaptureMode = null
         cancelDiagnosticScan("SERVICE_INTERRUPTED")
         safetyGateTestArmed = false
@@ -1500,6 +1539,8 @@ class HookerAccessibilityService : AccessibilityService() {
         mainHandler.removeCallbacks(safetyGatePoll)
         mainHandler.removeCallbacks(chatGptCapturePoll)
         mainHandler.removeCallbacks(backgroundChatGptInspectionPoll)
+        mainHandler.removeCallbacks(automaticBackgroundInspectionArm)
+        backgroundInspectionForegroundSession.reset()
         backgroundChatGptInspectionArmed = false
         pendingChatGPTPayload = null
         automationCoordinator?.cancel()
