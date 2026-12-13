@@ -150,6 +150,8 @@ internal class ContextRecoveryStateMachine(
 
     fun preservedPayloadOrNull(): String? = preservedPayload
 
+    internal fun transferAttemptsForTest(): Int = transferAttemptCount
+
     private fun halt() {
         phase = RecoveryPhase.HALTED
     }
