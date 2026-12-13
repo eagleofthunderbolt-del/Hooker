@@ -243,6 +243,8 @@ internal object LastMessageDumper {
             return buildString {
                 appendLine("HOOKER_LAST_MESSAGE_STRUCTURE_BEGIN")
                 appendLine("package=$packageName")
+                appendLine("containerStatus=UNIQUE_VISIBLE_SCROLLABLE_CANDIDATE")
+                appendLine("candidateClassification=UNCLASSIFIED_DIRECT_CHILDREN")
                 appendLine("containerClass=${container.className ?: "null"}")
                 appendLine("containerPath=$containerPath")
                 appendLine("containerBounds=${Rect().also(container::getBoundsInScreen).flattenToString()}")
