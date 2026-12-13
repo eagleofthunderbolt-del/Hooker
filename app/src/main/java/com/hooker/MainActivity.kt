@@ -142,6 +142,20 @@ class MainActivity : Activity() {
                 }
             }
         }
+        val armLastMessageDump = Button(this).apply {
+            text = "Arm DeepSeek Last 3 Messages Diagnostic"
+            setOnClickListener {
+                refreshTargets()
+                HookerAccessibilityService.configureTargetPackages(detectedTargets, detectedChatGptPackage)
+                if (HookerAccessibilityService.armLastMessageDump()) {
+                    displayedDump = null
+                    status.text = "LastMessageDumper armed for DeepSeek. Switch to an open DeepSeek conversation. It captures the last three direct message children, text-node paths, and parent-relative bounds. Sender classification is not performed. Copy or save the result after capture."
+                } else {
+                    status.text = "Could not arm LastMessageDumper. Confirm DeepSeek is installed and Hooker's Accessibility Service is enabled."
+                }
+            }
+        }
+
         val armChatGptDump = Button(this).apply {
             text = "Arm ChatGPT Dump + Test123 Probe"
             setOnClickListener {
@@ -208,6 +222,7 @@ class MainActivity : Activity() {
                 addView(copyExtracted)
                 addView(diagnostics)
                 addView(dump)
+                addView(armLastMessageDump)
                 addView(armChatGptDump)
                 addView(testChatGptInsertion)
                 addView(copy)
