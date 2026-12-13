@@ -10,8 +10,6 @@ import android.content.pm.ResolveInfo
 import android.graphics.Typeface
 import android.os.Build
 import android.os.Bundle
-import android.os.Handler
-import android.os.Looper
 import android.content.pm.PackageManager
 import android.provider.Settings
 import android.widget.Button
@@ -32,9 +30,6 @@ class MainActivity : Activity() {
     private var detectedTargets: Set<String> = emptySet()
     private var detectedChatGptPackage: String? = null
     private var displayedDump: String? = null
-    private val countdownHandler = Handler(Looper.getMainLooper())
-    private var countdownRunnable: Runnable? = null
-    private var countdownRemaining = 0
 
     private fun isDarkModeEnabled(): Boolean =
         getSharedPreferences(THEME_PREFERENCES, MODE_PRIVATE)
@@ -122,7 +117,6 @@ class MainActivity : Activity() {
             text = "STOP LOOP"
             textSize = 18f
             setOnClickListener {
-                cancelAutomationCountdown("Countdown cancelled.")
                 HookerAccessibilityService.stopAutomationLoop()
                 status.text = HookerAccessibilityService.latestAutomationLoopStatus ?: "STOP_REQUESTED"
             }
@@ -148,6 +142,20 @@ class MainActivity : Activity() {
                 }
             }
         }
+        val armLastMessageDump = Button(this).apply {
+            text = "Arm DeepSeek Last 3 Messages Diagnostic"
+            setOnClickListener {
+                refreshTargets()
+                HookerAccessibilityService.configureTargetPackages(detectedTargets, detectedChatGptPackage)
+                if (HookerAccessibilityService.armLastMessageDump()) {
+                    displayedDump = null
+                    status.text = "LastMessageDumper armed for DeepSeek. Switch to an open DeepSeek conversation. It captures the last three direct message children, text-node paths, and parent-relative bounds. Sender classification is not performed. Copy or save the result after capture."
+                } else {
+                    status.text = "Could not arm LastMessageDumper. Confirm DeepSeek is installed and Hooker's Accessibility Service is enabled."
+                }
+            }
+        }
+
         val armChatGptDump = Button(this).apply {
             text = "Arm ChatGPT Dump + Test123 Probe"
             setOnClickListener {
@@ -214,6 +222,7 @@ class MainActivity : Activity() {
                 addView(copyExtracted)
                 addView(diagnostics)
                 addView(dump)
+                addView(armLastMessageDump)
                 addView(armChatGptDump)
                 addView(testChatGptInsertion)
                 addView(copy)
@@ -237,45 +246,15 @@ class MainActivity : Activity() {
     }
 
     private fun beginAutomationCountdown() {
-        cancelAutomationCountdown(null)
         refreshTargets()
         HookerAccessibilityService.configureTargetPackages(detectedTargets, detectedChatGptPackage)
-        countdownRemaining = 5
-        status.text = "Starting in 5 seconds. Switch to split-screen with DeepSeek and ChatGPT visible."
-        Toast.makeText(this, "Hooker starts in 5 seconds. Switch to split-screen now.", Toast.LENGTH_LONG).show()
-        val task = object : Runnable {
-            override fun run() {
-                if (countdownRemaining > 1) {
-                    countdownRemaining--
-                    status.text = "Starting in $countdownRemaining seconds. Keep both target apps visible."
-                    countdownHandler.postDelayed(this, 1_000L)
-                } else {
-                    countdownRunnable = null
-                    status.text = "Checking target windows and starting the loop…"
-                    refreshTargets()
-                    HookerAccessibilityService.configureTargetPackages(detectedTargets, detectedChatGptPackage)
-                    if (HookerAccessibilityService.runAutomationLoop()) {
-                        status.text = "Prototype started. Current coordinator is one-way; unverified source roles are rejected."
-                    } else {
-                        status.text = HookerAccessibilityService.latestAutomationLoopStatus ?: "FAILED_AUTOMATION_LOOP"
-                    }
-                }
-            }
+        status.text = "Checking target windows and starting the safe loop…"
+        if (HookerAccessibilityService.runAutomationLoop()) {
+            status.text = "Five-hop coordinator started. It stops on unverified source or destination evidence."
+        } else {
+            status.text = HookerAccessibilityService.latestAutomationLoopStatus
+                ?: "FAILED_AUTOMATION_LOOP"
         }
-        countdownRunnable = task
-        countdownHandler.postDelayed(task, 1_000L)
-    }
-
-    private fun cancelAutomationCountdown(message: String?) {
-        countdownRunnable?.let(countdownHandler::removeCallbacks)
-        countdownRunnable = null
-        countdownRemaining = 0
-        if (message != null) status.text = message
-    }
-
-    override fun onDestroy() {
-        cancelAutomationCountdown(null)
-        super.onDestroy()
     }
 
     override fun onResume() {
@@ -365,7 +344,7 @@ class MainActivity : Activity() {
             )
         }
         AlertDialog.Builder(this)
-            .setTitle("Diagnostics (last 160 entries)")
+            .setTitle("Diagnostics (last 1,000 entries)")
             .setView(scroll)
             .setPositiveButton("Copy Logs") { _, _ -> copyLogs() }
             .setNegativeButton("Close", null)

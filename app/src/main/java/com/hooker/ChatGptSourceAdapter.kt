@@ -187,11 +187,10 @@ internal class ChatGptSourceAdapter(
             // search boundary, not a claim that the remaining tree is a message list.
             val messageRegionBottom = windowBounds.top + (windowBounds.height() * 0.78f).toInt()
 
-            val textViews = when (
+            val textNodes = when (
                 val result = AccessibilityTree.findAll(resolved.root) { node ->
                     val bounds = Rect().also(node::getBoundsInScreen)
-                    node.className?.toString() == "android.widget.TextView" &&
-                        node.isVisibleToUser &&
+                    node.isVisibleToUser &&
                         !node.text.isNullOrBlank() &&
                         !bounds.isEmpty &&
                         windowBounds.contains(bounds) &&
@@ -204,13 +203,20 @@ internal class ChatGptSourceAdapter(
             }
 
             try {
-                if (textViews.isEmpty()) {
+                if (textNodes.isEmpty()) {
                     return AdapterResult.Unknown("CHATGPT_VISIBLE_TEXT_CANDIDATE_NOT_FOUND")
                 }
 
-                val measured = textViews.map { node ->
+                val measured = textNodes.mapNotNull { node ->
                     val bounds = Rect().also(node::getBoundsInScreen)
-                    Triple(node, bounds, node.text?.toString()?.trim().orEmpty())
+                    val text = node.text?.toString()?.trim().orEmpty()
+                    val candidate = MessageCandidate(node.className?.toString(), node.isVisibleToUser, text)
+                    if (bounds.isEmpty || !windowBounds.contains(bounds) ||
+                        !MessageEvidenceFilter.isEligibleAccessibleText(candidate)
+                    ) null else Triple(node, bounds, text)
+                }
+                if (measured.isEmpty()) {
+                    return AdapterResult.Unknown("CHATGPT_NO_ELIGIBLE_ACCESSIBLE_TEXT_CANDIDATE")
                 }
                 val lowestBottom = measured.maxOf { it.second.bottom }
                 val lowest = measured.filter { it.second.bottom == lowestBottom }
@@ -240,7 +246,7 @@ internal class ChatGptSourceAdapter(
                     )
                 )
             } finally {
-                textViews.forEach { it.recycle() }
+                textNodes.forEach { it.recycle() }
             }
         } finally {
             resolved.root.recycle()

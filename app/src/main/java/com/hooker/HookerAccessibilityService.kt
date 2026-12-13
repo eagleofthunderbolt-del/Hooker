@@ -178,6 +178,7 @@ class HookerAccessibilityService : AccessibilityService() {
     override fun onServiceConnected() {
         super.onServiceConnected()
         activeService = this
+        DiagnosticLogger.initialize(this)
         DiagnosticLogger.i(TAG, "Accessibility service connected")
     }
 

@@ -10,7 +10,7 @@ import java.util.Locale
  * never retained, logged, or copied into the report.
  */
 internal object ContextLimitIndicatorScanner {
-    private val indicators = listOf("Continue in a new chat", "Message too long", "Context limit")
+    private val indicators = listOf("Context window full", "Continue in a new chat", "Message too long", "Context limit")
     private const val MAX_NODES = 4_000
     private const val MAX_DEPTH = 60
 

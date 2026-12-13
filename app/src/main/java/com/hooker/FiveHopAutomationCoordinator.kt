@@ -179,8 +179,15 @@ internal class FiveHopAutomationCoordinator(
                     callbackResult.set(result)
                     callbackLatch.countDown()
                 }
-                if (!callbackLatch.await(SEND_CALLBACK_TIMEOUT_MS, TimeUnit.MILLISECONDS)) {
-                    return "UNKNOWN_HOP_${generationIndex + 1}_SEND_CALLBACK_TIMEOUT_NO_RETRY"
+                val callbackDeadline = System.nanoTime() +
+                    TimeUnit.MILLISECONDS.toNanos(SEND_CALLBACK_TIMEOUT_MS)
+                while (!callbackLatch.await(POLL_INTERVAL_MS, TimeUnit.MILLISECONDS)) {
+                    if (cancellation.shouldStopBetweenOperations()) {
+                        return "UNKNOWN_HOP_${generationIndex + 1}_CANCELLED_AFTER_SEND_NO_RETRY"
+                    }
+                    if (System.nanoTime() >= callbackDeadline) {
+                        return "UNKNOWN_HOP_${generationIndex + 1}_SEND_CALLBACK_TIMEOUT_NO_RETRY"
+                    }
                 }
             } finally {
                 cancellation.endUiMutation()
