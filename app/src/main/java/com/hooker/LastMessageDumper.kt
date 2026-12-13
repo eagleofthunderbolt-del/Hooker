@@ -213,7 +213,7 @@ internal object LastMessageDumper {
                 val container = candidate.node
                 val containerBounds = Rect().also(container::getBoundsInScreen)
                 val childCount = container.childCount
-                val firstIndex = (childCount - MESSAGE_COUNT).coerceAtLeast(0)
+                val firstIndex = lastThreeDirectChildStartIndex(childCount)
                 val directChildren = mutableListOf<Pair<Int, AccessibilityNodeInfo?>>()
                 val directReports = mutableListOf<String>()
 
@@ -256,9 +256,7 @@ internal object LastMessageDumper {
                         actionControlCount += metrics.actionableControlCount
                     }
 
-                    val ancestor = candidatePaths
-                        .filter { it != candidate.path && candidate.path.startsWith("$it/") }
-                        .maxByOrNull { it.length }
+                    val ancestor = nearestScrollableAncestorPath(candidate.path, candidatePaths)
                     val relation = if (ancestor == null) "TOP_LEVEL_CANDIDATE" else "NESTED_UNDER:$ancestor"
                     val bounds = Rect().also(container::getBoundsInScreen)
                     candidateReports +=
