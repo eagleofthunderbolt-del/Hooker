@@ -240,8 +240,10 @@ internal object LastMessageDumper {
                     }
 
                     var siblingActionControls = 0
-                    for ((_, child) in directChildren) {
-                        if (child != null && isActionControlCandidate(child)) siblingActionControls++
+                    for ((siblingIndex, sibling) in directChildren) {
+                        if (siblingIndex != index && sibling != null &&
+                            isActionControlCandidate(sibling)
+                        ) siblingActionControls++
                     }
 
                     var textNodeCount = 0
@@ -258,6 +260,7 @@ internal object LastMessageDumper {
 
                     val ancestor = nearestScrollableAncestorPath(candidate.path, candidatePaths)
                     val relation = if (ancestor == null) "TOP_LEVEL_CANDIDATE" else "NESTED_UNDER:$ancestor"
+                    val candidateRange = if (childCount == 0) "EMPTY" else "$firstIndex..${childCount - 1}"
                     val bounds = Rect().also(container::getBoundsInScreen)
                     candidateReports +=
                         "SCROLLABLE_CANDIDATE id=$candidateNumber path=${candidate.path} relation=$relation " +
@@ -266,7 +269,7 @@ internal object LastMessageDumper {
                         "visible=${container.isVisibleToUser} enabled=${container.isEnabled} " +
                         "clickable=${container.isClickable} focusable=${container.isFocusable} " +
                         "childCount=$childCount directChildrenReported=${directReports.size} " +
-                        "candidateRange=$firstIndex..${(childCount - 1).coerceAtLeast(firstIndex)} " +
+                        "candidateRange=$candidateRange " +
                         "textNodeCount=$textNodeCount actionableControlCandidates=$actionControlCount " +
                         "actionableSiblingRootsAmongLastThree=$siblingActionControls " +
                         "classification=UNVERIFIED confidence=LOW"
