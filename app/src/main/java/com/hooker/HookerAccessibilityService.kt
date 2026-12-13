@@ -167,6 +167,9 @@ class HookerAccessibilityService : AccessibilityService() {
     private var chatGptInsertionDiagnostic: ChatGptInsertionDiagnostic? = null
     private var chatGptSendTestAdapter: ChatGptAdapter? = null
     private var chatGptSendTestPoll: Runnable? = null
+    private var chatGptSendTestVerifyDeadlineAt = 0L
+    private var chatGptSendTestPositiveObservations = 0
+    private var chatGptSendTestLastVerifyReason = "NOT_STARTED"
 
     private enum class ChatGptCaptureMode { TREE, LAST_MESSAGES_STRUCTURE }
 
@@ -343,23 +346,7 @@ class HookerAccessibilityService : AccessibilityService() {
                     when (attemptResult) {
                         is AdapterResult.Ready -> {
                             latestChatGptSendTestStatus = "ANDROID_SEND_GESTURE_COMPLETED_VERIFYING_UI"
-                            val verify = Runnable {
-                                if (chatGptSendTestAdapter !== adapter) return@Runnable
-                                val status = when (val evidence = adapter.verifyUiAcceptance(attemptResult.value)) {
-                                    is AdapterResult.Ready -> when {
-                                        evidence.value.composerEmpty && evidence.value.exactPayloadVisible ->
-                                            "SEND_TAP_COMPLETED_COMPOSER_CLEARED_EXACT_PAYLOAD_VISIBLE_OUTGOING_OWNERSHIP_UNVERIFIED"
-                                        evidence.value.composerEmpty ->
-                                            "SEND_TAP_COMPLETED_COMPOSER_CLEARED_PAYLOAD_NOT_REOBSERVED"
-                                        else -> "SEND_TAP_COMPLETED_BUT_COMPOSER_NOT_CLEARED_DELIVERY_UNCERTAIN"
-                                    }
-                                    is AdapterResult.Failed -> "SEND_TAP_COMPLETED_UI_VERIFY_FAILED:" + evidence.reason
-                                    is AdapterResult.Unknown -> "SEND_TAP_COMPLETED_UI_VERIFY_UNKNOWN:" + evidence.reason
-                                }
-                                finishChatGptSendTest(adapter, status)
-                            }
-                            mainHandler.postDelayed(verify, 1_200L)
-                            chatGptSendTestPoll = verify
+                            beginChatGptSendTestVerification(adapter, attemptResult.value)
                         }
                         is AdapterResult.Failed ->
                             finishChatGptSendTest(adapter, "SEND_NOT_ATTEMPTED:" + attemptResult.reason)
@@ -375,6 +362,80 @@ class HookerAccessibilityService : AccessibilityService() {
         } catch (error: Exception) {
             finishChatGptSendTest(adapter, "FAILED_CHATGPT_LAUNCH_EXCEPTION:" + error.javaClass.simpleName)
             false
+        }
+    }
+
+
+    /**
+     * A completed Android gesture proves only that the tap gesture ran. Poll the
+     * destination UI for bounded, repeated evidence; never retry the submission.
+     * Even a cleared composer plus exact visible text does not prove outgoing
+     * message ownership or backend delivery.
+     */
+    private fun beginChatGptSendTestVerification(
+        adapter: ChatGptAdapter,
+        attempt: SubmissionAttempt
+    ) {
+        chatGptSendTestVerifyDeadlineAt = SystemClock.elapsedRealtime() + 6_000L
+        chatGptSendTestPositiveObservations = 0
+        chatGptSendTestLastVerifyReason = "NO_POST_SEND_OBSERVATION"
+        pollChatGptSendTestVerification(adapter, attempt)
+    }
+
+    private fun pollChatGptSendTestVerification(
+        adapter: ChatGptAdapter,
+        attempt: SubmissionAttempt
+    ) {
+        if (chatGptSendTestAdapter !== adapter) return
+        if (SystemClock.elapsedRealtime() >= chatGptSendTestVerifyDeadlineAt) {
+            val result = if (chatGptSendTestPositiveObservations == 1) {
+                "SEND_GESTURE_COMPLETED_ONE_POSITIVE_UI_OBSERVATION_STABILITY_NOT_CONFIRMED_OUTGOING_OWNERSHIP_UNVERIFIED"
+            } else {
+                "SEND_GESTURE_COMPLETED_UI_VERIFICATION_TIMED_OUT_DELIVERY_UNCERTAIN:" +
+                    chatGptSendTestLastVerifyReason
+            }
+            finishChatGptSendTest(adapter, result)
+            return
+        }
+
+        when (val evidence = adapter.verifyUiAcceptance(attempt)) {
+            is AdapterResult.Ready -> {
+                if (evidence.value.composerEmpty && evidence.value.exactPayloadVisible) {
+                    chatGptSendTestPositiveObservations++
+                    chatGptSendTestLastVerifyReason = "COMPOSER_EMPTY_AND_EXACT_PAYLOAD_VISIBLE"
+                    if (chatGptSendTestPositiveObservations >= 2) {
+                        finishChatGptSendTest(
+                            adapter,
+                            "SEND_GESTURE_COMPLETED_TWO_STABLE_UI_OBSERVATIONS_COMPOSER_CLEARED_EXACT_PAYLOAD_VISIBLE_OUTGOING_OWNERSHIP_UNVERIFIED_BACKEND_UNCONFIRMED"
+                        )
+                        return
+                    }
+                } else {
+                    chatGptSendTestPositiveObservations = 0
+                    chatGptSendTestLastVerifyReason = if (evidence.value.composerEmpty) {
+                        "COMPOSER_EMPTY_PAYLOAD_NOT_REOBSERVED"
+                    } else {
+                        "COMPOSER_NOT_EMPTY"
+                    }
+                }
+            }
+            is AdapterResult.Failed -> {
+                finishChatGptSendTest(adapter, "SEND_GESTURE_COMPLETED_UI_VERIFY_FAILED:" + evidence.reason)
+                return
+            }
+            is AdapterResult.Unknown -> {
+                chatGptSendTestPositiveObservations = 0
+                chatGptSendTestLastVerifyReason = evidence.reason
+            }
+        }
+
+        val next = Runnable {
+            chatGptSendTestPoll = null
+            pollChatGptSendTestVerification(adapter, attempt)
+        }
+        chatGptSendTestPoll = next
+        if (!mainHandler.postDelayed(next, 500L)) {
+            finishChatGptSendTest(adapter, "SEND_GESTURE_COMPLETED_UI_VERIFY_POLL_SCHEDULING_FAILED")
         }
     }
 
