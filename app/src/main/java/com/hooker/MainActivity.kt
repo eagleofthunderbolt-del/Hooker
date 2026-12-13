@@ -161,6 +161,20 @@ class MainActivity : Activity() {
                 }
             }
         }
+        val armLastMessagesStructureDump = Button(this).apply {
+            text = "Arm ChatGPT Last 3 Message Structure Dump"
+            setOnClickListener {
+                refreshTargets()
+                HookerAccessibilityService.configureTargetPackages(detectedTargets, detectedChatGptPackage)
+                if (HookerAccessibilityService.armChatGptLastMessagesStructureDump()) {
+                    displayedDump = null
+                    status.text = "Read-only metadata diagnostic armed. Keep ChatGPT visible. It reports the unique scrollable container, ordered direct children, and the last three candidate subtrees. Message contents are never emitted; no sender classification or sending occurs."
+                } else {
+                    status.text = HookerAccessibilityService.latestChatGptCaptureStatus
+                        ?: "FAILED_SERVICE_DISCONNECTED"
+                }
+            }
+        }
         val testChatGptInsertion = Button(this).apply {
             text = "TEST CHATGPT DISCOVERY + INSERTION (NO SEND)"
             setOnClickListener {
@@ -215,6 +229,7 @@ class MainActivity : Activity() {
                 addView(diagnostics)
                 addView(dump)
                 addView(armChatGptDump)
+                addView(armLastMessagesStructureDump)
                 addView(testChatGptInsertion)
                 addView(copy)
                 addView(save)
