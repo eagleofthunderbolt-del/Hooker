@@ -115,7 +115,10 @@ internal object LastMessageDumper {
         val id = node.viewIdResourceName
         if (id == messageListId || id == "$expectedPackage:id/$messageListId") {
             matches += AccessibilityNodeInfo.obtain(node)
-            if (matches.size > 1) return
+            if (matches.size > 1) {
+                budget.complete = false
+                return
+            }
         }
 
         for (index in 0 until node.childCount) {
@@ -195,7 +198,6 @@ internal object LastMessageDumper {
             val childCount = container.childCount
             val firstCandidate = (childCount - MESSAGE_COUNT).coerceAtLeast(0)
             val directReports = mutableListOf<String>()
-            val allMetrics = mutableListOf<StructureMetrics>()
             for (index in 0 until childCount) {
                 if (budget.remaining <= 0) {
                     budget.complete = false
@@ -206,22 +208,23 @@ internal object LastMessageDumper {
                 if (child == null) {
                     budget.complete = false
                     directReports += "DIRECT_CHILD index=$index unavailable=true"
-                    allMetrics += StructureMetrics()
                     continue
                 }
                 val bounds = Rect().also(child::getBoundsInScreen)
                 directReports += "DIRECT_CHILD index=$index class=${child.className ?: "null"} path=$containerPath/$index bounds=${bounds.flattenToString()} visible=${child.isVisibleToUser}"
-                allMetrics += inspectStructureSubtree(child, "$containerPath/$index", 0, budget)
             }
 
             val candidateReports = mutableListOf<String>()
             val lastIndex = minOf(childCount, directChildren.size)
             for (index in firstCandidate until lastIndex) {
                 val candidate = directChildren[index] ?: continue
-                val metrics = allMetrics[index]
-                val siblingActionControls = allMetrics.indices
-                    .filter { it != index }
-                    .sumOf { allMetrics[it].actionControlCount }
+                val metrics = inspectStructureSubtree(candidate, "$containerPath/$index", 0, budget)
+                var siblingActionControls = 0
+                for (siblingIndex in 0 until lastIndex) {
+                    if (siblingIndex == index) continue
+                    val sibling = directChildren[siblingIndex] ?: continue
+                    if (isActionControl(sibling)) siblingActionControls++
+                }
                 val bounds = Rect().also(candidate::getBoundsInScreen)
                 candidateReports +=
                     "CANDIDATE index=$index class=${candidate.className ?: "null"} " +
@@ -296,6 +299,12 @@ internal object LastMessageDumper {
         }
     }
 
+    private fun isActionControl(node: AccessibilityNodeInfo): Boolean {
+        if (!node.isClickable) return false
+        val nodeText = node.text?.toString()?.trim()?.lowercase()
+        val description = node.contentDescription?.toString()?.trim()?.lowercase()
+        return nodeText in ACTION_LABELS || description in ACTION_LABELS
+    }
     private fun inspectStructureSubtree(
         node: AccessibilityNodeInfo,
         path: String,
