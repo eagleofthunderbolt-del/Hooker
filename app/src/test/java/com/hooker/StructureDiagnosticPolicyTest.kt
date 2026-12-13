@@ -16,7 +16,7 @@ class StructureDiagnosticPolicyTest {
     @Test
     fun nearestNestedScrollableAncestorIsSelected() {
         assertEquals(
-            "root/1",
+            "root/1/4",
             nearestScrollableAncestorPath(
                 "root/1/4/2",
                 listOf("root/1", "root/1/4", "root/3")
