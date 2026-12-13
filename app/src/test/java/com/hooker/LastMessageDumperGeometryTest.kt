@@ -43,6 +43,20 @@ class LastMessageDumperGeometryTest {
     }
 
     @Test
+    fun findsDeepestCommonAncestorForMultipleTextNodes() {
+        assertEquals(
+            listOf(2, 4),
+            commonAncestorPath(listOf(listOf(2, 4, 1), listOf(2, 4, 3), listOf(2, 4, 8, 0)))
+        )
+        assertEquals(
+            listOf(1, 2, 3),
+            commonAncestorPath(listOf(listOf(1, 2, 3), listOf(1, 2, 3)))
+        )
+        assertEquals(emptyList<Int>(), commonAncestorPath(listOf(listOf(1), listOf(2))))
+        assertEquals(null, commonAncestorPath(emptyList()))
+    }
+
+    @Test
     fun computesTextNodeBoundsRelativeToEachParentMessage() {
         val fixtures = listOf(
             Triple(

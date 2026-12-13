@@ -36,12 +36,30 @@ internal object LastMessageDumper {
     private const val MAX_CHARS_PER_MESSAGE = 8_000
     private const val MAX_TOTAL_CHARS = 20_000
     private const val MESSAGE_COUNT = 3
+    private const val ROLE_DESCRIPTION_KEY = "AccessibilityNodeInfo.roleDescription"
+    private const val MAX_ROLE_LENGTH = 160
 
+    private data class AncestorRecord(
+        val path: List<Int>,
+        val className: String,
+        val viewId: String?,
+        val screenBounds: DiagnosticBounds,
+        val relativeBounds: DiagnosticBounds,
+        val clickable: Boolean,
+        val focusable: Boolean,
+        val accessibilityRole: String?
+    ) {
+        val pathLabel: String get() = if (path.isEmpty()) "root" else path.joinToString(".")
+    }
     private data class TextRecord(
-        val path: String, val className: String, val viewId: String?,
+        val path: List<Int>,
+        val className: String, val viewId: String?,
         val screenBounds: DiagnosticBounds, val relativeBounds: DiagnosticBounds,
-        val visible: Boolean, val text: String
-    )
+        val visible: Boolean, val text: String,
+        val ancestors: List<AncestorRecord>
+    ) {
+        val pathLabel: String get() = if (path.isEmpty()) "root" else path.joinToString(".")
+    }
     private data class WalkState(
         val records: MutableList<TextRecord> = mutableListOf(),
         var visited: Int = 0, var failure: String = "NONE"
@@ -99,7 +117,7 @@ internal object LastMessageDumper {
                 try {
                     val messageBounds = Rect().also(message::getBoundsInScreen).toDiagnosticBounds()
                     val walk = WalkState()
-                    collectText(message, messageBounds, emptyList(), walk)
+                    collectText(message, messageBounds, emptyList(), emptyList(), walk)
                     if (walk.failure != "NONE") {
                         complete = false
                         out.appendLine("MESSAGE_CHILD index=$index captureStatus=INCOMPLETE_${walk.failure}")
@@ -112,6 +130,21 @@ internal object LastMessageDumper {
                             "bounds=${bounds(messageBounds)} " +
                             "horizontalPositionCandidate=${messageBounds.horizontalPositionCandidate(rootBounds)}"
                     )
+                    val commonAncestor = commonTextAncestor(walk.records)
+                    if (commonAncestor == null) {
+                        out.appendLine("TEXT_COMMON_ANCESTOR status=NO_EXPOSED_TEXT")
+                    } else {
+                        out.appendLine(
+                            "TEXT_COMMON_ANCESTOR path=${commonAncestor.pathLabel} " +
+                                "class=${commonAncestor.className} viewId=${commonAncestor.viewId ?: "null"} " +
+                                "screenBounds=${bounds(commonAncestor.screenBounds)} " +
+                                "relativeBounds=${bounds(commonAncestor.relativeBounds)} " +
+                                "clickable=${commonAncestor.clickable} focusable=${commonAncestor.focusable} " +
+                                "accessibilityRole=${commonAncestor.accessibilityRole ?: "UNAVAILABLE"} " +
+                                "basis=LOWEST_COMMON_ANCESTOR_OF_EXPOSED_TEXT_NODES"
+                        )
+                    }
+
                     var messageChars = 0
                     for (record in walk.records) {
                         if (totalChars >= MAX_TOTAL_CHARS || messageChars >= MAX_CHARS_PER_MESSAGE) {
@@ -127,8 +160,18 @@ internal object LastMessageDumper {
                             out.appendLine("messageTextStatus=TRUNCATED_CHARACTER_LIMIT")
                             break
                         }
+                        for (ancestor in record.ancestors) {
+                            out.appendLine(
+                                "TEXT_NODE_ANCESTOR path=${ancestor.pathLabel} " +
+                                    "class=${ancestor.className} viewId=${ancestor.viewId ?: "null"} " +
+                                    "screenBounds=${bounds(ancestor.screenBounds)} " +
+                                    "relativeBounds=${bounds(ancestor.relativeBounds)} " +
+                                    "clickable=${ancestor.clickable} focusable=${ancestor.focusable} " +
+                                    "accessibilityRole=${ancestor.accessibilityRole ?: "UNAVAILABLE"}"
+                            )
+                        }
                         out.appendLine(
-                            "TEXT_NODE path=${record.path} class=${record.className} " +
+                            "TEXT_NODE path=${record.pathLabel} class=${record.className} " +
                                 "viewId=${record.viewId ?: "null"} visible=${record.visible} " +
                                 "screenBounds=${bounds(record.screenBounds)} " +
                                 "relativeBounds=${bounds(record.relativeBounds)}"
@@ -192,20 +235,34 @@ internal object LastMessageDumper {
 
     private fun collectText(
         node: AccessibilityNodeInfo, messageBounds: DiagnosticBounds,
-        path: List<Int>, state: WalkState
+        path: List<Int>, parentAncestors: List<AncestorRecord>, state: WalkState
     ) {
         if (state.failure != "NONE") return
         if (path.size > MAX_TEXT_DEPTH) { state.failure = "TEXT_DEPTH_LIMIT"; return }
         if (state.visited >= MAX_TEXT_NODES_PER_MESSAGE) { state.failure = "TEXT_NODE_LIMIT"; return }
         state.visited++
         try {
+            val screen = Rect().also(node::getBoundsInScreen).toDiagnosticBounds()
+            val currentAncestor = AncestorRecord(
+                path = path,
+                className = node.className?.toString() ?: "null",
+                viewId = node.viewIdResourceName,
+                screenBounds = screen,
+                relativeBounds = screen.relativeTo(messageBounds),
+                clickable = node.isClickable,
+                focusable = node.isFocusable,
+                accessibilityRole = try {
+                    node.extras.getCharSequence(ROLE_DESCRIPTION_KEY)?.toString()?.take(MAX_ROLE_LENGTH)
+                } catch (_: Exception) {
+                    null
+                }
+            )
+            val ancestors = parentAncestors + currentAncestor
             val ownText = node.text?.toString()
             if (!ownText.isNullOrBlank()) {
-                val screen = Rect().also(node::getBoundsInScreen)
                 state.records += TextRecord(
-                    if (path.isEmpty()) "root" else path.joinToString("."),
-                    node.className?.toString() ?: "null", node.viewIdResourceName,
-                    screen.toDiagnosticBounds(), screen.toDiagnosticBounds().relativeTo(messageBounds), node.isVisibleToUser, ownText
+                    path, currentAncestor.className, currentAncestor.viewId,
+                    screen, screen.relativeTo(messageBounds), node.isVisibleToUser, ownText, ancestors
                 )
             }
             for (i in 0 until node.childCount) {
@@ -214,11 +271,16 @@ internal object LastMessageDumper {
                 }
                 val child = try { node.getChild(i) } catch (_: Exception) { null }
                 if (child == null) { state.failure = "TEXT_CHILD_UNAVAILABLE"; return }
-                try { collectText(child, messageBounds, path + i, state) }
+                try { collectText(child, messageBounds, path + i, ancestors, state) }
                 finally { safeRecycle(child) }
                 if (state.failure != "NONE") return
             }
         } catch (_: Exception) { state.failure = "TEXT_TRAVERSAL_EXCEPTION" }
+    }
+
+    private fun commonTextAncestor(records: List<TextRecord>): AncestorRecord? {
+        val path = commonAncestorPath(records.map { it.path }) ?: return null
+        return records.firstOrNull()?.ancestors?.lastOrNull { it.path == path }
     }
 
     private fun Rect.toDiagnosticBounds() = DiagnosticBounds(left, top, right, bottom)
@@ -229,4 +291,19 @@ internal object LastMessageDumper {
     private fun safeRecycle(node: AccessibilityNodeInfo) {
         try { node.recycle() } catch (_: Exception) { }
     }
+}
+
+
+/** Returns the deepest shared path prefix, or null when no paths were supplied. */
+internal fun commonAncestorPath(paths: List<List<Int>>): List<Int>? {
+    if (paths.isEmpty()) return null
+    val first = paths.first()
+    var commonLength = first.size
+    for (path in paths.drop(1)) {
+        commonLength = minOf(commonLength, path.size)
+        var index = 0
+        while (index < commonLength && first[index] == path[index]) index++
+        commonLength = index
+    }
+    return first.take(commonLength)
 }
