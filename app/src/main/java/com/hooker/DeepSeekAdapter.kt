@@ -136,7 +136,7 @@ internal class DeepSeekAdapter(
         }
 
         try {
-            val text = ExtractionEngine.extractLatestAssistantMessage(resolved.root)
+            val text = DeepSeekSourceAdapter(service).extractLatestMessage(window)
                 ?: return AdapterResult.Unknown("LATEST_MESSAGE_CANDIDATE_UNAVAILABLE")
             return AdapterResult.Ready(
                 ExtractedMessage(
