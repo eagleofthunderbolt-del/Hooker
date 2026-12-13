@@ -192,20 +192,22 @@ internal object LastMessageDumper {
 
         val (container, containerPath) = scrollables.single()
         val captureBudget = StructureBudget()
-        val directChildren = mutableListOf<AccessibilityNodeInfo?>()
+        val directChildren = mutableListOf<Pair<Int, AccessibilityNodeInfo?>>()
         try {
             val childCount = container.childCount
             val firstCandidate = (childCount - MESSAGE_COUNT).coerceAtLeast(0)
             val directReports = mutableListOf<String>()
-            for (index in 0 until childCount) {
+            // Bound acquisition itself: never walk or retain every child in a large Compose tree.
+            for (index in firstCandidate until childCount) {
                 if (captureBudget.remaining <= 0) {
                     captureBudget.complete = false
                     break
                 }
+                captureBudget.remaining--
                 val child = container.getChild(index)
-                directChildren += child
+                directChildren += index to child
                 if (child == null) {
-                    budget.complete = false
+                    captureBudget.complete = false
                     directReports += "DIRECT_CHILD index=$index unavailable=true"
                     continue
                 }
@@ -214,14 +216,12 @@ internal object LastMessageDumper {
             }
 
             val candidateReports = mutableListOf<String>()
-            val lastIndex = minOf(childCount, directChildren.size)
-            for (index in firstCandidate until lastIndex) {
-                val candidate = directChildren[index] ?: continue
+            for ((index, candidate) in directChildren) {
+                if (candidate == null) continue
                 val metrics = inspectStructureSubtree(candidate, "$containerPath/$index", 0, captureBudget)
                 var siblingActionControls = 0
-                for (siblingIndex in 0 until lastIndex) {
-                    if (siblingIndex == index) continue
-                    val sibling = directChildren[siblingIndex] ?: continue
+                for ((siblingIndex, sibling) in directChildren) {
+                    if (siblingIndex == index || sibling == null) continue
                     if (isActionControl(sibling)) siblingActionControls++
                 }
                 val bounds = Rect().also(candidate::getBoundsInScreen)
@@ -238,7 +238,7 @@ internal object LastMessageDumper {
             }
 
             val complete = budget.complete && captureBudget.complete &&
-                directReports.size == childCount &&
+                directReports.size == minOf(MESSAGE_COUNT, childCount) &&
                 candidateReports.size == minOf(MESSAGE_COUNT, childCount)
             return buildString {
                 appendLine("HOOKER_LAST_MESSAGE_STRUCTURE_BEGIN")
@@ -254,9 +254,11 @@ internal object LastMessageDumper {
                 appendLine("containerVisible=${container.isVisibleToUser}")
                 appendLine("containerScrollable=${container.isScrollable}")
                 appendLine("directChildCount=$childCount")
+                appendLine("directChildRange=$firstCandidate..${(childCount - 1).coerceAtLeast(firstCandidate)}")
                 appendLine("directChildrenReported=${directReports.size}")
+                appendLine("directChildrenReporting=LAST_THREE_ONLY")
                 appendLine("candidateCount=${candidateReports.size}")
-                appendLine("candidateRange=$firstCandidate..${(lastIndex - 1).coerceAtLeast(firstCandidate)}")
+                appendLine("candidateRange=$firstCandidate..${(childCount - 1).coerceAtLeast(firstCandidate)}")
                 appendLine("messageContents=NEVER_READ_OR_EMITTED")
                 directReports.forEach(::appendLine)
                 candidateReports.forEach(::appendLine)
@@ -267,7 +269,7 @@ internal object LastMessageDumper {
                 appendLine("HOOKER_LAST_MESSAGE_STRUCTURE_END")
             }
         } finally {
-            directChildren.forEach { it?.recycle() }
+            directChildren.forEach { it.second?.recycle() }
             container.recycle()
         }
     }
