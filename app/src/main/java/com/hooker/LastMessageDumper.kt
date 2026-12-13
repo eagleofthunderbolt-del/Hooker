@@ -216,9 +216,10 @@ internal object LastMessageDumper {
             }
 
             val candidateReports = mutableListOf<String>()
+            val nodeStructureReports = mutableListOf<String>()
             for ((index, candidate) in directChildren) {
                 if (candidate == null) continue
-                val metrics = inspectStructureSubtree(candidate, "$containerPath/$index", 0, captureBudget)
+                val metrics = inspectStructureSubtree(candidate, "$containerPath/$index", 0, captureBudget, nodeStructureReports)
                 var siblingActionControls = 0
                 for ((siblingIndex, sibling) in directChildren) {
                     if (siblingIndex == index || sibling == null) continue
@@ -248,6 +249,7 @@ internal object LastMessageDumper {
                 appendLine("candidateSelectionRule=LAST_THREE_DIRECT_CHILDREN_IN_ACCESSIBILITY_CHILD_ORDER")
                 appendLine("candidateConfidence=LOW; direct-child position and text-node presence do not prove message boundaries or sender identity")
                 appendLine("actionControlReporting=known action controls counted among candidate descendants and direct sibling roots; no sender inferred")
+                appendLine("nodeMetadataReporting=class, resource id, bounds, visibility, enabled/clickable/focus/edit/scroll flags, child count; all text and descriptions redacted")
                 appendLine("containerClass=${container.className ?: "null"}")
                 appendLine("containerPath=$containerPath")
                 appendLine("containerBounds=${Rect().also(container::getBoundsInScreen).flattenToString()}")
@@ -262,6 +264,8 @@ internal object LastMessageDumper {
                 appendLine("messageContents=NEVER_READ_OR_EMITTED")
                 directReports.forEach(::appendLine)
                 candidateReports.forEach(::appendLine)
+                nodeStructureReports.forEach(::appendLine)
+                appendLine("nodeStructureLines=${nodeStructureReports.size}")
                 appendLine("containerSearchNodes=${STRUCTURE_MAX_NODES - budget.remaining}")
                 appendLine("candidateTraversalNodes=${STRUCTURE_MAX_NODES - captureBudget.remaining}")
                 appendLine("traversalComplete=$complete")
@@ -322,7 +326,8 @@ internal object LastMessageDumper {
         node: AccessibilityNodeInfo,
         path: String,
         depth: Int,
-        budget: StructureBudget
+        budget: StructureBudget,
+        reports: MutableList<String>
     ): StructureMetrics {
         val result = StructureMetrics()
         if (depth > STRUCTURE_MAX_DEPTH || budget.remaining <= 0) {
@@ -337,6 +342,12 @@ internal object LastMessageDumper {
             (nodeText != null && nodeText.toString().trim().lowercase() in ACTION_LABELS) ||
             (description != null && description.toString().trim().lowercase() in ACTION_LABELS)
         if (node.isClickable && isKnownAction) result.actionControlCount++
+        val bounds = Rect().also(node::getBoundsInScreen)
+        reports += "NODE path=$path class=${node.className ?: "null"} viewId=${node.viewIdResourceName ?: "null"} " +
+            "bounds=${bounds.flattenToString()} visible=${node.isVisibleToUser} enabled=${node.isEnabled} " +
+            "clickable=${node.isClickable} focusable=${node.isFocusable} focused=${node.isFocused} " +
+            "editable=${node.isEditable} scrollable=${node.isScrollable} longClickable=${node.isLongClickable} " +
+            "childCount=${node.childCount} hasText=${nodeText != null} hasContentDescription=${description != null}"
 
         for (index in 0 until node.childCount) {
             if (budget.remaining <= 0) {
@@ -349,7 +360,7 @@ internal object LastMessageDumper {
                 continue
             }
             try {
-                val childMetrics = inspectStructureSubtree(child, "$path/$index", depth + 1, budget)
+                val childMetrics = inspectStructureSubtree(child, "$path/$index", depth + 1, budget, reports)
                 result.textNodeCount += childMetrics.textNodeCount
                 result.actionControlCount += childMetrics.actionControlCount
             } finally {
