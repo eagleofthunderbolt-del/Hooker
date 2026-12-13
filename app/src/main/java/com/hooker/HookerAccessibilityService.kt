@@ -244,8 +244,8 @@ class HookerAccessibilityService : AccessibilityService() {
             latestChatGptInsertionStatus = "FAILED_CHATGPT_PACKAGE_NOT_DETECTED"
             return false
         }
-        if (!BuildConfig.DIAGNOSTIC_ONLY || BuildConfig.SEND_ENABLED ||
-            transferEngine?.isRunning == true || crossAppTransferArmed ||
+        // This diagnostic only inserts and clears its own exact test draft; it never sends.
+        if (transferEngine?.isRunning == true || crossAppTransferArmed ||
             pendingChatGPTPayload != null || chatGptDestinationAdapter?.isRunning == true ||
             chatGptInsertionDiagnostic?.isRunning == true || safetyGateTestArmed ||
             chatGptDiscoveryTestArmed
