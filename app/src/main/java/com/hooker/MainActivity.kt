@@ -111,7 +111,7 @@ class MainActivity : Activity() {
         val runAutomationLoop = Button(this).apply {
             text = "START SAFE PROTOTYPE"
             textSize = 18f
-            setOnClickListener { beginAutomationCountdown() }
+            setOnClickListener { startAutomationLoop() }
         }
         val stopAutomationLoop = Button(this).apply {
             text = "STOP LOOP"
@@ -235,7 +235,7 @@ class MainActivity : Activity() {
         HookerAccessibilityService.configureTargetPackages(detectedTargets, detectedChatGptPackage)
         status.text = "Checking target windows and starting the safe loop…"
         if (HookerAccessibilityService.runAutomationLoop()) {
-            status.text = "Coordinator started. It will stop on any unverified source or destination evidence."
+            status.text = "Five-hop coordinator started. It stops on unverified source or destination evidence."
         } else {
             status.text = HookerAccessibilityService.latestAutomationLoopStatus
                 ?: "FAILED_AUTOMATION_LOOP"
@@ -329,7 +329,7 @@ class MainActivity : Activity() {
             )
         }
         AlertDialog.Builder(this)
-            .setTitle("Diagnostics (last 160 entries)")
+            .setTitle("Diagnostics (last 1,000 entries)")
             .setView(scroll)
             .setPositiveButton("Copy Logs") { _, _ -> copyLogs() }
             .setNegativeButton("Close", null)
