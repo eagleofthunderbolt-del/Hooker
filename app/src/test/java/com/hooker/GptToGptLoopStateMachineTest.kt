@@ -16,16 +16,16 @@ class GptToGptLoopStateMachineTest {
     )
     private fun machine() = GptToGptLoopStateMachine(implementer, reviewer)
 
-    private fun acceptance() = UiAcceptanceEvidence(
-        status = AcceptanceStatus.ACCEPTED,
+    private fun acceptance() = GptReviewerDeliveryEvidence(
+        targetProfileMatched = true,
         targetWindowMatched = true,
         baselineEstablished = true,
         composerEmpty = true,
         newOutgoingMessageObserved = true,
-        exactPayloadVisible = true,
-        senderEvidence = SenderEvidence.SEMANTIC,
+        exactPayloadVisibleInMessageItem = true,
+        senderSemanticallyVerified = true,
         stableObservations = 2,
-        reasonCode = "ACCEPTED"
+        outcomeUnambiguous = true
     )
 
     private fun prepareHandoff(m: GptToGptLoopStateMachine): String {
@@ -80,12 +80,15 @@ class GptToGptLoopStateMachineTest {
     }
 
     @Test fun uncertainOrRejectedUiSubmissionHaltsAndCannotBeRetried() {
-        listOf(AcceptanceStatus.AMBIGUOUS, AcceptanceStatus.TIMED_OUT, AcceptanceStatus.REJECTED)
-            .forEach { status ->
+        listOf(false, true, false)
+            .forEach { isUncertain ->
                 val m = machine()
                 val payload = prepareHandoff(m)
                 assertTrue(m.recordReviewerSubmissionAttempt(payload))
-                assertFalse(m.recordReviewerContextAcceptance(acceptance().copy(status = status)))
+                assertFalse(m.recordReviewerContextAcceptance(acceptance().copy(
+                    outcomeUnambiguous = status == AcceptanceStatus.ACCEPTED,
+                    exactPayloadVisibleInMessageItem = status == AcceptanceStatus.ACCEPTED
+                )))
                 assertEquals(GptLoopPhase.HALTED, m.phase)
                 assertFalse(m.recordReviewerSubmissionAttempt(payload))
                 assertEquals(1, m.submissionAttemptsForTest())
