@@ -119,6 +119,15 @@ class DiagnosticCenterCoreTest {
             listOf(ManifestFile("events.jsonl", payload.size.toLong(), Integrity.sha256(payload)))).isNotEmpty())
     }
 
+    @Test fun eventJournalVerifierChecksSequenceAndTimestampContinuity() {
+        val valid = """{"sequence":0,"capturedAtElapsedRealtimeMs":10,"eventTimeUptimeMs":8}
+{"sequence":1,"capturedAtElapsedRealtimeMs":11,"eventTimeUptimeMs":9}"""
+        assertTrue(EventJournalOrderVerifier.verify(valid).isEmpty())
+        val invalid = """{"sequence":1,"capturedAtElapsedRealtimeMs":9,"eventTimeUptimeMs":7}
+{"sequence":1,"capturedAtElapsedRealtimeMs":8,"eventTimeUptimeMs":6}"""
+        assertTrue(EventJournalOrderVerifier.verify(invalid).isNotEmpty())
+    }
+
     @Test fun interruptedOrMissingArchiveEntryIsRejected() {
         val payload = "evidence".toByteArray()
         val manifest = "{}".toByteArray()
