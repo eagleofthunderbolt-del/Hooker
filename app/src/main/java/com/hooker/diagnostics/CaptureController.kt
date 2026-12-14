@@ -11,7 +11,7 @@ class CaptureController(context: Context) {
     private val app = context.applicationContext
     private val root = File(app.filesDir, "diagnostic-center/sessions")
 
-    fun start(unredactedAuthorized: Boolean): CaptureSession = synchronized(LOCK) {
+    fun start(unredactedAuthorized: Boolean): CaptureSession = synchronized(DiagnosticStorage.LOCK) {
         val existing = currentSession()
         require(existing == null || existing.state == SessionState.STOPPED) { "A capture session is already active." }
         val session = CaptureSession(UUID.randomUUID().toString(), System.currentTimeMillis(),
@@ -29,18 +29,32 @@ class CaptureController(context: Context) {
         session
     }
 
-    fun pause(): CaptureSession = changeState(SessionState.PAUSED)
-    fun resume(): CaptureSession = changeState(SessionState.RECORDING)
-    fun stop(): CaptureSession = changeState(SessionState.STOPPED)
+    fun pause() = changeState(SessionState.PAUSED)
+    fun resume() = changeState(SessionState.RECORDING)
+    fun stop() = changeState(SessionState.STOPPED)
 
-    fun currentSession(): CaptureSession? = synchronized(LOCK) {
+    fun currentSession(): CaptureSession? = synchronized(DiagnosticStorage.LOCK) {
         val id = app.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(ACTIVE_ID, null) ?: return@synchronized null
         readSession(id)
     }
 
-    fun listSessions(): List<CaptureSession> = synchronized(LOCK) {
+    fun listSessions(): List<CaptureSession> = synchronized(DiagnosticStorage.LOCK) {
         root.listFiles()?.filter { it.isDirectory }?.mapNotNull { readSession(it.name) }
             ?.sortedByDescending { it.createdAtEpochMs } ?: emptyList()
+    }
+
+    fun canCaptureNext(): Boolean = synchronized(DiagnosticStorage.LOCK) {
+        val session = currentSession() ?: return@synchronized false
+        if (session.state != SessionState.RECORDING) return@synchronized false
+        val dir = sessionDirectory(app, session.id)
+        val events = File(dir, "events.jsonl")
+        val totalBytes = dir.walkTopDown().filter { it.isFile }.sumOf { it.length() }
+        if (events.length() >= MAX_EVENT_BYTES || totalBytes >= MAX_SESSION_BYTES) {
+            noteDroppedEvent(if (events.length() >= MAX_EVENT_BYTES) "events.jsonl reached its 8 MiB retention limit"
+                else "Session storage reached its 32 MiB retention limit")
+            return@synchronized false
+        }
+        true
     }
 
     fun advanceSequence(next: Long) = update { it.copy(nextSequence = next) }
@@ -53,15 +67,28 @@ class CaptureController(context: Context) {
     }
     fun noteError(error: String) = update { it.copy(incomplete = true, errors = it.errors + error) }
 
-    private fun changeState(state: SessionState): CaptureSession = synchronized(LOCK) {
+    fun clearCurrentStoppedSession() = synchronized(DiagnosticStorage.LOCK) {
+        val current = currentSession() ?: return@synchronized false
+        require(current.state == SessionState.STOPPED) { "Stop the current session before clearing it." }
+        val dir = sessionDirectory(app, current.id)
+        check(dir.deleteRecursively()) { "Could not delete stopped session storage." }
+        app.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().remove(ACTIVE_ID).apply()
+        true
+    }
+
+    private fun changeState(state: SessionState): CaptureSession = synchronized(DiagnosticStorage.LOCK) {
         val current = currentSession() ?: error("No capture session exists.")
-        require(current.state != SessionState.STOPPED) { "Stopped sessions are immutable." }
-        val changed = current.copy(state = state)
+        val next = when (state) {
+            SessionState.PAUSED -> SessionLifecycle.pause(current.state)
+            SessionState.RECORDING -> SessionLifecycle.resume(current.state)
+            SessionState.STOPPED -> SessionLifecycle.stop(current.state)
+        }
+        val changed = current.copy(state = next)
         writeJson(File(sessionDirectory(app, current.id), "session.json"), changed.json())
         changed
     }
 
-    private fun update(transform: (CaptureSession) -> CaptureSession) = synchronized(LOCK) {
+    private fun update(transform: (CaptureSession) -> CaptureSession) = synchronized(DiagnosticStorage.LOCK) {
         val current = currentSession() ?: return@synchronized
         val changed = transform(current)
         writeJson(File(sessionDirectory(app, current.id), "session.json"), changed.json())
@@ -87,7 +114,8 @@ class CaptureController(context: Context) {
     companion object {
         private const val PREFS = "diagnostic_center"
         private const val ACTIVE_ID = "active_session_id"
-        private val LOCK = Any()
+        private const val MAX_EVENT_BYTES = 8L * 1024L * 1024L
+        private const val MAX_SESSION_BYTES = 32L * 1024L * 1024L
         fun sessionDirectory(context: Context, id: String) =
             File(File(context.applicationContext.filesDir, "diagnostic-center/sessions"), id)
     }
