@@ -108,12 +108,29 @@ class CaptureController(context: Context) {
 
     private fun readSession(id: String): CaptureSession? = runCatching {
         val json = File(sessionDirectory(app, id), "session.json").readText().let(::JSONObject)
-        CaptureSession(json.getString("sessionId"), json.getLong("createdAtEpochMs"),
+        val stored = CaptureSession(json.getString("sessionId"), json.getLong("createdAtEpochMs"),
             json.getLong("createdAtElapsedMs"), SessionState.valueOf(json.getString("state")),
             json.optBoolean("unredactedAuthorized"), json.optLong("nextSequence"),
             json.optLong("droppedEvents"), json.optBoolean("captureIncomplete"),
             json.getJSONArray("truncationReasons").let { a -> (0 until a.length()).map(a::getString) },
             json.getJSONArray("errors").let { a -> (0 until a.length()).map(a::getString) })
+        val eventFile = File(sessionDirectory(app, id), "events.jsonl")
+        var recoveredNext = 0L
+        var corruptLines = 0
+        if (eventFile.exists()) eventFile.forEachLine { line ->
+            try {
+                val sequence = JSONObject(line).getLong("sequence")
+                if (sequence != recoveredNext) corruptLines++
+                recoveredNext = maxOf(recoveredNext, sequence + 1)
+            } catch (_: Exception) { corruptLines++ }
+        }
+        val recovered = stored.copy(
+            nextSequence = maxOf(stored.nextSequence, recoveredNext),
+            incomplete = stored.incomplete || corruptLines > 0,
+            errors = if (corruptLines > 0) stored.errors + "Event log contains $corruptLines malformed or out-of-order record(s)." else stored.errors
+        )
+        if (recovered != stored) writeJson(File(sessionDirectory(app, id), "session.json"), recovered.json())
+        recovered
     }.getOrNull()
 
     private fun writeJson(file: File, json: JSONObject) {
