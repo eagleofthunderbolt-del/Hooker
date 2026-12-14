@@ -31,8 +31,19 @@ jobs:
       - name: Generate Gradle wrapper
         run: gradle wrapper --gradle-version 8.9
 
+      - name: Decode committed dev keystore
+        run: base64 -d docs/dev-keystore.base64.txt > app/debug.keystore
+
+      - name: Verify committed keystore is valid
+        run: |
+          keytool -list -keystore app/debug.keystore \
+            -storepass android -alias androiddebugkey
+
       - name: Build debug APK
         run: ./gradlew assembleDebug
+
+      - name: Run unit tests
+        run: ./gradlew testDebugUnitTest
 
       - name: Upload debug APK
         if: success()
