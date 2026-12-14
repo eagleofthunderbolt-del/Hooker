@@ -55,10 +55,10 @@ class DiagnosticCenterCoreTest {
     }
 
     @Test fun retentionBudgetCountsEveryDroppedRecord() {
-        val budget = EventFileBudget(10)
-        assertTrue(budget.accept(6))
-        assertFalse(budget.accept(5))
-        assertFalse(budget.accept(1))
+        val budget = EventFileBudget(10L)
+        assertTrue("first record should fit", budget.accept(6L))
+        assertFalse("second record should exceed the limit", budget.accept(5L))
+        assertFalse("third record should also be counted as dropped", budget.accept(1L))
         assertEquals(6L, budget.acceptedBytes)
         assertEquals(2L, budget.droppedRecords)
     }
