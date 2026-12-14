@@ -7,13 +7,13 @@ class ResponseSegmentAssemblerTest {
     @Test fun assemblesContiguousSegmentsWithoutNormalizingText() {
         val result = ResponseSegmentAssembler.assemble(
             listOf(
-                ResponseSegment("response-1", 1, "世界\\n", endsResponse = true),
+                ResponseSegment("response-1", 1, "世界\n", endsResponse = true),
                 ResponseSegment("response-1", 0, "  hello ", beginsResponse = true),
                 ResponseSegment("response-1", 0, "  hello ", beginsResponse = true)
             )
         )
 
-        assertEquals(ResponseAcquisition.Complete("response-1", "  hello 世界\\n"), result)
+        assertEquals(ResponseAcquisition.Complete("response-1", "  hello 世界\n"), result)
     }
 
     @Test fun rejectsDuplicateOrdinalWithConflictingBoundaryMetadata() {
