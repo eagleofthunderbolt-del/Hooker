@@ -76,7 +76,7 @@ class EvidenceExporter(private val context: Context) {
 
         val requiredFiles = listOf("session.json", "device.json", "windows.json", "events.jsonl", "evidence-analysis.json", "reliability-report.json")
         val missingFiles = requiredFiles.filterNot(payload::containsKey)
-        val journalErrors = payload["events.jsonl"]?.toString(Charsets.UTF_8)?.let(EventJournalOrderVerifier::verify)
+        val journalErrors = payload["events.jsonl"]?.toString(Charsets.UTF_8)?.let { EventJournalOrderVerifier.verify(it) }
             ?: listOf("Event journal is missing.")
         val hasSnapshotTruncation = payload.filterKeys { it.startsWith("accessibility-snapshots/") }
             .values.any { bytes ->
