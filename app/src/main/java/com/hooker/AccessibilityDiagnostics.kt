@@ -2,6 +2,7 @@ package com.hooker
 
 import android.content.Context
 import android.graphics.Rect
+import android.os.Build
 import android.os.SystemClock
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
@@ -13,7 +14,8 @@ import java.security.MessageDigest
 
 /** Local-only diagnostics. Visible text is never stored, only its length and SHA-256. */
 class AccessibilityDiagnostics(context: Context) {
-    private val file = File(context.filesDir, FILE_NAME)
+    private val appContext = context.applicationContext
+    private val file = File(appContext.filesDir, FILE_NAME)
 
     @Synchronized
     fun record(event: AccessibilityEvent, root: AccessibilityNodeInfo?) {
@@ -27,6 +29,10 @@ class AccessibilityDiagnostics(context: Context) {
 
         val record = JSONObject()
             .put("capturedAtEpochMs", System.currentTimeMillis())
+            .put("androidSdk", Build.VERSION.SDK_INT)
+            .put("targetAppVersion", runCatching {
+                appContext.packageManager.getPackageInfo(packageName, 0).versionName.orEmpty()
+            }.getOrDefault("unknown"))
             .put("packageName", packageName)
             .put("windowId", event.windowId)
             .put("eventType", event.eventType)
@@ -55,6 +61,7 @@ class AccessibilityDiagnostics(context: Context) {
             appendLine("Hooker accessibility diagnostics")
             appendLine("Privacy: visible text is redacted; only lengths and SHA-256 fingerprints are stored.")
             appendLine("Packages: ${TARGET_PACKAGES.joinToString()}")
+            appendLine("Android SDK: ${Build.VERSION.SDK_INT}")
             appendLine("Captured records: ${file.readLines().size}")
             appendLine("--- JSONL ---")
             append(file.readText())
