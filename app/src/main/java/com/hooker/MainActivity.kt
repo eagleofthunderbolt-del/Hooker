@@ -1,143 +1,115 @@
 package com.hooker
 
 import android.app.Activity
-import android.content.ClipData
-import android.content.ClipboardManager
 import android.content.Intent
-import android.content.pm.ResolveInfo
+import android.net.Uri
 import android.os.Bundle
-import android.provider.Settings
 import android.widget.Button
+import android.widget.CheckBox
 import android.widget.LinearLayout
+import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
+import com.hooker.diagnostics.CaptureController
+import com.hooker.diagnostics.DiagnosticAccessibilityService
+import com.hooker.diagnostics.EvidenceExporter
 import java.io.File
 
 class MainActivity : Activity() {
     private lateinit var status: TextView
-    private lateinit var packages: TextView
-    private var detectedTargets: Set<String> = emptySet()
-    private var displayedDump: String? = null
+    private lateinit var panel: TextView
+    private lateinit var consent: CheckBox
+    private var exportSessionId: String? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        status = TextView(this).apply {
-            text = "Read-only diagnostic mode. Raw chat text is not accessed or stored."
+        status = TextView(this).apply { textSize = 14f }
+        panel = TextView(this).apply { textSize = 14f }
+        consent = CheckBox(this).apply {
+            text = "I explicitly authorize storing visible text without redaction for this capture session. I understand it may contain sensitive information and will be included in exports."
         }
-        packages = TextView(this)
+        val root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(28, 36, 28, 28) }
+        root.addView(TextView(this).apply { text = "Hooker Diagnostic Center"; textSize = 25f })
+        root.addView(TextView(this).apply { text = "Passive, application-independent observation. This subsystem never clicks, types, submits, or modifies target applications." })
+        root.addView(consent)
+        root.addView(button("Start Capture") {
+            runCatching { CaptureController(this).start(consent.isChecked); consent.isChecked = false; refresh() }
+                .onFailure { toast(it.message ?: "Could not start capture") }
+        })
+        root.addView(button("Pause") { action { CaptureController(this).pause() } })
+        root.addView(button("Resume") { action { CaptureController(this).resume() } })
+        root.addView(button("Stop") { action { CaptureController(this).stop() } })
+        root.addView(button("Capture") { showCapture() })
+        root.addView(button("Live Monitor") { showLive() })
+        root.addView(button("Evidence Review") { showEvidence() })
+        root.addView(button("Export") { beginExport() })
+        root.addView(status)
+        root.addView(ScrollView(this).apply { addView(panel) })
+        setContentView(root)
+        showCapture()
+    }
 
-        val settings = Button(this).apply {
-            text = "Open accessibility settings"
-            setOnClickListener {
-                startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+    private fun button(label: String, click: () -> Unit) = Button(this).apply { text = label; setOnClickListener { click() } }
+    private fun action(block: () -> Unit) {
+        runCatching(block).onFailure { toast(it.message ?: "Capture action failed") }
+        refresh()
+    }
+    private fun showCapture() {
+        panel.text = "CAPTURE\nStart creates an isolated session. Pause retains the session and sequence. Resume continues it. Stop freezes the session. Starting a new session never overwrites an earlier one.\n\nPrivacy: redacted by default. Unredacted capture requires explicit per-session authorization."
+        refresh()
+    }
+    private fun showLive() {
+        val session = CaptureController(this).currentSession()
+        if (session == null) { panel.text = "No session selected."; return }
+        val dir = CaptureController.sessionDirectory(this, session.id)
+        val eventFile = File(dir, "events.jsonl")
+        val tail = if (eventFile.exists()) eventFile.readLines().takeLast(25).joinToString("\n") else "No events recorded."
+        panel.text = "LIVE MONITOR\nSession: ${session.id}\nState: ${session.state}\nNext sequence: ${session.nextSequence}\nDropped events: ${session.droppedEvents}\n\nLatest event records:\n$tail"
+        refresh()
+    }
+    private fun showEvidence() {
+        val session = CaptureController(this).currentSession()
+        if (session == null) { panel.text = "No session selected."; return }
+        val dir = CaptureController.sessionDirectory(this, session.id)
+        val analysis = File(dir, "evidence-analysis.json").takeIf { it.exists() }?.readText() ?: "{}"
+        val reliability = File(dir, "reliability-report.json").takeIf { it.exists() }?.readText() ?: "{}"
+        panel.text = "EVIDENCE REVIEW\nSession metadata:\n${session.json().toString(2)}\n\nObservations:\n$analysis\n\nReliability:\n$reliability\n\nGeneric accessibility activity does not establish response completion or message submission."
+        refresh()
+    }
+    private fun beginExport() {
+        val session = CaptureController(this).currentSession()
+        if (session == null) { toast("No session to export."); return }
+        exportSessionId = session.id
+        val intent = Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
+            addCategory(Intent.CATEGORY_OPENABLE); type = "application/zip"
+            putExtra(Intent.EXTRA_TITLE, "hooker-diagnostic-${session.id}.zip")
+        }
+        @Suppress("DEPRECATION") startActivityForResult(intent, REQUEST_EXPORT)
+    }
+    @Deprecated("Uses the platform document picker for broad Android compatibility")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode != REQUEST_EXPORT || resultCode != RESULT_OK) return
+        val uri: Uri = data?.data ?: return
+        val id = exportSessionId ?: return
+        runCatching {
+            val result = EvidenceExporter(this).export(id)
+            check(result.validationPassed) { "ZIP validation failed: ${result.errors.joinToString()}" }
+            contentResolver.openOutputStream(uri)?.use { it.write(result.bytes) } ?: error("Could not open export destination.")
+            val share = Intent(Intent.ACTION_SEND).apply {
+                type = "application/zip"; putExtra(Intent.EXTRA_STREAM, uri)
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
             }
-        }
-        val dump = Button(this).apply {
-            text = "Arm Dump Tree"
-            setOnClickListener {
-                refreshTargets()
-                HookerAccessibilityService.configureTargetPackages(detectedTargets)
-                if (HookerAccessibilityService.armTreeDump()) {
-                    displayedDump = null
-                    status.text = "Dump armed. Switch to ChatGPT or DeepSeek. The next accessibility update from a detected app will be captured once."
-                } else {
-                    status.text = "No detected target app or Accessibility Service disconnected. Refresh and enable Hooker in Accessibility settings."
-                }
-            }
-        }
-        val copy = Button(this).apply {
-            text = "Copy Dump"
-            setOnClickListener { copyDump() }
-        }
-        val save = Button(this).apply {
-            text = "Save Dump to File"
-            setOnClickListener { saveDump() }
-        }
-        val refresh = Button(this).apply {
-            text = "Refresh installed-app check"
-            setOnClickListener { refreshTargets() }
-        }
-
-        val layout = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(32, 48, 32, 32)
-            addView(TextView(this@MainActivity).apply {
-                text = "Hooker diagnostics"
-                textSize = 24f
-            })
-            addView(packages)
-            addView(settings)
-            addView(dump)
-            addView(copy)
-            addView(save)
-            addView(refresh)
-            addView(status)
-        }
-        setContentView(layout)
-        refreshTargets()
+            startActivity(Intent.createChooser(share, "Share validated Hooker evidence ZIP"))
+            toast(if (result.complete) "Export validated." else "Export validated but marked INCOMPLETE. Inspect manifest warnings.")
+        }.onFailure { toast("Export failed: ${it.message}") }
+        refresh()
     }
-
-    override fun onResume() {
-        super.onResume()
-        val currentDump = HookerAccessibilityService.latestDump
-        if (currentDump != null && currentDump !== displayedDump) {
-            displayedDump = currentDump
-            status.text = "Diagnostic dump captured in memory (${currentDump.length} characters). Copy or save it from this screen."
-        }
+    private fun refresh() {
+        val session = CaptureController(this).currentSession()
+        status.text = if (session == null) "No capture session. Enable Hooker's Diagnostic Accessibility Service in Android settings."
+        else "Session ${session.id} | ${session.state} | events=${session.nextSequence} | dropped=${session.droppedEvents} | incomplete=${session.incomplete} | service=${DiagnosticAccessibilityService.isConnected()}"
     }
-
-    private fun copyDump() {
-        val dump = HookerAccessibilityService.latestDump
-        if (dump.isNullOrEmpty()) {
-            status.text = "No dump available. Arm a capture and switch to ChatGPT or DeepSeek first."
-            return
-        }
-        val clipboard = getSystemService(CLIPBOARD_SERVICE) as ClipboardManager
-        clipboard.setPrimaryClip(ClipData.newPlainText("HookerDump", dump))
-        status.text = "Diagnostic dump copied to clipboard (${dump.length} characters)."
-        displayedDump = dump
-    }
-
-    private fun saveDump() {
-        val dump = HookerAccessibilityService.latestDump
-        if (dump.isNullOrEmpty()) {
-            status.text = "No dump available. Arm a capture and switch to ChatGPT or DeepSeek first."
-            return
-        }
-        try {
-            val directory = getExternalFilesDir(null) ?: filesDir
-            val output = File(directory, "dump.txt")
-            output.writeText(dump, Charsets.UTF_8)
-            status.text = "Diagnostic dump saved to: ${output.absolutePath}"
-            Toast.makeText(this, "Saved: ${output.absolutePath}", Toast.LENGTH_LONG).show()
-            displayedDump = dump
-        } catch (error: Exception) {
-            status.text = "Could not save diagnostic dump: ${error.message ?: "unknown error"}"
-        }
-    }
-
-    private fun refreshTargets() {
-        val launcherIntent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
-        @Suppress("DEPRECATION")
-        val launchables: List<ResolveInfo> =
-            packageManager.queryIntentActivities(launcherIntent, 0)
-
-        val found = linkedMapOf<String, String>()
-        for (info in launchables) {
-            val activityInfo = info.activityInfo ?: continue
-            val label = info.loadLabel(packageManager)?.toString() ?: continue
-            if (label.contains("ChatGPT", ignoreCase = true) ||
-                label.contains("DeepSeek", ignoreCase = true)) {
-                found[activityInfo.packageName] = label
-            }
-        }
-        detectedTargets = found.keys
-        packages.text = if (found.isEmpty()) {
-            "No launchable apps named ChatGPT or DeepSeek were detected."
-        } else {
-            "Detected target applications:\n" +
-                found.entries.joinToString("\n") { (pkg, label) -> "$label ($pkg)" }
-        }
-        HookerAccessibilityService.configureTargetPackages(detectedTargets)
-    }
+    private fun toast(message: String) = Toast.makeText(this, message, Toast.LENGTH_LONG).show()
+    companion object { private const val REQUEST_EXPORT = 7421 }
 }
