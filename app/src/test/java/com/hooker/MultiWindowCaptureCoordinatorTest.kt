@@ -112,3 +112,50 @@ class MultiWindowCaptureCoordinatorTest {
   assertEquals(2,r.capturedWindows);assertEquals(1,r.records.count{it.status==WindowCaptureStatus.DUPLICATE})
  }
 }
+
+
+class CaptureAttemptControllerTest {
+ private val targets=setOf("com.openai.chatgpt","com.deepseek.chat")
+ private data class Root(val id:Int,val pkg:String?)
+ private fun partialUnknown(tree:String):MultiWindowCaptureResult =
+  MultiWindowCaptureOrchestrator.capture(
+   listOf(WindowDescriptor(1,1,"pane-a"),WindowDescriptor(2,1,"pane-b")),
+   targets,2,
+   acquireRoot={ if(it.id==1)Root(1,targets.first()) else null },
+   packageName={it.pkg},
+   dump={_,_->tree},
+   recycle={}
+  )
+ private fun render(r:MultiWindowCaptureResult)=r.records.mapNotNull{it.dump}.joinToString("|")
+
+ @Test fun retryKeepsSessionArmedAndPublishesNoIntermediateOutput(){
+  val controller=CaptureAttemptController(maxAttempts=2);controller.arm()
+  val status=controller.record(partialUnknown("stale-pane"),::render)
+  assertEquals(CaptureStatus.WAITING_FOR_ROOT,status)
+  assertTrue(controller.session.armed)
+  assertNull(controller.session.retainedOutput)
+  assertEquals(1,controller.attemptCount)
+ }
+ @Test fun exhaustionRetainsOnlyFinalAttemptsValidatedPaneAsPartial(){
+  val controller=CaptureAttemptController(maxAttempts=2);controller.arm()
+  controller.record(partialUnknown("stale-pane"),::render)
+  val status=controller.record(partialUnknown("final-pane"),::render)
+  assertEquals(CaptureStatus.PARTIAL_COVERAGE,status)
+  assertFalse(controller.session.armed)
+  assertEquals("final-pane",controller.session.retainedOutput)
+  assertFalse(controller.session.retainedOutput!!.contains("stale-pane"))
+  assertEquals(2,controller.attemptCount)
+ }
+ @Test fun exhaustedNoTargetSnapshotFailsAndClearsOutput(){
+  val controller=CaptureAttemptController(maxAttempts=2);controller.arm()
+  val noTarget=MultiWindowCaptureOrchestrator.capture(
+   listOf(WindowDescriptor(1,1,"system")),targets,2,
+   acquireRoot={Root(1,"com.android.systemui")},
+   packageName={it.pkg},dump={_,_->"must-not-dump"},recycle={}
+  )
+  assertEquals(CaptureStatus.WAITING_FOR_ROOT,controller.record(noTarget,::render))
+  assertEquals(CaptureStatus.FAILED_ROOT_VALIDATION,controller.record(noTarget,::render))
+  assertFalse(controller.session.armed)
+  assertNull(controller.session.retainedOutput)
+ }
+}
