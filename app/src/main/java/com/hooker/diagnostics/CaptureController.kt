@@ -43,6 +43,17 @@ class CaptureController(context: Context) {
             ?.sortedByDescending { it.createdAtEpochMs } ?: emptyList()
     }
 
+    fun canStoreSnapshot(snapshotBytes: Long): Boolean = synchronized(DiagnosticStorage.LOCK) {
+        val session = currentSession() ?: return@synchronized false
+        val dir = sessionDirectory(app, session.id)
+        val totalBytes = dir.walkTopDown().filter { it.isFile }.sumOf { it.length() }
+        if (snapshotBytes > MAX_SNAPSHOT_BYTES || totalBytes + snapshotBytes + EVENT_RESERVE_BYTES > MAX_SESSION_BYTES) {
+            noteDroppedEvent("Snapshot retention limit reached; snapshot and associated event were not stored.")
+            return@synchronized false
+        }
+        true
+    }
+
     fun canCaptureNext(): Boolean = synchronized(DiagnosticStorage.LOCK) {
         val session = currentSession() ?: return@synchronized false
         if (session.state != SessionState.RECORDING) return@synchronized false
@@ -116,6 +127,8 @@ class CaptureController(context: Context) {
         private const val ACTIVE_ID = "active_session_id"
         private const val MAX_EVENT_BYTES = 8L * 1024L * 1024L
         private const val MAX_SESSION_BYTES = 32L * 1024L * 1024L
+        private const val MAX_SNAPSHOT_BYTES = 2L * 1024L * 1024L
+        private const val EVENT_RESERVE_BYTES = 16L * 1024L
         fun sessionDirectory(context: Context, id: String) =
             File(File(context.applicationContext.filesDir, "diagnostic-center/sessions"), id)
     }
