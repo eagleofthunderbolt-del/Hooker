@@ -6,7 +6,7 @@ import android.view.accessibility.AccessibilityNodeInfo
 /** Read-only structural diagnostics. Raw node.text is never accessed. */
 object AccessibilityTreeDumper {
     private const val MAX_NODES = 3000
-    private const val MAX_DEPTH = 40
+    private const val MAX_DEPTH = 80
 
     private val safeLabels = setOf(
         "send", "send message", "send prompt", "send message to chatgpt",
@@ -20,8 +20,14 @@ object AccessibilityTreeDumper {
     private data class TraversalState(
         var visited: Int = 0,
         var emitted: Int = 0,
-        var truncated: Boolean = false
-    )
+        var truncationReason: String? = null
+    ) {
+        val truncated: Boolean get() = truncationReason != null
+
+        fun markTruncated(reason: String) {
+            if (truncationReason == null) truncationReason = reason
+        }
+    }
 
     private data class NodeResult(val text: String, val included: Boolean)
 
@@ -45,6 +51,9 @@ object AccessibilityTreeDumper {
             appendLine("visitedNodes=${state.visited}")
             appendLine("emittedNodes=${state.emitted}")
             appendLine("truncated=${state.truncated}")
+            appendLine("truncationReason=${state.truncationReason ?: "NONE"}")
+            appendLine("maxDepth=$MAX_DEPTH")
+            appendLine("maxNodes=$MAX_NODES")
             appendLine("FILTER: editable, clickable, scrollable, resource-ID, or described nodes; required ancestors retained")
             if (treeText.isNotEmpty()) append(treeText)
             appendLine()
@@ -59,8 +68,12 @@ object AccessibilityTreeDumper {
         index: Int,
         state: TraversalState
     ): NodeResult {
-        if (depth > MAX_DEPTH || state.visited >= MAX_NODES) {
-            state.truncated = true
+        if (TraversalBounds.depthExceeded(depth)) {
+            state.markTruncated("MAX_DEPTH")
+            return NodeResult("", false)
+        }
+        if (TraversalBounds.nodeLimitReached(state.visited)) {
+            state.markTruncated("MAX_NODES")
             return NodeResult("", false)
         }
 
@@ -74,8 +87,8 @@ object AccessibilityTreeDumper {
         var hasIncludedDescendant = false
         val childCount = node.childCount
         for (childIndex in 0 until childCount) {
-            if (state.visited >= MAX_NODES) {
-                state.truncated = true
+            if (TraversalBounds.nodeLimitReached(state.visited)) {
+                state.markTruncated("MAX_NODES")
                 break
             }
             val child = node.getChild(childIndex) ?: continue
@@ -127,9 +140,18 @@ object AccessibilityTreeDumper {
     private fun safeDescription(value: String?): String {
         if (value == null) return "null"
         return if (value.trim().lowercase() in safeLabels) {
-            value.replace("\n", " ").take(80)
+            value.replace("\\n", " ").take(80)
         } else {
             "[REDACTED]"
         }
     }
+}
+
+/** Pure traversal limits are separated so their boundary behavior is unit-testable. */
+internal object TraversalBounds {
+    const val MAX_DEPTH = 80
+    const val MAX_NODES = 3000
+
+    fun depthExceeded(depth: Int): Boolean = depth > MAX_DEPTH
+    fun nodeLimitReached(visitedNodes: Int): Boolean = visitedNodes >= MAX_NODES
 }
