@@ -42,7 +42,6 @@ class EventRecorder(private val context: Context) {
             }
             try {
                 FileOutputStream(file, true).use { it.write(bytes); it.fd.sync() }
-                controller.advanceSequence(sequence + 1)
             } catch (error: Exception) {
                 controller.noteError("Event write failed: ${error.javaClass.simpleName}: ${error.message.orEmpty()}")
             }
