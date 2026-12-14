@@ -17,7 +17,7 @@ class CaptureController(context: Context) {
         val session = CaptureSession(UUID.randomUUID().toString(), System.currentTimeMillis(),
             SystemClock.elapsedRealtime(), SessionState.RECORDING, unredactedAuthorized,
             0, 0, false, emptyList(), emptyList(),
-            listOf("${System.currentTimeMillis()}|${SystemClock.elapsedRealtime()}|RECORDING"))
+            listOf("${System.currentTimeMillis()}|${SystemClock.elapsedRealtime()}|RECORDING"), emptyList(), 0)
         val dir = sessionDirectory(app, session.id)
         check(dir.mkdirs() || dir.isDirectory) { "Could not create session storage." }
         writeJson(File(dir, "session.json"), session.json())
@@ -53,29 +53,36 @@ class CaptureController(context: Context) {
         val session = currentSession() ?: return@synchronized false
         val dir = sessionDirectory(app, session.id)
         val totalBytes = dir.walkTopDown().filter { it.isFile && it.name != "events.jsonl" }.sumOf { it.length() }
-        if (snapshotBytes > MAX_SNAPSHOT_BYTES || totalBytes + snapshotBytes + MAX_EVENT_BYTES > MAX_SESSION_BYTES) {
+        if (snapshotBytes > MAX_SNAPSHOT_BYTES || totalBytes + snapshotBytes + MAX_EVENT_BYTES + DROPPED_DETAIL_RESERVE_BYTES > MAX_SESSION_BYTES) {
             noteTruncation("Snapshot retention limit reached; hierarchy snapshot omitted while event journal continues.")
             return@synchronized false
         }
         true
     }
 
-    fun canCaptureNext(): Boolean = synchronized(DiagnosticStorage.LOCK) {
+    fun canCaptureNext(captureId: String, eventTimeUptimeMs: Long): Boolean = synchronized(DiagnosticStorage.LOCK) {
         val session = currentSession() ?: return@synchronized false
         if (session.state != SessionState.RECORDING) return@synchronized false
         val dir = sessionDirectory(app, session.id)
         val events = File(dir, "events.jsonl")
         if (events.length() >= MAX_EVENT_BYTES) {
-            noteDroppedEvent("events.jsonl reached its 8 MiB retention limit")
+            noteDroppedEvent("events.jsonl reached its 8 MiB retention limit", captureId, eventTimeUptimeMs)
             return@synchronized false
         }
         true
     }
 
     fun advanceSequence(next: Long) = update { it.copy(nextSequence = next) }
-    fun noteDroppedEvent(reason: String) = update {
+    fun noteDroppedEvent(reason: String, captureId: String, eventTimeUptimeMs: Long) = update {
+        val detail = JSONObject().put("attemptedSequence", it.nextSequence)
+            .put("captureId", captureId).put("eventTimeUptimeMs", eventTimeUptimeMs)
+            .put("capturedAtEpochMs", System.currentTimeMillis()).put("reason", reason)
+            .put("classification", "OBSERVED").toString()
+        val all = it.droppedEventDetails + detail
         it.copy(droppedEvents = it.droppedEvents + 1, incomplete = true,
-            truncationReasons = (it.truncationReasons + reason).distinct())
+            truncationReasons = (it.truncationReasons + reason).distinct(),
+            droppedEventDetails = all.takeLast(MAX_DROPPED_DETAILS),
+            droppedDetailsOmitted = it.droppedDetailsOmitted + (all.size - MAX_DROPPED_DETAILS).coerceAtLeast(0))
     }
     fun noteTruncation(reason: String) = update {
         it.copy(incomplete = true, truncationReasons = (it.truncationReasons + reason).distinct())
@@ -120,7 +127,9 @@ class CaptureController(context: Context) {
             json.optLong("droppedEvents"), json.optBoolean("captureIncomplete"),
             json.getJSONArray("truncationReasons").let { a -> (0 until a.length()).map(a::getString) },
             json.getJSONArray("errors").let { a -> (0 until a.length()).map(a::getString) },
-            json.optJSONArray("stateHistory")?.let { a -> (0 until a.length()).map(a::getString) } ?: emptyList())
+            json.optJSONArray("stateHistory")?.let { a -> (0 until a.length()).map(a::getString) } ?: emptyList(),
+            json.optJSONArray("droppedEventDetails")?.let { a -> (0 until a.length()).map { a.getJSONObject(it).toString() } } ?: emptyList(),
+            json.optLong("droppedDetailsOmitted"))
         val eventFile = File(sessionDirectory(app, id), "events.jsonl")
         var recoveredNext = 0L
         var corruptLines = 0
@@ -154,7 +163,8 @@ class CaptureController(context: Context) {
         private const val MAX_EVENT_BYTES = 8L * 1024L * 1024L
         private const val MAX_SESSION_BYTES = 32L * 1024L * 1024L
         private const val MAX_SNAPSHOT_BYTES = 2L * 1024L * 1024L
-        private const val EVENT_RESERVE_BYTES = 16L * 1024L
+        private const val DROPPED_DETAIL_RESERVE_BYTES = 64L * 1024L
+        private const val MAX_DROPPED_DETAILS = 100
         fun sessionDirectory(context: Context, id: String) =
             File(File(context.applicationContext.filesDir, "diagnostic-center/sessions"), id)
     }
