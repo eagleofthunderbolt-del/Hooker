@@ -20,9 +20,11 @@ class EventFileBudget(private val maxBytes: Long) {
         private set
     var droppedRecords: Long = 0
         private set
+    init { require(maxBytes >= 0) }
     fun accept(recordBytes: Long): Boolean {
         require(recordBytes >= 0)
-        if (acceptedBytes + recordBytes > maxBytes) {
+        val remaining = maxBytes - acceptedBytes
+        if (recordBytes > remaining) {
             droppedRecords++
             return false
         }
