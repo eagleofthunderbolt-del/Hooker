@@ -66,7 +66,7 @@ class MainActivity : Activity() {
         val currentDump = HookerAccessibilityService.latestDump
         if (currentDump != null && currentDump !== displayedDump) {
             displayedDump = currentDump
-            status.text = if (HookerAccessibilityService.latestCaptureStatus == CaptureStatus.CAPTURED_PANE_UNVERIFIED) "Captured ${currentDump.length} characters from target windows. Pane identity is unverified; this is not proof of two distinct panes. Copy or save the diagnostic output." else "PARTIAL COVERAGE: one or more target windows were unavailable. Pane identity remains unverified. Output: ${currentDump.length} characters."
+            status.text = "Target-window capture: ${HookerAccessibilityService.latestCaptureStatus}. Tree traversal: ${HookerAccessibilityService.latestTreeCoverage}. Pane identity: UNKNOWN (0 qualified panes). Output: ${currentDump.length} characters. Copy or save the diagnostic output."
             return
         }
         when (HookerAccessibilityService.latestCaptureStatus) {
@@ -77,7 +77,7 @@ class MainActivity : Activity() {
             CaptureStatus.FAILED_SERVICE_INTERRUPTED ->
                 status.text = "Capture was cancelled because Android interrupted the Accessibility Service. Arm a new capture after the service resumes."
             CaptureStatus.CAPTURED_PANE_UNVERIFIED ->
-                status.text = "Target windows captured, but semantic pane identity is UNKNOWN. Do not treat this as proof of two distinct panes."
+                status.text = "Target windows captured; pane identity is UNKNOWN. Tree traversal: ${HookerAccessibilityService.latestTreeCoverage}. Do not treat this as proof of two distinct panes."
             CaptureStatus.PARTIAL_COVERAGE ->
                 status.text = "Partial target-window capture. Pane identity is UNKNOWN; do not treat this as a complete split-screen dump."
             CaptureStatus.FAILED_SERVICE_STOPPED ->
