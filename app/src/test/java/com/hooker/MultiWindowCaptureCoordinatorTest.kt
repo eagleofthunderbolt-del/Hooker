@@ -3,11 +3,12 @@ package com.hooker
 import org.junit.Assert.*
 import org.junit.Test
 
+private fun td(text:String)=TreeDumpResult(text,TreeTraversalSummary(TraversalStatus.COMPLETE,1,1,emptySet()))
+
 class MultiWindowCaptureCoordinatorTest {
  private val targets=setOf("com.openai.chatgpt","com.deepseek.chat")
  private fun w(id:Int)=WindowDescriptor(id,1,"[0,0,500,400]")
  private data class FakeRoot(val id:Int,val pkg:String?)
- private fun td(text:String)=TreeDumpResult(text,TreeTraversalSummary(TraversalStatus.COMPLETE,1,1,emptySet()))
 
  private fun capture(
   windows:List<WindowDescriptor>?,
@@ -102,7 +103,7 @@ class MultiWindowCaptureCoordinatorTest {
  }
  @Test fun recycleExceptionDoesNotCauseDoubleRecycleOrLoseCapturedTree(){
   val root=FakeRoot(1,targets.first());var recycleCalls=0
-  val r=MultiWindowCaptureOrchestrator.capture(listOf(w(1)),targets,1,{root},{it.pkg},{_,_->"tree"},{recycleCalls++;throw IllegalStateException("recycle")})
+  val r=MultiWindowCaptureOrchestrator.capture(listOf(w(1)),targets,1,{root},{it.pkg},{_,_->td("tree")},{recycleCalls++;throw IllegalStateException("recycle")})
   assertEquals(CoverageStatus.WINDOWS_CAPTURED_PANE_UNVERIFIED,r.status);assertEquals(1,recycleCalls);assertEquals("tree",r.records.single().dump)
  }
  @Test fun emptyOrUnavailableListIsUnavailable(){
