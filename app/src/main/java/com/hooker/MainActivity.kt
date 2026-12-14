@@ -66,7 +66,7 @@ class MainActivity : Activity() {
         val currentDump = HookerAccessibilityService.latestDump
         if (currentDump != null && currentDump !== displayedDump) {
             displayedDump = currentDump
-            status.text = "Diagnostic dump captured in memory (${currentDump.length} characters). Copy or save it from this screen."
+            status.text = if (HookerAccessibilityService.latestCaptureStatus == CaptureStatus.PARTIAL_COVERAGE) "PARTIAL COVERAGE: Android exposed fewer than two target windows or one or more windows failed. This is not a complete split-screen capture. Output: ${currentDump.length} characters." else "Multi-window diagnostic capture complete (${currentDump.length} characters). Copy or save it from this screen."
             return
         }
         when (HookerAccessibilityService.latestCaptureStatus) {
@@ -76,7 +76,7 @@ class MainActivity : Activity() {
                 status.text = "Capture failed while reading the target accessibility tree. No dump was retained. Arm a new capture to retry."
             CaptureStatus.FAILED_SERVICE_INTERRUPTED ->
                 status.text = "Capture was cancelled because Android interrupted the Accessibility Service. Arm a new capture after the service resumes."
-            CaptureStatus.FAILED_SERVICE_STOPPED ->
+            CaptureStatus.PARTIAL_COVERAGE ->\n                status.text = "Partial coverage: fewer than two target panes were captured, or one or more windows were unavailable. Do not treat this as a complete split-screen dump."\n            CaptureStatus.FAILED_SERVICE_STOPPED ->
                 status.text = "Capture was interrupted because the Accessibility Service stopped. Re-enable the service if needed, then arm a new capture."
             else -> Unit
         }
