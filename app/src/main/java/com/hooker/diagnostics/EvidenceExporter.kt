@@ -36,10 +36,23 @@ class EvidenceExporter(private val context: Context) {
             .toString(2).toByteArray(Charsets.UTF_8)
         payload["submission-evidence.json"] = JSONObject().put("observations", submissionEvidence)
             .toString(2).toByteArray(Charsets.UTF_8)
-        payload["collection-errors.json"] = JSONObject()
-            .put("errors", JSONArray(session.errors))
-            .put("truncationReasons", JSONArray(session.truncationReasons))
-            .put("droppedEvents", session.droppedEvents)
+        val collectionErrors = JSONArray()
+        session.errors.forEach { message ->
+            collectionErrors.put(EvidenceObservation(classification = ObservationClass.ERROR,
+                subject = "collection_error", value = message, reason = "Collector reported an error.",
+                capturedAtEpochMs = System.currentTimeMillis()).json())
+        }
+        session.truncationReasons.forEach { reason ->
+            collectionErrors.put(EvidenceObservation(classification = ObservationClass.OBSERVED,
+                subject = "evidence_retention_or_truncation", value = reason,
+                reason = "A collection limit or incomplete capture was explicitly recorded.",
+                capturedAtEpochMs = System.currentTimeMillis()).json())
+        }
+        if (session.droppedEvents > 0) collectionErrors.put(EvidenceObservation(
+            classification = ObservationClass.OBSERVED, subject = "dropped_event_count",
+            value = session.droppedEvents.toString(), reason = "The collector counted events it could not retain.",
+            capturedAtEpochMs = System.currentTimeMillis()).json())
+        payload["collection-errors.json"] = JSONObject().put("observations", collectionErrors)
             .toString(2).toByteArray(Charsets.UTF_8)
 
         val hasSnapshotTruncation = payload.filterKeys { it.startsWith("accessibility-snapshots/") }
