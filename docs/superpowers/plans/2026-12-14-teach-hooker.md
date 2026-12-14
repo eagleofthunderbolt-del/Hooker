@@ -79,3 +79,28 @@
 - [ ] Review privacy, coordinate replay, stale profile acceptance, service lifecycle, and accidental DeepSeek deletion.
 - [ ] Record device-only checks separately; CI cannot prove screenshot, overlay, or target-app selection behavior.
 - [ ] Commit `verify Teach Hooker recognition workflow`.
+
+
+### Task 6: Adaptive Recognition Engine and Smart Anchor
+
+**Files (final paths may be refined after source inspection):**
+- Create: `AdaptiveRecognitionEngine.kt`, `RecognitionEvidence.kt`, `SmartAnchorController.kt`, and focused unit tests.
+- Modify: `HookerAccessibilityService.kt`, accessibility service config, `AndroidManifest.xml`, and Teach Hooker UI.
+- Add overlay permission onboarding only for explicit Smart Anchor activation.
+
+**Interfaces:**
+- Recognition: `VERIFIED(candidate, confidence, evidence)`, `CHANGED_RECOGNIZABLE(candidate, confidence, evidence)`, `UNKNOWN(reason)`.
+- Anchor: `ATTACHED`, `RECHECKING`, `DETACHED`.
+- Every action requests a fresh unique match; no stale node handles or saved-coordinate dispatch.
+- Window/content events invalidate cached geometry; coalesce noisy event bursts and ignore Hooker's own overlay.
+- Smart Anchor position derives from current composer bounds and current usable display geometry. The overlay must not steal focus or intercept unrelated touches.
+- Adapt profile only after independent stable evidence and safe validation; update atomically while retaining the prior known-good profile.
+
+- [ ] Write tests for fresh-per-action matching, role-specific confidence, runner-up ambiguity, conflicting evidence, package/window mismatch and stale context.
+- [ ] Write Smart Anchor state tests for attach, recheck, detach, permission revocation, composer disappearance, and keyboard/rotation/scroll changes.
+- [ ] Test that overlay movement is derived from fresh bounds, clamps to usable display bounds, and never dispatches actions while RECHECKING/DETACHED.
+- [ ] Implement event-driven invalidation and bounded re-evaluation; do not interpret an accessibility event as identity proof.
+- [ ] Implement optional `TYPE_APPLICATION_OVERLAY` with explicit permission flow, minimal touch region, pass-through outside the control, and IME/system-layering fallback to hidden/DETACHED.
+- [ ] Implement cautious atomic profile adaptation and explicit Teach Mode re-teaching for material identity changes.
+- [ ] Run unit tests and debug build; device-test keyboard, scroll, rotation, permission denial/revocation and app-version change before claiming Smart Anchor works.
+- [ ] Review for overlay feedback loops, focus theft, stale node use, blind coordinate actions, and accidental DeepSeek removal.
