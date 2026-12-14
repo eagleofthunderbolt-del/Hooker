@@ -4,6 +4,9 @@ import com.hooker.diagnostics.*
 import org.junit.Assert.*
 import org.junit.Test
 import java.io.ByteArrayInputStream
+import java.io.IOException
+import java.nio.file.Files
+import java.util.UUID
 import java.io.ByteArrayOutputStream
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
@@ -17,6 +20,35 @@ class DiagnosticCenterCoreTest {
         assertEquals(SessionState.RECORDING, SessionLifecycle.resume(SessionState.PAUSED))
         assertEquals(SessionState.STOPPED, SessionLifecycle.stop(SessionState.PAUSED))
         assertFails { SessionLifecycle.resume(SessionState.STOPPED) }
+    }
+
+    @Test fun stoppedSessionOnlyCanBeClearedAndCaptureRequiresRecording() {
+        assertTrue(SessionAccessPolicy.canCapture(SessionState.RECORDING))
+        assertFalse(SessionAccessPolicy.canCapture(SessionState.PAUSED))
+        assertFalse(SessionAccessPolicy.canClear(SessionState.RECORDING))
+        assertFalse(SessionAccessPolicy.canClear(SessionState.PAUSED))
+        assertTrue(SessionAccessPolicy.canClear(SessionState.STOPPED))
+    }
+
+    @Test fun sessionDirectoriesAreIsolatedByImmutableSessionIds() {
+        val root = Files.createTempDirectory("hooker-session-test").toFile()
+        val first = SessionDirectoryIdentity.resolve(root, UUID.randomUUID().toString())
+        val second = SessionDirectoryIdentity.resolve(root, UUID.randomUUID().toString())
+        assertNotEquals(first.absolutePath, second.absolutePath)
+        first.mkdirs(); second.mkdirs()
+        File(first, "marker").writeText("first")
+        assertFalse(File(second, "marker").exists())
+        root.deleteRecursively()
+    }
+
+    @Test fun interruptedExportDiscardsPartialArchive() {
+        val result = ExportTransaction().build { output ->
+            output.write("partial zip bytes".toByteArray())
+            throw IOException("simulated storage failure")
+        }
+        assertFalse(result.completed)
+        assertEquals(0, result.bytes.size)
+        assertTrue(result.error!!.contains("simulated storage failure"))
     }
 
     @Test fun retentionBudgetCountsEveryDroppedRecord() {
