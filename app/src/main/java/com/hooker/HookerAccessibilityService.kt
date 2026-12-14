@@ -231,10 +231,10 @@ class HookerAccessibilityService : AccessibilityService() {
     private fun Rect.flatten() = "${left},${top},${right},${bottom}"
 
     private object Labels {
-        const val Labels.MAX_SCROLL_STEPS = 60
-        const val Labels.SUBMISSION_VERIFY_EVENTS = 20
-        val Labels.COPY_LABELS = setOf("copy", "copy response")
-        val Labels.SEND_LABELS = setOf("send", "send message", "send prompt", "send message to chatgpt")
-        val Labels.STOP_LABELS = setOf("stop", "stop generating", "stop response")
+        const val MAX_SCROLL_STEPS = 60
+        const val SUBMISSION_VERIFY_EVENTS = 20
+        val COPY_LABELS = setOf("copy", "copy response")
+        val SEND_LABELS = setOf("send", "send message", "send prompt", "send message to chatgpt")
+        val STOP_LABELS = setOf("stop", "stop generating", "stop response")
     }
 }
