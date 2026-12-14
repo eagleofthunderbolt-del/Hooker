@@ -91,6 +91,8 @@ class MainActivity : Activity() {
                 status.text = "Capture stopped: no matching target-app accessibility root became available after 5 qualifying updates. Arm a new capture and retry."
             CaptureStatus.FAILED_CAPTURE ->
                 status.text = "Capture failed while reading the target accessibility tree. No dump was retained. Arm a new capture to retry."
+            CaptureStatus.FAILED_SERVICE_STOPPED ->
+                status.text = "Capture was interrupted because the Accessibility Service stopped. Re-enable the service if needed, then arm a new capture."
             else -> Unit
         }
     }
