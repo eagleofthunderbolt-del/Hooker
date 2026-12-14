@@ -14,15 +14,6 @@ import org.junit.rules.TemporaryFolder
 class DiagnosticRecordStoreTest {
     @get:Rule val temporaryFolder = TemporaryFolder()
 
-    private fun store(maxBytes: Long): DiagnosticRecordStore {
-        val directory = temporaryFolder.newFolder()
-        return DiagnosticRecordStore(
-            File(directory, "records.jsonl"),
-            File(directory, "retention.json"),
-            maxBytes
-        )
-    }
-
     @Test fun appendPersistsExactUtf8JsonlAndSnapshotCountsRecords() {
         val directory = temporaryFolder.newFolder()
         val records = File(directory, "records.jsonl")
@@ -68,7 +59,7 @@ class DiagnosticRecordStoreTest {
         assertEquals(1, snapshot.recordCount)
         assertEquals(2L, snapshot.retention.droppedRecords)
         assertTrue(retention.readText().contains("\"droppedRecords\":2"))
-        assertEquals("INCOMPLETE_RECORDS_DROPPED", if (snapshot.retention.droppedRecords > 0) "INCOMPLETE_RECORDS_DROPPED" else "COMPLETE")
+        assertEquals("INCOMPLETE_RECORDS_DROPPED", snapshot.retentionStatus)
     }
 
     @Test fun retentionMetadataWriteFailureIsReturnedInsteadOfSilentlyAccepted() {
@@ -135,4 +126,17 @@ class DiagnosticRecordStoreTest {
         assertEquals("""{"final":true}""" + "\n", stores[1].snapshot().records)
         assertEquals(1, stores[2].recordCount())
     }
+
+    @Test fun corruptRetentionMetadataIsReportedAsUnavailable() {
+        val directory = temporaryFolder.newFolder()
+        val records = File(directory, "records.jsonl")
+        val retention = File(directory, "retention.json")
+        retention.writeText("{not-json")
+        val store = DiagnosticRecordStore(records, retention, 10_000)
+
+        val snapshot = store.snapshot()
+        assertEquals("ERROR_UNREADABLE", snapshot.retentionMetadataStatus)
+        assertEquals("RETENTION_METADATA_UNREADABLE", snapshot.retention.reason)
+    }
+
 }
