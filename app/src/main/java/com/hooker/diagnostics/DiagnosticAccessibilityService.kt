@@ -3,64 +3,76 @@ package com.hooker.diagnostics
 import android.accessibilityservice.AccessibilityService
 import android.util.Log
 import android.view.accessibility.AccessibilityEvent
+import org.json.JSONArray
+import org.json.JSONObject
 import java.io.File
 import java.io.FileOutputStream
 
-/** Passive observer. It never performs an AccessibilityNodeInfo action. */
+/** Passive observer for any foreground app exposed by Android accessibility APIs. */
 class DiagnosticAccessibilityService : AccessibilityService() {
+    companion object {
+        @Volatile private var active: DiagnosticAccessibilityService? = null
+        private val captureLock = Any()
+        fun isConnected() = active != null
+    }
+
+    override fun onServiceConnected() { super.onServiceConnected(); active = this }
+
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
         if (event == null) return
-        val controller = CaptureController(this)
-        val session = controller.currentSession() ?: return
-        if (session.state != SessionState.RECORDING) return
-        try {
-            val root = try { rootInActiveWindow } catch (error: Exception) {
-                controller.noteError("Active root retrieval failed: ${error.javaClass.simpleName}")
-                null
-            }
-            val snapshotName = if (root != null) "accessibility-${session.nextSequence}.json" else null
-            if (root != null && snapshotName != null) {
-                try {
-                    val snapshot = AccessibilityCollector().snapshot(root, session)
-                    val dir = CaptureController.sessionDirectory(this, session.id)
-                    val snapshots = File(dir, "accessibility-snapshots").apply { mkdirs() }
-                    val output = File(snapshots, snapshotName)
-                    FileOutputStream(output).use { it.write(snapshot.toString(2).toByteArray(Charsets.UTF_8)); it.fd.sync() }
-                    if (snapshot.optBoolean("captureIncomplete")) controller.noteTruncation(
-                        "Accessibility snapshot $snapshotName is incomplete: ${snapshot.optJSONArray("errors")?.length() ?: 0} collection errors.")
-                    File(dir, "evidence-analysis.json").writeText(
-                        JSONObjectCompat.mergeObservations(File(dir, "evidence-analysis.json"), ResponseEvidenceAnalyzer.analyze(event.eventType, event.packageName?.toString(), true), SubmissionEvidenceAnalyzer.analyze()),
-                        Charsets.UTF_8)
-                } catch (error: Exception) {
-                    controller.noteError("Snapshot write failed: ${error.javaClass.simpleName}: ${error.message.orEmpty()}")
+        synchronized(captureLock) {
+            val controller = CaptureController(this)
+            val session = controller.currentSession() ?: return
+            if (session.state != SessionState.RECORDING) return
+            var root: android.view.accessibility.AccessibilityNodeInfo? = null
+            try {
+                root = try { rootInActiveWindow } catch (error: Exception) {
+                    controller.noteError("Active root retrieval failed: ${error.javaClass.simpleName}: ${error.message.orEmpty()}")
+                    null
                 }
-            }
-            val windows = WindowCollector.collect(this)
-            File(CaptureController.sessionDirectory(this, session.id), "windows.json")
-                .writeText(windows.toString(2), Charsets.UTF_8)
-            EventRecorder(this).record(event, snapshotName, windows)
-        } catch (error: Exception) {
-            controller.noteError("Accessibility callback failed: ${error.javaClass.simpleName}: ${error.message.orEmpty()}")
-            Log.e("HookerDiagnosticCenter", "Passive capture failed", error)
-        } finally {
-            runCatching { rootInActiveWindow?.recycle() }
+                val dir = CaptureController.sessionDirectory(this, session.id)
+                val seq = session.nextSequence
+                var snapshotPath: String? = null
+                var inaccessible = 0
+                var truncated = false
+                if (root != null) {
+                    val snapshot = AccessibilityCollector().snapshot(root, session)
+                    inaccessible = snapshot.optInt("inaccessibleNodeCount")
+                    truncated = snapshot.optBoolean("nodesTruncated") || snapshot.optBoolean("depthTruncated")
+                    val folder = File(dir, "accessibility-snapshots").apply { mkdirs() }
+                    val name = "snapshot-$seq.json"
+                    val temp = File(folder, "$name.tmp")
+                    FileOutputStream(temp).use { it.write(snapshot.toString(2).toByteArray(Charsets.UTF_8)); it.fd.sync() }
+                    check(temp.renameTo(File(folder, name))) { "Snapshot atomic rename failed" }
+                    snapshotPath = "accessibility-snapshots/$name"
+                    if (snapshot.optBoolean("captureIncomplete")) controller.noteTruncation(
+                        "Snapshot $name incomplete: nodesTruncated=${snapshot.optBoolean("nodesTruncated")}, depthTruncated=${snapshot.optBoolean("depthTruncated")}, inaccessibleNodeCount=$inaccessible")
+                } else controller.noteError("Accessibility event had no retrievable active-window root.")
+                val windows = WindowCollector.collect(this)
+                writeAtomic(File(dir, "windows.json"), windows.toString(2))
+                val observations = JSONArray()
+                val response = ResponseEvidenceAnalyzer.analyze(event.eventType, event.packageName?.toString(), root != null)
+                val submission = SubmissionEvidenceAnalyzer.analyze()
+                for (i in 0 until response.length()) observations.put(response.get(i))
+                for (i in 0 until submission.length()) observations.put(submission.get(i))
+                writeAtomic(File(dir, "evidence-analysis.json"), JSONObject().put("observations", observations).toString(2))
+                val reliability = ReliabilityAnalyzer.analyze(controller.currentSession() ?: session, inaccessible, truncated)
+                writeAtomic(File(dir, "reliability-report.json"), reliability.toString(2))
+                EventRecorder(this).record(event, snapshotPath, windows)
+            } catch (error: Exception) {
+                controller.noteError("Accessibility callback failed: ${error.javaClass.simpleName}: ${error.message.orEmpty()}")
+                Log.e("HookerDiagnosticCenter", "Passive capture failed", error)
+            } finally { runCatching { root?.recycle() } }
         }
     }
 
-    override fun onInterrupt() {
-        CaptureController(this).noteError("Android interrupted the diagnostic accessibility service.")
+    private fun writeAtomic(file: File, text: String) {
+        file.parentFile?.mkdirs()
+        val temp = File(file.parentFile, file.name + ".tmp")
+        FileOutputStream(temp).use { it.write(text.toByteArray(Charsets.UTF_8)); it.fd.sync() }
+        check(temp.renameTo(file)) { "Atomic write failed: ${file.name}" }
     }
-}
 
-private object JSONObjectCompat {
-    fun mergeObservations(file: File, response: org.json.JSONArray, submission: org.json.JSONArray): String {
-        val all = org.json.JSONArray()
-        if (file.exists()) runCatching {
-            val old = org.json.JSONObject(file.readText()).optJSONArray("observations")
-            if (old != null) for (i in 0 until old.length()) all.put(old.get(i))
-        }
-        for (i in 0 until response.length()) all.put(response.get(i))
-        for (i in 0 until submission.length()) all.put(submission.get(i))
-        return org.json.JSONObject().put("observations", all).toString(2)
-    }
+    override fun onInterrupt() { CaptureController(this).noteError("Android interrupted the diagnostic accessibility service.") }
+    override fun onDestroy() { if (active === this) active = null; super.onDestroy() }
 }
