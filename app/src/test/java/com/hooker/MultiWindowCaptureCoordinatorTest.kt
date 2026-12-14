@@ -7,11 +7,11 @@ class MultiWindowCaptureCoordinatorTest {
  private val targets=setOf("com.openai.chatgpt","com.deepseek.chat")
  private fun w(id:Int,pkg:String?,type:Int=1)=WindowDescriptor(id,type,"[0,0,500,400]",pkg)
  @Test fun capturesTwoSamePackageTargetWindows(){
-  val r=MultiWindowCaptureCoordinator.capture(listOf(w(1,targets.first()),w(2,targets.first())),targets,{it.packageName},{"tree-${it.id}"})
+  val r=MultiWindowCaptureCoordinator.capture(listOf(w(1,targets.first()),w(2,targets.first())),targets,minimumTargetWindowsForCompleteCoverage=2,root={it.packageName},dump={"tree-${it.id}"})
   assertEquals(CoverageStatus.COMPLETE,r.status);assertEquals(2,r.capturedWindows)
  }
  @Test fun excludesNonTargetWindow(){
-  val r=MultiWindowCaptureCoordinator.capture(listOf(w(1,targets.first()),w(2,"com.android.systemui"),w(3,targets.first())),targets,{it.packageName},{"tree"})
+  val r=MultiWindowCaptureCoordinator.capture(listOf(w(1,targets.first()),w(2,"com.android.systemui"),w(3,targets.first())),targets,minimumTargetWindowsForCompleteCoverage=2,root={it.packageName},dump={"tree"})
   assertEquals(CoverageStatus.COMPLETE,r.status);assertEquals(1,r.records.count{it.status==WindowCaptureStatus.EXCLUDED_NON_TARGET})
  }
  @Test fun activeRootNotRequiredWhenWindowRootsAreAvailable(){
@@ -31,9 +31,9 @@ class MultiWindowCaptureCoordinatorTest {
   assertEquals(CoverageStatus.PARTIAL,r.status)
  }
  @Test fun partialDumpFailureAndAllRootFailuresAreNotComplete(){
-  val partial=MultiWindowCaptureCoordinator.capture(listOf(w(1,targets.first()),w(2,targets.first())),targets,{it.packageName}){if(it.id==2)error("dump") else "tree"}
+  val partial=MultiWindowCaptureCoordinator.capture(listOf(w(1,targets.first()),w(2,targets.first())),targets,minimumTargetWindowsForCompleteCoverage=2,root={it.packageName},dump={if(it.id==2)error("dump") else "tree"}
   assertEquals(CoverageStatus.PARTIAL,partial.status)
-  val failed=MultiWindowCaptureCoordinator.capture(listOf(w(1,targets.first()),w(2,targets.first())),targets,{null},{"tree"})
+  val failed=MultiWindowCaptureCoordinator.capture(listOf(w(1,targets.first()),w(2,targets.first())),targets,minimumTargetWindowsForCompleteCoverage=2,root={null},dump={"tree"})
   assertEquals(CoverageStatus.FAILED,failed.status)
  }
 }
