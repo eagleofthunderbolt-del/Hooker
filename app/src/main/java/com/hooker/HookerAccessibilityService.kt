@@ -25,27 +25,30 @@ class HookerAccessibilityService : AccessibilityService() {
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
         if (event == null) return
-        val state = WorkflowStore(this).load() ?: return
-        if (state.phase in setOf(WorkflowPhase.IDLE, WorkflowPhase.COMPLETED, WorkflowPhase.FAILED,
-                WorkflowPhase.UNKNOWN, WorkflowPhase.CAPTURING_SOURCE, WorkflowPhase.CAPTURING_DESTINATION,
-                WorkflowPhase.SOURCE_COPY_REQUESTED, WorkflowPhase.DESTINATION_COPY_REQUESTED)) return
         val packageName = event.packageName?.toString() ?: return
-        val expected = when (state.phase) {
-            WorkflowPhase.FINDING_SOURCE_LATEST -> state.sourcePackage
-            WorkflowPhase.WAITING_DESTINATION_COMPOSER, WorkflowPhase.VERIFYING_DESTINATION_ENTRY,
-            WorkflowPhase.VERIFYING_SUBMISSION, WorkflowPhase.SUBMITTING_DESTINATION,
-            WorkflowPhase.FINDING_DESTINATION_REPLY -> state.destinationPackage
-            else -> return
-        }
-        if (packageName != expected) return
+        if (packageName !in AccessibilityDiagnostics.TARGET_PACKAGES) return
         if (event.eventType !in setOf(AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED,
                 AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED, AccessibilityEvent.TYPE_VIEW_SCROLLED,
                 AccessibilityEvent.TYPE_VIEW_FOCUSED, AccessibilityEvent.TYPE_VIEW_TEXT_CHANGED)) return
 
-        val root = rootInActiveWindow ?: return
+        val root = rootInActiveWindow
         val nodes = mutableListOf<AccessibilityNodeInfo>()
-        collect(root, nodes, 0)
         try {
+            // Diagnostics run independently of an active transfer workflow.
+            AccessibilityDiagnostics(this).record(event, root)
+            val state = WorkflowStore(this).load() ?: return
+            if (state.phase in setOf(WorkflowPhase.IDLE, WorkflowPhase.COMPLETED, WorkflowPhase.FAILED,
+                    WorkflowPhase.UNKNOWN, WorkflowPhase.CAPTURING_SOURCE, WorkflowPhase.CAPTURING_DESTINATION,
+                    WorkflowPhase.SOURCE_COPY_REQUESTED, WorkflowPhase.DESTINATION_COPY_REQUESTED)) return
+            val expected = when (state.phase) {
+                WorkflowPhase.FINDING_SOURCE_LATEST -> state.sourcePackage
+                WorkflowPhase.WAITING_DESTINATION_COMPOSER, WorkflowPhase.VERIFYING_DESTINATION_ENTRY,
+                WorkflowPhase.VERIFYING_SUBMISSION, WorkflowPhase.SUBMITTING_DESTINATION,
+                WorkflowPhase.FINDING_DESTINATION_REPLY -> state.destinationPackage
+                else -> return
+            }
+            if (packageName != expected || root == null) return
+            collect(root, nodes, 0)
             when (state.phase) {
                 WorkflowPhase.FINDING_SOURCE_LATEST -> navigateAndCopy(state, nodes, "source")
                 WorkflowPhase.WAITING_DESTINATION_COMPOSER -> insertSourceResponse(state, nodes)
