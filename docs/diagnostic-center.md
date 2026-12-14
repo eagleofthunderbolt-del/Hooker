@@ -12,7 +12,7 @@ Diagnostic Center is an application-independent, read-only Android accessibility
 4. Stop to make the session immutable.
 5. Select a session for live inspection, evidence review, export, or deletion (deletion is restricted to stopped sessions).
 
-Unredacted text is disabled by default. The explicit per-session checkbox authorizes storing visible text in that session and its exports. SHA-256 hashes are integrity checks only; they are not anonymization.
+Unredacted text is disabled by default. The explicit per-session checkbox authorizes storing visible text in that session and its exports, but password fields remain redacted even with that authorization. SHA-256 hashes are integrity checks only; they are not anonymization.
 
 ## Storage layout
 
