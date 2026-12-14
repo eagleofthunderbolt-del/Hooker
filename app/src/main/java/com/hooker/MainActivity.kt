@@ -118,25 +118,21 @@ class MainActivity : Activity() {
         val launcherIntent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
         @Suppress("DEPRECATION")
         val launchables: List<ResolveInfo> = packageManager.queryIntentActivities(launcherIntent, 0)
-        val found = linkedMapOf<String, Pair<String, TargetAppClassifier.Role>>()
-        for (info in launchables) {
-            val activityInfo = info.activityInfo ?: continue
-            val label = info.loadLabel(packageManager)?.toString() ?: continue
-            val role = TargetAppClassifier.classify(label) ?: continue
-            found[activityInfo.packageName] = label to role
+        val candidates = launchables.mapNotNull { info ->
+            val activityInfo = info.activityInfo ?: return@mapNotNull null
+            val label = info.loadLabel(packageManager)?.toString() ?: return@mapNotNull null
+            val role = TargetAppClassifier.classify(activityInfo.packageName, label) ?: return@mapNotNull null
+            TargetAppClassifier.Candidate(activityInfo.packageName, label, role)
         }
-        val rolesFound = found.values.map { it.second }.toSet()
-        detectedTargets = if (rolesFound.size == 2) found.keys else emptySet()
+        val endpoints = TargetAppClassifier.uniqueEndpoints(candidates)
+        detectedTargets = endpoints?.values?.map { it.packageName }?.toSet() ?: emptySet()
         packages.text = buildString {
             appendLine("Requested endpoints:")
-            appendLine("Agogo browser: " + if (TargetAppClassifier.Role.AGOGO_BROWSER in rolesFound) "detected" else "NOT DETECTED")
-            appendLine("ChatGPT Android: " + if (TargetAppClassifier.Role.CHATGPT_ANDROID in rolesFound) "detected" else "NOT DETECTED")
-            if (found.isNotEmpty()) {
-                appendLine("Detected launcher entries:")
-                found.forEach { (pkg, entry) -> appendLine("${entry.first} — ${entry.second} ($pkg)") }
-            }
-            if (rolesFound.size != 2) append("Capture remains disabled until both endpoint labels are detected.")
-            else append("Both endpoint packages discovered. Package IDs are device-derived, not assumed.")
+            appendLine("Agogo browser: " + if (endpoints?.containsKey(TargetAppClassifier.Role.AGOGO_BROWSER) == true) "verified" else "NOT VERIFIED")
+            appendLine("ChatGPT Android: " + if (endpoints?.containsKey(TargetAppClassifier.Role.CHATGPT_ANDROID) == true) "verified" else "NOT VERIFIED")
+            candidates.forEach { appendLine("${it.label} — ${it.role} (${it.packageName})") }
+            if (endpoints == null) append("Capture disabled: both exact package identities must resolve to one launcher entry each.")
+            else append("Both exact package identities uniquely resolved from installed launcher activities.")
         }
         HookerAccessibilityService.configureTargetPackages(detectedTargets)
     }
