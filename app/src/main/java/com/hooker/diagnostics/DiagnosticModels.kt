@@ -30,7 +30,8 @@ data class CaptureSession(
     val droppedEvents: Long,
     val incomplete: Boolean,
     val truncationReasons: List<String>,
-    val errors: List<String>
+    val errors: List<String>,
+    val stateHistory: List<String>
 ) {
     fun json() = JSONObject()
         .put("sessionId", id).put("createdAtEpochMs", createdAtEpochMs)
@@ -40,4 +41,5 @@ data class CaptureSession(
         .put("captureIncomplete", incomplete)
         .put("truncationReasons", org.json.JSONArray(truncationReasons))
         .put("errors", org.json.JSONArray(errors))
+        .put("stateHistory", org.json.JSONArray(stateHistory))
 }
