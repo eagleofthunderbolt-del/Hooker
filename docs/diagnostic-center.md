@@ -43,8 +43,11 @@ The manifest inventories every payload file except itself, with exact byte size 
 - Snapshot maximum: 2 MiB per snapshot.
 - Session storage maximum: 32 MiB.
 - Node traversal maximum: 1,200 nodes and depth 60.
+- Full hierarchy snapshots are rate-limited to one per 500 ms per app/window; all delivered accessibility events remain in the event journal with an explicit snapshot status such as CAPTURED, SKIPPED_THROTTLED, SKIPPED_EVENT_TYPE, ROOT_UNAVAILABLE, or SKIPPED_STORAGE_LIMIT.
+- The 32 MiB session budget reserves up to 8 MiB for the append-only event journal and 64 KiB for dropped-event metadata. The snapshot budget is checked at snapshot time, not by rescanning the session directory on every event.
+- Dropped-event details retain the attempted sequence, capture ID, original event uptime, capture timestamp, and reason for the most recent 100 drops. The total dropped count and omitted-detail count remain available.
 - Every known limit breach marks the session incomplete and records dropped-event or truncation metadata. No earlier event or snapshot is silently deleted.
-- Interrupted or failed writes are added to collection errors when storage remains writable. Sequence recovery checks the persisted event log after interrupted metadata updates.
+- Interrupted or failed writes are added to collection errors when storage remains writable. Sequence recovery reads the append-only event journal tail; export independently checks complete JSON-line records, contiguous sequence numbers, and monotonic capture timestamps.
 - Incomplete sessions still export a structurally validated ZIP with complete=false and completenessStatus=INCOMPLETE.
 
 ## Observation semantics
