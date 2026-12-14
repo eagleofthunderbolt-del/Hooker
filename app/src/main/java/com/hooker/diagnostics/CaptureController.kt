@@ -16,7 +16,8 @@ class CaptureController(context: Context) {
         require(existing == null || existing.state == SessionState.STOPPED) { "A capture session is already active." }
         val session = CaptureSession(UUID.randomUUID().toString(), System.currentTimeMillis(),
             SystemClock.elapsedRealtime(), SessionState.RECORDING, unredactedAuthorized,
-            0, 0, false, emptyList(), emptyList())
+            0, 0, false, emptyList(), emptyList(),
+            listOf("${System.currentTimeMillis()}|${SystemClock.elapsedRealtime()}|RECORDING"))
         val dir = sessionDirectory(app, session.id)
         check(dir.mkdirs() || dir.isDirectory) { "Could not create session storage." }
         writeJson(File(dir, "session.json"), session.json())
@@ -95,7 +96,8 @@ class CaptureController(context: Context) {
             SessionState.RECORDING -> SessionLifecycle.resume(current.state)
             SessionState.STOPPED -> SessionLifecycle.stop(current.state)
         }
-        val changed = current.copy(state = next)
+        val changed = current.copy(state = next,
+            stateHistory = current.stateHistory + "${System.currentTimeMillis()}|${SystemClock.elapsedRealtime()}|$next")
         writeJson(File(sessionDirectory(app, current.id), "session.json"), changed.json())
         changed
     }
@@ -113,7 +115,8 @@ class CaptureController(context: Context) {
             json.optBoolean("unredactedAuthorized"), json.optLong("nextSequence"),
             json.optLong("droppedEvents"), json.optBoolean("captureIncomplete"),
             json.getJSONArray("truncationReasons").let { a -> (0 until a.length()).map(a::getString) },
-            json.getJSONArray("errors").let { a -> (0 until a.length()).map(a::getString) })
+            json.getJSONArray("errors").let { a -> (0 until a.length()).map(a::getString) },
+            json.optJSONArray("stateHistory")?.let { a -> (0 until a.length()).map(a::getString) } ?: emptyList())
         val eventFile = File(sessionDirectory(app, id), "events.jsonl")
         var recoveredNext = 0L
         var corruptLines = 0
