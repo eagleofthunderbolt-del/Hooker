@@ -22,23 +22,14 @@ class MainActivity : Activity() {
     private var pendingCaptureAction: String? = null
     private var captureHandled = false
     private data class Endpoint(val packageName: String, val label: String)
-    private val endpoints by lazy {
-        listOf(Endpoint("agogo.browser", "Agogo"), Endpoint("com.openai.chatgpt", "ChatGPT"))
-            .filter { packageManager.getLaunchIntentForPackage(it.packageName) != null }
-    }
+    private var endpoints: List<Endpoint> = emptyList()
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         sourceSpinner = Spinner(this)
         destinationSpinner = Spinner(this)
         status = TextView(this).apply { textSize = 15f }
-        val adapter = ArrayAdapter(this, android.R.layout.simple_spinner_item, endpoints.map { it.label }).also {
-            it.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item)
-        }
-        sourceSpinner.adapter = adapter
-        destinationSpinner.adapter = adapter
-        sourceSpinner.setSelection(endpoints.indexOfFirst { it.packageName == "agogo.browser" }.coerceAtLeast(0))
-        destinationSpinner.setSelection(endpoints.indexOfFirst { it.packageName == "com.openai.chatgpt" }.coerceAtLeast(0))
+        refreshEndpoints()
         val enable = Button(this).apply {
             text = "Enable Accessibility Service"
             setOnClickListener { startActivity(Intent(android.provider.Settings.ACTION_ACCESSIBILITY_SETTINGS)) }
@@ -62,7 +53,14 @@ class MainActivity : Activity() {
             text = "Copy Diagnostics"
             setOnClickListener { copyDiagnostics() }
         }
-        val refresh = Button(this).apply { text = "Refresh status"; setOnClickListener { renderStatus() } }
+        val refresh = Button(this).apply {
+            text = "Refresh installed AI apps"
+            setOnClickListener {
+                refreshEndpoints()
+                renderStatus()
+                if (endpoints.size < 2) status.text = "Agogo and ChatGPT must both be installed and enabled for transfers."
+            }
+        }
         val exportDiagnostics = Button(this).apply {
             text = "Export diagnostics"
             setOnClickListener { exportDiagnostics() }
@@ -159,6 +157,27 @@ class MainActivity : Activity() {
             status.text = "Could not open $label (${error.javaClass.simpleName}): ${error.message ?: "unknown error"}"
             Toast.makeText(this, status.text, Toast.LENGTH_LONG).show()
         }
+    }
+
+    private fun refreshEndpoints() {
+        val previousSource = endpoints.getOrNull(sourceSpinner.selectedItemPosition)?.packageName
+        val previousDestination = endpoints.getOrNull(destinationSpinner.selectedItemPosition)?.packageName
+        endpoints = listOf(
+            Endpoint("agogo.browser", "Agogo"),
+            Endpoint("com.openai.chatgpt", "ChatGPT")
+        ).filter { endpoint ->
+            runCatching { packageManager.getLaunchIntentForPackage(endpoint.packageName) != null }
+                .getOrDefault(false)
+        }
+        val adapter = ArrayAdapter(this, android.R.layout.simple_spinner_item, endpoints.map { it.label }).also {
+            it.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item)
+        }
+        sourceSpinner.adapter = adapter
+        destinationSpinner.adapter = adapter
+        sourceSpinner.setSelection(endpoints.indexOfFirst { it.packageName == previousSource }
+            .takeIf { it >= 0 } ?: endpoints.indexOfFirst { it.packageName == "agogo.browser" }.coerceAtLeast(0))
+        destinationSpinner.setSelection(endpoints.indexOfFirst { it.packageName == previousDestination }
+            .takeIf { it >= 0 } ?: endpoints.indexOfFirst { it.packageName == "com.openai.chatgpt" }.coerceAtLeast(0))
     }
 
     private fun exportDiagnostics() {
