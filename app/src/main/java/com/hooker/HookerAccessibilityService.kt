@@ -36,9 +36,10 @@ class HookerAccessibilityService : AccessibilityService() {
         try {
             // Android may revoke the active window while the accessibility service is
             // transitioning. Keep the getter inside the guarded callback.
-            root = rootInActiveWindow
+            val activeRoot = rootInActiveWindow
+            root = activeRoot
             // Diagnostics run independently of an active transfer workflow.
-            AccessibilityDiagnostics(this).record(event, root)
+            AccessibilityDiagnostics(this).record(event, activeRoot)
             val state = WorkflowStore(this).load() ?: return
             if (state.phase in setOf(WorkflowPhase.IDLE, WorkflowPhase.COMPLETED, WorkflowPhase.FAILED,
                     WorkflowPhase.UNKNOWN, WorkflowPhase.CAPTURING_SOURCE, WorkflowPhase.CAPTURING_DESTINATION,
@@ -50,8 +51,8 @@ class HookerAccessibilityService : AccessibilityService() {
                 WorkflowPhase.FINDING_DESTINATION_REPLY -> state.destinationPackage
                 else -> return
             }
-            if (packageName != expected || root == null) return
-            collect(root, nodes, 0)
+            if (packageName != expected || activeRoot == null) return
+            collect(activeRoot, nodes, 0)
             when (state.phase) {
                 WorkflowPhase.FINDING_SOURCE_LATEST -> navigateAndCopy(state, nodes, "source")
                 WorkflowPhase.WAITING_DESTINATION_COMPOSER -> insertSourceResponse(state, nodes)
