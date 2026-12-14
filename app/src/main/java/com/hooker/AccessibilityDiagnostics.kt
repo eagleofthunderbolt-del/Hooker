@@ -20,6 +20,7 @@ class AccessibilityDiagnostics(context: Context) {
     private val file = File(appContext.filesDir, FILE_NAME)
     private val retentionFile = File(appContext.filesDir, RETENTION_FILE_NAME)
     private val recordStore = DiagnosticRecordStore(file, retentionFile, MAX_FILE_BYTES)
+    @Volatile private var lastStorageFailure: String? = null
 
     fun record(event: AccessibilityEvent, root: AccessibilityNodeInfo?) = synchronized(STORAGE_LOCK) {
         val packageName = event.packageName?.toString() ?: return@synchronized
@@ -98,12 +99,13 @@ class AccessibilityDiagnostics(context: Context) {
             appendLine("Retention status: ${if (snapshot.retention.droppedRecords == 0L) "COMPLETE_WITHIN_CONFIGURED_LIMIT" else "INCOMPLETE_RECORDS_DROPPED"}")
             appendLine("Retention reason: ${snapshot.retention.reason}")
             appendLine("Retention metadata status: ${snapshot.retentionMetadataStatus}")
+            appendLine("Last storage failure: ${lastStorageFailure ?: "NONE"}")
             appendLine("--- JSONL ---")
             append(snapshot.records)
         }
     }
 
-    fun clear() = synchronized(STORAGE_LOCK) { recordStore.clear() }
+    fun clear() = synchronized(STORAGE_LOCK) { recordStore.clear(); lastStorageFailure = null }
 
     fun recordCount(): Int = recordStore.recordCount()
 
@@ -218,7 +220,13 @@ class AccessibilityDiagnostics(context: Context) {
     }
 
     private fun appendBounded(line: String) {
-        recordStore.append(line)
+        when (val result = recordStore.append(line)) {
+            DiagnosticRecordStore.AppendResult.Appended -> Unit
+            is DiagnosticRecordStore.AppendResult.Dropped -> Unit
+            is DiagnosticRecordStore.AppendResult.Failed -> {
+                lastStorageFailure = "${result.operation}(${result.errorType})"
+            }
+        }
     }
 
     private fun eventTypeName(type: Int): String = when (type) {
