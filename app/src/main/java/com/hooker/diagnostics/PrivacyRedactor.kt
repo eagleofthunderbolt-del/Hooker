@@ -11,7 +11,7 @@ object PrivacyRedactor {
             .put("redacted", !unredactedAuthorized)
             .put("characterCount", metrics.characterCount)
             .put("utf8ByteCount", metrics.utf8ByteCount)
-            .put("value", if (unredactedAuthorized) text else JSONObject.NULL)
+            .put("value", PrivacyPolicy.storedValue(text, unredactedAuthorized) ?: JSONObject.NULL)
             .put("redactionReason", if (unredactedAuthorized) "SESSION_AUTHORIZED_UNREDACTED" else "CONTENT_REDACTED_BY_DEFAULT")
     }
 }
