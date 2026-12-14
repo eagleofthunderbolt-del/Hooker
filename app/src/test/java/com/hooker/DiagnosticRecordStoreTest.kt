@@ -65,9 +65,10 @@ class DiagnosticRecordStoreTest {
     @Test fun retentionMetadataWriteFailureIsReturnedInsteadOfSilentlyAccepted() {
         val directory = temporaryFolder.newFolder()
         val records = File(directory, "records.jsonl")
-        val retentionDirectory = File(directory, "retention.json")
-        assertTrue(retentionDirectory.mkdir())
-        val store = DiagnosticRecordStore(records, retentionDirectory, 0)
+        val blockedParent = File(directory, "not-a-directory")
+        blockedParent.writeText("blocks child creation")
+        val retention = File(blockedParent, "retention.json")
+        val store = DiagnosticRecordStore(records, retention, 0)
 
         val result = store.append("""{"dropped":true}""")
         assertTrue(result is DiagnosticRecordStore.AppendResult.Failed)
