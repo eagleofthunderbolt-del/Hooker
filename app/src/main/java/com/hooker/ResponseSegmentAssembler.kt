@@ -52,7 +52,7 @@ object ResponseSegmentAssembler {
         if (!first.beginsResponse || ordered.values.drop(1).any { it.beginsResponse }) {
             return ResponseAcquisition.Incomplete("INVALID_RESPONSE_START_BOUNDARY")
         }
-        if (!last.endsResponse || ordered.values.dropLast(1).any { it.endsResponse }) {
+        if (!last.endsResponse || ordered.values.toList().dropLast(1).any { it.endsResponse }) {
             return ResponseAcquisition.Incomplete("INVALID_RESPONSE_END_BOUNDARY")
         }
 
