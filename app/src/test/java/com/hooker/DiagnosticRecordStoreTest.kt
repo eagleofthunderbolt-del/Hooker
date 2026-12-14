@@ -139,4 +139,45 @@ class DiagnosticRecordStoreTest {
         assertEquals("RETENTION_METADATA_UNREADABLE", snapshot.retention.reason)
     }
 
+
+    @Test fun failedAppendIsReportedWhenPartialWriteCannotBeRolledBack() {
+        val directory = temporaryFolder.newFolder()
+        val recordsDirectory = File(directory, "records.jsonl")
+        assertTrue(recordsDirectory.mkdir())
+        val store = DiagnosticRecordStore(recordsDirectory, File(directory, "retention.json"), 10_000)
+
+        val result = store.append("""{"record":1}""")
+        assertTrue(result is DiagnosticRecordStore.AppendResult.Failed)
+        assertEquals("RECORD_APPEND_AND_ROLLBACK", (result as DiagnosticRecordStore.AppendResult.Failed).operation)
+    }
+
+    @Test fun unreadableJsonlIsNotMisreportedAsAnEmptyCapture() {
+        val directory = temporaryFolder.newFolder()
+        val recordsDirectory = File(directory, "records.jsonl")
+        assertTrue(recordsDirectory.mkdir())
+        val store = DiagnosticRecordStore(recordsDirectory, File(directory, "retention.json"), 10_000)
+
+        val snapshot = store.snapshot()
+        assertEquals("ERROR_READ", snapshot.recordsReadStatus)
+        assertEquals(-1, snapshot.recordCount)
+    }
+
+    @Test fun clearRemovesBothRecordsAndRetentionMetadata() {
+        val directory = temporaryFolder.newFolder()
+        val records = File(directory, "records.jsonl")
+        val retention = File(directory, "retention.json")
+        val store = DiagnosticRecordStore(records, retention, 8)
+        assertTrue(store.append("""{"n":1}""") is DiagnosticRecordStore.AppendResult.Appended)
+        assertTrue(store.append("""{"n":2}""") is DiagnosticRecordStore.AppendResult.Dropped)
+        assertTrue(records.exists())
+        assertTrue(retention.exists())
+
+        store.clear()
+
+        assertFalse(records.exists())
+        assertFalse(retention.exists())
+        assertEquals(0, store.recordCount())
+        assertEquals(0L, store.snapshot().retention.droppedRecords)
+    }
+
 }
