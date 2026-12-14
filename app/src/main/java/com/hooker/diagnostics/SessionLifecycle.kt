@@ -10,7 +10,7 @@ object SessionLifecycle {
         return SessionState.RECORDING
     }
     fun stop(state: SessionState): SessionState {
-        require(state != SessionState.STOPPED) { "A stopped session is immutable." }
+        require(state == SessionState.RECORDING || state == SessionState.PAUSED) { "A terminal session is immutable." }
         return SessionState.STOPPED
     }
 }
