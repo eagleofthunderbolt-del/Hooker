@@ -14,7 +14,7 @@ class EventRecorder(private val context: Context) {
         synchronized(DiagnosticStorage.LOCK) {
             val controller = CaptureController(context)
             val session = controller.currentSession() ?: return@synchronized
-            if (session.state != SessionState.RECORDING) return@synchronized
+            if (!SessionAccessPolicy.canCapture(session.state)) return@synchronized
             val sequence = session.nextSequence
             val sourceAttempt = runCatching { event.source }
             val sourceNode = sourceAttempt.getOrNull()
