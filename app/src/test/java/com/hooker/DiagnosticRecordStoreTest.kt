@@ -136,6 +136,7 @@ class DiagnosticRecordStoreTest {
 
         val snapshot = store.snapshot()
         assertEquals("ERROR_UNREADABLE", snapshot.retentionMetadataStatus)
+        assertEquals("UNKNOWN_RETENTION_METADATA", snapshot.retentionStatus)
         assertEquals("RETENTION_METADATA_UNREADABLE", snapshot.retention.reason)
     }
 
