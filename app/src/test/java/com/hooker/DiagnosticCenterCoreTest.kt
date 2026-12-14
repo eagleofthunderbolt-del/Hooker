@@ -58,8 +58,9 @@ class DiagnosticCenterCoreTest {
         val budget = EventFileBudget(10L)
         assertTrue("first record should fit", budget.accept(6L))
         assertFalse("second record should exceed the limit", budget.accept(5L))
-        assertFalse("third record should also be counted as dropped", budget.accept(1L))
-        assertEquals(6L, budget.acceptedBytes)
+        assertTrue("remaining capacity should still accept four bytes", budget.accept(4L))
+        assertFalse("record beyond the full budget should be counted as dropped", budget.accept(1L))
+        assertEquals(10L, budget.acceptedBytes)
         assertEquals(2L, budget.droppedRecords)
     }
 
