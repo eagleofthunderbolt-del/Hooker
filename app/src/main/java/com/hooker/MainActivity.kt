@@ -123,12 +123,23 @@ class MainActivity : Activity() {
         val clip = clipboard.primaryClip
         val text = if (clip != null && clip.itemCount > 0) clip.getItemAt(0).coerceToText(this)?.toString() else null
         if (text.isNullOrEmpty()) { fail("Clipboard did not contain a text response."); return }
-        val hash = ResponseMemory.sha256(text)
+        val hash = sha256(text)
         if (hash == state.clipboardBeforeCopyHash) {
             fail("Copy action did not produce new clipboard content; refusing stale data."); return
         }
+        val memory = ResponseMemoryStore(File(filesDir, "response-memory"))
+        if (action == ACTION_CAPTURE_DESTINATION) {
+            val sourceRecord = state.sourceResponseId.takeIf { it.isNotBlank() }?.let(memory::get)
+            if (sourceRecord?.transferStatus != TransferStatus.SENT) {
+                store.save(state.copy(
+                    phase = WorkflowPhase.UNKNOWN,
+                    failureReason = "Destination response cannot complete the workflow until source delivery is verified."
+                ))
+                status.text = "Stopped safely: source delivery is not verified; destination response was not accepted."
+                return
+            }
+        }
         try {
-            val memory = ResponseMemoryStore(File(filesDir, "response-memory"))
             val saved = memory.save(
                 workflowId = state.workflowId,
                 executionId = state.executionId,
@@ -179,7 +190,26 @@ class MainActivity : Activity() {
 
     private fun fail(message: String) {
         val store = WorkflowStore(this)
-        store.load()?.let { store.save(it.copy(phase = WorkflowPhase.FAILED, failureReason = message)) }
+        store.load()?.let { state ->
+            val uncertain = state.phase == WorkflowPhase.SUBMITTING_DESTINATION ||
+                state.phase == WorkflowPhase.VERIFYING_SUBMISSION
+            if (state.sourceResponseId.isNotBlank()) {
+                runCatching {
+                    val memory = ResponseMemoryStore(File(filesDir, "response-memory"))
+                    val current = memory.get(state.sourceResponseId)
+                    if (current?.transferStatus == TransferStatus.PENDING) {
+                        memory.updateTransferStatus(
+                            state.sourceResponseId,
+                            if (uncertain) TransferStatus.UNKNOWN else TransferStatus.FAILED
+                        )
+                    }
+                }
+            }
+            store.save(state.copy(
+                phase = if (uncertain) WorkflowPhase.UNKNOWN else WorkflowPhase.FAILED,
+                failureReason = message
+            ))
+        }
         status.text = "Stopped safely: $message"
         Toast.makeText(this, message, Toast.LENGTH_LONG).show()
     }
