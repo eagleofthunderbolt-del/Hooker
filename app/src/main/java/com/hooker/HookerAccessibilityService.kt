@@ -18,7 +18,7 @@ class HookerAccessibilityService : AccessibilityService() {
             private set
 
         @Volatile
-        var latestCaptureStatus: CaptureStatus = CaptureStatus.IDLE
+        internal var latestCaptureStatus: CaptureStatus = CaptureStatus.IDLE
             private set
 
         fun configureTargetPackages(packages: Set<String>) {
