@@ -126,7 +126,8 @@ internal object MultiWindowCaptureOrchestrator {
   }
   val categories=records.map{it.identityCategory}
   val presence=assessChatGptPresence(state,categories)
-  val retryRequired=unknownIdentity || target==0
+  val triggerSnapshotMismatch = triggerPackage in targets && records.none { it.packageName==triggerPackage }
+  val retryRequired=unknownIdentity || target==0 || triggerSnapshotMismatch
   val status=when {
    retryRequired -> CoverageStatus.UNAVAILABLE
    captured==target && target>=minimumTargetWindowsForUnverifiedCapture -> CoverageStatus.WINDOWS_CAPTURED_PANE_UNVERIFIED
@@ -134,7 +135,7 @@ internal object MultiWindowCaptureOrchestrator {
    else -> CoverageStatus.FAILED
   }
   return MultiWindowCaptureResult(status,windows.size,seen.size,target,captured,records,retryRequired,state,presence,0,
-   triggerPackage,triggerEventType,triggerWindowId)
+   triggerPackage,triggerEventType,triggerWindowId,triggerSnapshotMismatch)
  }
 }
 internal class CaptureSessionState {
@@ -159,7 +160,7 @@ internal class CaptureAttemptController(maxAttempts:Int=5) {
   if(result.retryRequired) {
    val terminal=retry.recordFailure()
    if(!terminal) { session.rootFailure(false);return session.status }
-   if(result.capturedWindows>0) {
+   if(result.capturedWindows>0 && !result.triggerSnapshotMismatch) {
     val finalAttempt=result.copy(status=CoverageStatus.PARTIAL,retryRequired=false)
     session.finish(render(finalAttempt),false)
     return session.status
