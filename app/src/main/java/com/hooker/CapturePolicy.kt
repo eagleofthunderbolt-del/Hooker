@@ -50,3 +50,9 @@ internal class CaptureSessionState {
  fun interrupt(){if(armed){armed=false;retainedOutput=null;status=CaptureStatus.FAILED_SERVICE_INTERRUPTED}}
  fun destroy(){if(armed){armed=false;retainedOutput=null;status=CaptureStatus.FAILED_SERVICE_STOPPED}}
 }
+
+internal object CaptureResourceCleanup {
+ fun <T> recycleAll(resources:Iterable<T>,recycle:(T)->Unit) {
+  resources.forEach { resource -> try { recycle(resource) } catch (_:Exception) { } }
+ }
+}
