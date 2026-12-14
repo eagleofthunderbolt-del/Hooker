@@ -63,7 +63,7 @@ class CaptureController(context: Context) {
 
     fun canCaptureNext(captureId: String, eventTimeUptimeMs: Long): Boolean = synchronized(DiagnosticStorage.LOCK) {
         val session = currentSession() ?: return@synchronized false
-        if (session.state != SessionState.RECORDING) return@synchronized false
+        if (!SessionAccessPolicy.canCapture(session.state)) return@synchronized false
         val dir = sessionDirectory(app, session.id)
         val events = File(dir, "events.jsonl")
         if (events.length() >= MAX_EVENT_BYTES) {
