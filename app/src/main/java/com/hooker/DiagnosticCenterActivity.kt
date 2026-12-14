@@ -19,6 +19,7 @@ import android.widget.Toast
 import com.hooker.diagnostics.CaptureController
 import com.hooker.diagnostics.CaptureSession
 import com.hooker.diagnostics.DiagnosticAccessibilityService
+import com.hooker.diagnostics.DiagnosticModeGuard
 import com.hooker.diagnostics.EvidenceExporter
 import org.json.JSONObject
 import org.json.JSONArray
