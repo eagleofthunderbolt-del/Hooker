@@ -52,9 +52,9 @@ class CaptureController(context: Context) {
     fun canStoreSnapshot(snapshotBytes: Long): Boolean = synchronized(DiagnosticStorage.LOCK) {
         val session = currentSession() ?: return@synchronized false
         val dir = sessionDirectory(app, session.id)
-        val totalBytes = dir.walkTopDown().filter { it.isFile }.sumOf { it.length() }
-        if (snapshotBytes > MAX_SNAPSHOT_BYTES || totalBytes + snapshotBytes + EVENT_RESERVE_BYTES > MAX_SESSION_BYTES) {
-            noteDroppedEvent("Snapshot retention limit reached; snapshot and associated event were not stored.")
+        val totalBytes = dir.walkTopDown().filter { it.isFile && it.name != "events.jsonl" }.sumOf { it.length() }
+        if (snapshotBytes > MAX_SNAPSHOT_BYTES || totalBytes + snapshotBytes + MAX_EVENT_BYTES > MAX_SESSION_BYTES) {
+            noteTruncation("Snapshot retention limit reached; hierarchy snapshot omitted while event journal continues.")
             return@synchronized false
         }
         true
@@ -65,10 +65,8 @@ class CaptureController(context: Context) {
         if (session.state != SessionState.RECORDING) return@synchronized false
         val dir = sessionDirectory(app, session.id)
         val events = File(dir, "events.jsonl")
-        val totalBytes = dir.walkTopDown().filter { it.isFile }.sumOf { it.length() }
-        if (events.length() >= MAX_EVENT_BYTES || totalBytes >= MAX_SESSION_BYTES) {
-            noteDroppedEvent(if (events.length() >= MAX_EVENT_BYTES) "events.jsonl reached its 8 MiB retention limit"
-                else "Session storage reached its 32 MiB retention limit")
+        if (events.length() >= MAX_EVENT_BYTES) {
+            noteDroppedEvent("events.jsonl reached its 8 MiB retention limit")
             return@synchronized false
         }
         true
