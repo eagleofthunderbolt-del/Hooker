@@ -47,26 +47,24 @@ object AccessibilityTreeDumper {
                     val rawDescription = node.contentDescription?.toString()
                     val bounds = Rect()
                     node.getBoundsInScreen(bounds)
-                    buildString {
-                        append("  ".repeat(depth.coerceAtMost(20)))
-                        append("node depth=").append(depth)
-                        append(" index=").append(index)
-                        append(" class=").append(node.className ?: "null")
-                        append(" viewId=").append(node.viewIdResourceName ?: "null")
-                        append(" contentDescription=").append(safeDescription(rawDescription))
-                        // Retained pending explicit Owner disposition on this privacy-output field.
-                        append(" contentDescriptionLength=").append(rawDescription?.length ?: 0)
-                        append(" editable=").append(node.isEditable)
-                        append(" clickable=").append(node.isClickable)
-                        append(" scrollable=").append(node.isScrollable)
-                        append(" visible=").append(node.isVisibleToUser)
-                        append(" enabled=").append(node.isEnabled)
-                        append(" bounds=[").append(bounds.left).append(",").append(bounds.top)
-                            .append(",").append(bounds.right).append(",").append(bounds.bottom).append("]")
-                        append(" childCount=").append(node.childCount)
-                        if (ancestorOnly) append(" ancestorOnly=true")
-                        appendLine()
-                    }
+                    renderNodeDiagnostic(
+                        depth = depth,
+                        index = index,
+                        className = node.className?.toString(),
+                        viewId = node.viewIdResourceName,
+                        rawDescription = rawDescription,
+                        editable = node.isEditable,
+                        clickable = node.isClickable,
+                        scrollable = node.isScrollable,
+                        visible = node.isVisibleToUser,
+                        enabled = node.isEnabled,
+                        boundsLeft = bounds.left,
+                        boundsTop = bounds.top,
+                        boundsRight = bounds.right,
+                        boundsBottom = bounds.bottom,
+                        childCount = node.childCount,
+                        ancestorOnly = ancestorOnly
+                    )
                 },
                 release = { it.recycle() }
             )
@@ -90,6 +88,42 @@ object AccessibilityTreeDumper {
             appendLine("characters=${length}")
         }
         return TreeDumpResult(text, summary)
+    }
+
+    internal fun renderNodeDiagnostic(
+        depth: Int,
+        index: Int,
+        className: String?,
+        viewId: String?,
+        rawDescription: String?,
+        editable: Boolean,
+        clickable: Boolean,
+        scrollable: Boolean,
+        visible: Boolean,
+        enabled: Boolean,
+        boundsLeft: Int,
+        boundsTop: Int,
+        boundsRight: Int,
+        boundsBottom: Int,
+        childCount: Int,
+        ancestorOnly: Boolean
+    ): String = buildString {
+        append("  ".repeat(depth.coerceAtMost(20)))
+        append("node depth=").append(depth)
+        append(" index=").append(index)
+        append(" class=").append(className ?: "null")
+        append(" viewId=").append(viewId ?: "null")
+        append(" contentDescription=").append(safeDescription(rawDescription))
+        append(" editable=").append(editable)
+        append(" clickable=").append(clickable)
+        append(" scrollable=").append(scrollable)
+        append(" visible=").append(visible)
+        append(" enabled=").append(enabled)
+        append(" bounds=[").append(boundsLeft).append(",").append(boundsTop)
+            .append(",").append(boundsRight).append(",").append(boundsBottom).append("]")
+        append(" childCount=").append(childCount)
+        if (ancestorOnly) append(" ancestorOnly=true")
+        appendLine()
     }
 
     private fun safeDescription(value: String?): String {
