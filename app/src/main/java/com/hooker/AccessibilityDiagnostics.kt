@@ -10,7 +10,6 @@ import android.view.accessibility.AccessibilityNodeInfo
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
-import java.io.FileOutputStream
 
 /**
  * Local-only diagnostic recorder. Text is redacted by default: only lengths and
@@ -20,6 +19,7 @@ class AccessibilityDiagnostics(context: Context) {
     private val appContext = context.applicationContext
     private val file = File(appContext.filesDir, FILE_NAME)
     private val retentionFile = File(appContext.filesDir, RETENTION_FILE_NAME)
+    private val recordStore = DiagnosticRecordStore(file, retentionFile, MAX_FILE_BYTES)
 
     fun record(event: AccessibilityEvent, root: AccessibilityNodeInfo?) = synchronized(STORAGE_LOCK) {
         val packageName = event.packageName?.toString() ?: return@synchronized
@@ -86,30 +86,26 @@ class AccessibilityDiagnostics(context: Context) {
     }
 
     fun export(): String = synchronized(STORAGE_LOCK) {
-        val retained = readRetentionState()
+        val snapshot = recordStore.snapshot()
         buildString {
             appendLine("Hooker accessibility diagnostics")
             appendLine("Privacy: visible text is redacted; lengths and SHA-256 fingerprints are stored.")
             appendLine("Warning: hashes are integrity aids, not anonymization.")
             appendLine("Packages: ${TARGET_PACKAGES.joinToString()}")
             appendLine("Android SDK: ${Build.VERSION.SDK_INT}")
-            appendLine("Captured records: ${if (file.exists()) file.useLines { it.count() } else 0}")
-            appendLine("Dropped records due to storage limit: ${retained.droppedRecords}")
-            appendLine("Retention status: ${if (retained.droppedRecords == 0L) "COMPLETE_WITHIN_CONFIGURED_LIMIT" else "INCOMPLETE_RECORDS_DROPPED"}")
-            appendLine("Retention reason: ${retained.reason}")
+            appendLine("Captured records: ${snapshot.recordCount}")
+            appendLine("Dropped records due to storage limit: ${snapshot.retention.droppedRecords}")
+            appendLine("Retention status: ${if (snapshot.retention.droppedRecords == 0L) "COMPLETE_WITHIN_CONFIGURED_LIMIT" else "INCOMPLETE_RECORDS_DROPPED"}")
+            appendLine("Retention reason: ${snapshot.retention.reason}")
+            appendLine("Retention metadata status: ${snapshot.retentionMetadataStatus}")
             appendLine("--- JSONL ---")
-            if (file.exists()) append(file.readText())
+            append(snapshot.records)
         }
     }
 
-    fun clear() = synchronized(STORAGE_LOCK) {
-        file.delete()
-        retentionFile.delete()
-    }
+    fun clear() = synchronized(STORAGE_LOCK) { recordStore.clear() }
 
-    fun recordCount(): Int = synchronized(STORAGE_LOCK) {
-        if (file.exists()) file.useLines { it.count() } else 0
-    }
+    fun recordCount(): Int = recordStore.recordCount()
 
     private fun deviceMetadata(): JSONObject {
         val metrics = android.util.DisplayMetrics()
@@ -222,45 +218,7 @@ class AccessibilityDiagnostics(context: Context) {
     }
 
     private fun appendBounded(line: String) {
-        val bytes = line.toByteArray(Charsets.UTF_8).size + 1L
-        val currentBytes = if (file.exists()) file.length() else 0L
-        val retention = DiagnosticRecordPolicy.retentionDecision(currentBytes, bytes, MAX_FILE_BYTES)
-        if (!retention.shouldAppend) {
-            val state = readRetentionState()
-            writeRetentionState(state.copy(
-                droppedRecords = state.droppedRecords + retention.droppedRecordIncrement,
-                reason = "MAX_FILE_BYTES_REACHED; existing records preserved; subsequent records dropped"
-            ))
-            return
-        }
-        file.parentFile?.mkdirs()
-        FileOutputStream(file, true).bufferedWriter(Charsets.UTF_8).use {
-            it.append(line)
-            it.newLine()
-        }
-    }
-
-    private data class RetentionState(val droppedRecords: Long = 0, val reason: String = "NONE")
-
-    private fun readRetentionState(): RetentionState {
-        if (!retentionFile.exists()) return RetentionState()
-        return runCatching {
-            val json = JSONObject(retentionFile.readText())
-            RetentionState(json.optLong("droppedRecords"), json.optString("reason", "UNKNOWN"))
-        }.getOrDefault(RetentionState(reason = "RETENTION_METADATA_UNREADABLE"))
-    }
-
-    private fun writeRetentionState(state: RetentionState) {
-        retentionFile.parentFile?.mkdirs()
-        val temp = File(retentionFile.parentFile, retentionFile.name + ".tmp")
-        temp.writeText(JSONObject()
-            .put("droppedRecords", state.droppedRecords)
-            .put("reason", state.reason)
-            .put("updatedAtEpochMs", System.currentTimeMillis()).toString(), Charsets.UTF_8)
-        if (!temp.renameTo(retentionFile)) {
-            retentionFile.writeText(temp.readText(), Charsets.UTF_8)
-            temp.delete()
-        }
+        recordStore.append(line)
     }
 
     private fun eventTypeName(type: Int): String = when (type) {
