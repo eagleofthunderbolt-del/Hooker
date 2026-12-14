@@ -13,7 +13,7 @@ class AccessibilityCollector(
         val captureId = java.util.UUID.randomUUID().toString()
         val nodes = JSONArray()
         val errors = JSONArray()
-        val state = Traversal()
+        val state = TraversalLimitTracker(maxNodes, maxDepth)
         if (root == null) {
             return JSONObject().put("captureId", captureId).put("classification", "UNKNOWN")
                 .put("rootAvailable", false).put("nodes", nodes)
@@ -33,7 +33,7 @@ class AccessibilityCollector(
             .put("depthTruncated", state.depthTruncated)
             .put("captureIncomplete", incomplete)
             .put("configuredMaxNodes", maxNodes).put("configuredMaxDepth", maxDepth)
-            .put("inaccessibleNodeCount", state.inaccessible)
+            .put("inaccessibleNodeCount", inaccessibleCount)
             .put("errors", errors)
     }
 
@@ -50,7 +50,7 @@ class AccessibilityCollector(
             errors.put("bounds node[$index]: ${error.javaClass.simpleName}")
         }
         val text = runCatching { node.text }.getOrElse {
-            state.inaccessible++
+            inaccessibleCount++
             errors.put("text inaccessible node[$index]: ${it.javaClass.simpleName}")
             null
         }
@@ -98,10 +98,5 @@ class AccessibilityCollector(
         }
     }
 
-    private class Traversal {
-        var visited = 0
-        var inaccessible = 0
-        var nodesTruncated = false
-        var depthTruncated = false
-    }
+    private var inaccessibleCount = 0
 }
