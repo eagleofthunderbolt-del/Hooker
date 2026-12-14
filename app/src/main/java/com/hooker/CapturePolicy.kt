@@ -105,6 +105,38 @@ internal class CaptureSessionState {
  fun destroy(){if(armed){armed=false;retainedOutput=null;status=CaptureStatus.FAILED_SERVICE_STOPPED}}
 }
 
+internal class CaptureAttemptController(maxAttempts:Int=5) {
+ private val retry=RootRetryPolicy(maxAttempts)
+ val session=CaptureSessionState()
+ val attemptCount:Int get()=retry.attemptCount
+ fun arm(){retry.reset();session.arm()}
+ fun record(result:MultiWindowCaptureResult,render:(MultiWindowCaptureResult)->String):CaptureStatus {
+  if(result.retryRequired) {
+   val terminal=retry.recordFailure()
+   if(!terminal) { session.rootFailure(false);return session.status }
+   if(result.capturedWindows>0) {
+    val finalAttempt=result.copy(status=CoverageStatus.PARTIAL,retryRequired=false)
+    session.finish(render(finalAttempt),false)
+    return session.status
+   }
+   session.rootFailure(true)
+   return session.status
+  }
+  when(result.status) {
+   CoverageStatus.COMPLETE -> session.finish(render(result),true)
+   CoverageStatus.PARTIAL -> session.finish(render(result),false)
+   CoverageStatus.FAILED -> session.fail()
+   CoverageStatus.UNAVAILABLE -> {
+    val terminal=retry.recordFailure()
+    session.rootFailure(terminal)
+   }
+  }
+  return session.status
+ }
+ fun interrupt(){retry.reset();session.interrupt()}
+ fun destroy(){session.destroy()}
+}
+
 internal object CaptureResourceCleanup {
  fun <T> recycleAll(resources:Iterable<T>,recycle:(T)->Unit) {
   resources.forEach { resource -> try { recycle(resource) } catch (_:Exception) { } }
