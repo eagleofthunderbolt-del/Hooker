@@ -10,7 +10,7 @@ object AccessibilityTreeDumper {
         "send message to deepseek", "submit", "submit prompt", "stop", "stop generating",
         "copy", "copy response", "regenerate", "edit", "share",
         "more", "more options", "attach", "add attachment",
-        "voice", "voice mode", "search", "new chat", "back",
+        "voice", "voice mode", "search", "new chat", "back", "ask chatgpt",
         "close", "cancel", "retry", "read aloud"
     )
 
