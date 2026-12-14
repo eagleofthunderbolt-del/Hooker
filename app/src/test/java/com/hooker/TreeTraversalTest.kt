@@ -18,7 +18,7 @@ class TreeTraversalTest {
     @Test fun exactlyMaxNodesWithNoRemainingReachableChildIsComplete() {
         var next = Node(3000)
         for (id in 2999 downTo 1) next = Node(id, listOf(next))
-        val result = walk(next, maxNodes = 3000)
+        val result = walk(next, maxNodes = 3000, maxDepth = 4000)
         assertEquals(3000, result.summary.visitedNodes)
         assertEquals(TraversalStatus.COMPLETE, result.summary.status)
         assertFalse(result.summary.truncationReasons.contains(TruncationReason.NODE_LIMIT))
@@ -60,8 +60,8 @@ class TreeTraversalTest {
     @Test fun independentNodeAndDepthLimitsCanBothBeReported() {
         val depthBranch = Node(10, listOf(Node(11)))
         val nodeBranch = Node(20, listOf(Node(21), Node(22)))
-        val root = Node(0, listOf(depthBranch, nodeBranch))
-        val result = walk(root, maxNodes = 4, maxDepth = 1)
+        val root = Node(0, listOf(depthBranch, nodeBranch, Node(30)))
+        val result = walk(root, maxNodes = 3, maxDepth = 1)
         assertTrue(result.summary.truncationReasons.contains(TruncationReason.DEPTH_LIMIT))
         assertTrue(result.summary.truncationReasons.contains(TruncationReason.NODE_LIMIT))
     }
