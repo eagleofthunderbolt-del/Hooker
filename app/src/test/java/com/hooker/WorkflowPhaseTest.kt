@@ -10,7 +10,7 @@ class WorkflowPhaseTest {
     }
 
     @Test fun uncertainSubmissionDoesNotReturnToComposerInsertionPhase() {
-        val phases = listOf(WorkflowPhase.SUBMITTING, WorkflowPhase.VERIFYING_SUBMISSION,
+        val phases = listOf(WorkflowPhase.SUBMITTING_DESTINATION, WorkflowPhase.VERIFYING_SUBMISSION,
             WorkflowPhase.UNKNOWN, WorkflowPhase.COMPLETED)
         assertFalse(phases.contains(WorkflowPhase.WAITING_DESTINATION_COMPOSER))
         assertFalse(phases.contains(WorkflowPhase.VERIFYING_DESTINATION_ENTRY))
