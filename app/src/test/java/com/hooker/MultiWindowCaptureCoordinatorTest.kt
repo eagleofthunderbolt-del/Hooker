@@ -100,6 +100,8 @@ class MultiWindowCaptureCoordinatorTest {
   val root=FakeRoot(1,targets.first());val recycled=mutableListOf<FakeRoot>()
   val r=MultiWindowCaptureOrchestrator.capture(listOf(w(1)),targets,2,{root},{it.pkg},{_,_->error("dump failed")},{recycled+=it})
   assertEquals(CoverageStatus.FAILED,r.status);assertEquals(listOf(root),recycled)
+  assertEquals(1,r.failedTreeCount)
+  assertEquals(TraversalStatus.FAILED,r.records.single().treeSummary?.status)
  }
  @Test fun recycleExceptionDoesNotCauseDoubleRecycleOrLoseCapturedTree(){
   val root=FakeRoot(1,targets.first());var recycleCalls=0
