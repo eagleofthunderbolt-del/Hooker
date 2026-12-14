@@ -3,7 +3,6 @@ package com.hooker.diagnostics
 import android.content.Context
 import org.json.JSONArray
 import org.json.JSONObject
-import java.io.ByteArrayOutputStream
 import java.io.File
 import java.util.zip.ZipEntry
 import java.util.zip.ZipInputStream
@@ -123,9 +122,8 @@ class EvidenceExporter(private val context: Context) {
             .put("manifestExclusion", "manifest.json is excluded from its own file list to avoid a recursive self-hash; manifest.sha256 hashes the manifest bytes.")
             .put("files", files).toString(2).toByteArray(Charsets.UTF_8)
         val manifestHash = sha256(manifestBytes)
-        val output = ByteArrayOutputStream()
         val errors = mutableListOf<String>()
-        try {
+        val transaction = ExportTransaction().build { output ->
             ZipOutputStream(output).use { zip ->
                 payload.forEach { (name, bytes) ->
                     zip.putNextEntry(ZipEntry(name)); zip.write(bytes); zip.closeEntry()
@@ -134,11 +132,12 @@ class EvidenceExporter(private val context: Context) {
                 zip.putNextEntry(ZipEntry("manifest.sha256"))
                 zip.write("$manifestHash  manifest.json\n".toByteArray(Charsets.UTF_8)); zip.closeEntry()
             }
-        } catch (error: Exception) {
-            errors += "ZIP creation failed: ${error.javaClass.simpleName}: ${error.message.orEmpty()}"
+        }
+        if (!transaction.completed) {
+            errors += "ZIP creation failed: ${transaction.error ?: "unknown export error"}"
             return@synchronized ExportResult(byteArrayOf(), false, false, errors)
         }
-        val bytes = output.toByteArray()
+        val bytes = transaction.bytes
         val valid = validate(bytes, errors)
         ExportResult(bytes, complete && valid, valid, errors)
     }
