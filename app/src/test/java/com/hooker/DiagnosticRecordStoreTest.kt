@@ -180,4 +180,20 @@ class DiagnosticRecordStoreTest {
         assertEquals(0L, store.snapshot().retention.droppedRecords)
     }
 
+
+    @Test fun unreadableRetentionMetadataIsNotSilentlyResetByAnotherDrop() {
+        val directory = temporaryFolder.newFolder()
+        val records = File(directory, "records.jsonl")
+        val retention = File(directory, "retention.json")
+        val corruptContent = "{broken-retention-state"
+        retention.writeText(corruptContent)
+        val store = DiagnosticRecordStore(records, retention, 0)
+
+        val result = store.append("""{"dropped":true}""")
+
+        assertTrue(result is DiagnosticRecordStore.AppendResult.Failed)
+        assertEquals("RETENTION_METADATA_READ", (result as DiagnosticRecordStore.AppendResult.Failed).operation)
+        assertEquals(corruptContent, retention.readText())
+    }
+
 }
