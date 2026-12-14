@@ -52,7 +52,8 @@ internal data class MultiWindowCaptureResult(
  val qualifiedPaneCount:Int=0,
  val triggerPackage:String?=null,
  val triggerEventType:Int?=null,
- val triggerWindowId:Int?=null
+ val triggerWindowId:Int?=null,
+ val triggerSnapshotMismatch:Boolean=false
 ) {
  val capturedTargetWindowCount:Int get()=capturedWindows
  val completeTreeCount:Int get()=records.count{it.treeSummary?.status==TraversalStatus.COMPLETE}
