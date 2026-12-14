@@ -29,6 +29,8 @@ class DiagnosticCenterCoreTest {
         assertFalse(SessionAccessPolicy.canClear(SessionState.RECORDING))
         assertFalse(SessionAccessPolicy.canClear(SessionState.PAUSED))
         assertTrue(SessionAccessPolicy.canClear(SessionState.STOPPED))
+        assertTrue(SessionAccessPolicy.canClear(SessionState.LIMIT_REACHED))
+        assertFails { SessionLifecycle.resume(SessionState.LIMIT_REACHED) }
     }
 
     @Test fun sessionDirectoriesAreIsolatedByImmutableSessionIds() {
