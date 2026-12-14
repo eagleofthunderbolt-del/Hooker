@@ -78,12 +78,13 @@ class CaptureController(context: Context) {
     }
     fun noteError(error: String) = update { it.copy(incomplete = true, errors = it.errors + error) }
 
-    fun clearCurrentStoppedSession() = synchronized(DiagnosticStorage.LOCK) {
-        val current = currentSession() ?: return@synchronized false
-        require(current.state == SessionState.STOPPED) { "Stop the current session before clearing it." }
-        val dir = sessionDirectory(app, current.id)
+    fun clearSession(sessionId: String) = synchronized(DiagnosticStorage.LOCK) {
+        val session = readSession(sessionId) ?: return@synchronized false
+        require(session.state == SessionState.STOPPED) { "Only stopped sessions can be cleared." }
+        val dir = sessionDirectory(app, sessionId)
         check(dir.deleteRecursively()) { "Could not delete stopped session storage." }
-        app.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().remove(ACTIVE_ID).apply()
+        val activeId = app.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(ACTIVE_ID, null)
+        if (activeId == sessionId) app.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().remove(ACTIVE_ID).apply()
         true
     }
 
