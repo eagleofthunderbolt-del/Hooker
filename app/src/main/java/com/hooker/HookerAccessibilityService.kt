@@ -8,12 +8,17 @@ import android.view.accessibility.AccessibilityEvent
 class HookerAccessibilityService : AccessibilityService() {
     companion object {
         private const val TAG = "Hooker"
+        private const val MAX_ROOT_ATTEMPTS = 5
 
         @Volatile private var activeService: HookerAccessibilityService? = null
         @Volatile private var targetPackages: Set<String> = emptySet()
 
         @Volatile
         var latestDump: String? = null
+            private set
+
+        @Volatile
+        var latestCaptureStatus: CaptureStatus = CaptureStatus.IDLE
             private set
 
         fun configureTargetPackages(packages: Set<String>) {
@@ -25,6 +30,7 @@ class HookerAccessibilityService : AccessibilityService() {
     }
 
     @Volatile private var dumpArmed = false
+    private val rootRetryPolicy = RootRetryPolicy(MAX_ROOT_ATTEMPTS)
 
     override fun onServiceConnected() {
         super.onServiceConnected()
@@ -38,6 +44,8 @@ class HookerAccessibilityService : AccessibilityService() {
             return false
         }
         latestDump = null
+        latestCaptureStatus = CaptureStatus.ARMED
+        rootRetryPolicy.reset()
         dumpArmed = true
         Log.i(TAG, "Tree dump armed. Target packages=$targetPackages. Switch to ChatGPT or DeepSeek.")
         return true
@@ -46,14 +54,56 @@ class HookerAccessibilityService : AccessibilityService() {
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
         if (!dumpArmed || event == null) return
         val packageName = event.packageName?.toString() ?: return
-        if (packageName !in targetPackages) return
+        val targets = targetPackages
+        if (packageName !in targets) return
         if (event.eventType != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED &&
             event.eventType != AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED) return
 
-        dumpArmed = false
-        Log.i(TAG, "Capturing read-only tree package=$packageName event=${event.eventType}")
-        latestDump = AccessibilityTreeDumper.dump(packageName, rootInActiveWindow)
-        Log.i(TAG, "Diagnostic tree captured in memory; chars=${latestDump?.length ?: 0}")
+        val root = try {
+            rootInActiveWindow
+        } catch (error: Exception) {
+            recordRootFailure("root_access_exception")
+            Log.e(TAG, "Could not obtain active accessibility root", error)
+            return
+        }
+
+        if (root == null) {
+            recordRootFailure("root_unavailable")
+            return
+        }
+
+        try {
+            val rootPackage = root.packageName?.toString()
+            if (!CaptureEligibility.isMatchingTarget(packageName, rootPackage, targets)) {
+                recordRootFailure("root_package_mismatch")
+                return
+            }
+
+            // Consume the one-shot arm only after a target-owned root is available.
+            dumpArmed = false
+            latestDump = AccessibilityTreeDumper.dump(packageName, root)
+            latestCaptureStatus = CaptureStatus.CAPTURED
+            Log.i(TAG, "Diagnostic tree captured in memory; chars=${latestDump?.length ?: 0}")
+        } catch (error: Exception) {
+            dumpArmed = false
+            latestDump = null
+            latestCaptureStatus = CaptureStatus.FAILED_CAPTURE
+            Log.e(TAG, "Read-only tree capture failed; no diagnostic output retained", error)
+        } finally {
+            root.recycle()
+        }
+    }
+
+    private fun recordRootFailure(reason: String) {
+        val terminal = rootRetryPolicy.recordFailure()
+        if (terminal) {
+            dumpArmed = false
+            latestCaptureStatus = CaptureStatus.FAILED_ROOT_VALIDATION
+            Log.e(TAG, "Capture stopped after ${rootRetryPolicy.attemptCount} qualifying events; reason=$reason")
+        } else {
+            latestCaptureStatus = CaptureStatus.WAITING_FOR_ROOT
+            Log.w(TAG, "Target root not ready; retaining capture arm. attempt=${rootRetryPolicy.attemptCount}/$MAX_ROOT_ATTEMPTS reason=$reason")
+        }
     }
 
     override fun onInterrupt() {
