@@ -9,22 +9,13 @@ class HookerAccessibilityService : AccessibilityService() {
     companion object {
         private const val TAG = "Hooker"
         private const val MAX_ROOT_ATTEMPTS = 5
-
         @Volatile private var activeService: HookerAccessibilityService? = null
         @Volatile private var targetPackages: Set<String> = emptySet()
-
-        @Volatile
-        var latestDump: String? = null
+        @Volatile var latestDump: String? = null
             private set
-
-        @Volatile
-        internal var latestCaptureStatus: CaptureStatus = CaptureStatus.IDLE
+        @Volatile internal var latestCaptureStatus: CaptureStatus = CaptureStatus.IDLE
             private set
-
-        fun configureTargetPackages(packages: Set<String>) {
-            targetPackages = packages.toSet()
-        }
-
+        fun configureTargetPackages(packages: Set<String>) { targetPackages = packages.toSet() }
         fun armTreeDump(): Boolean = activeService?.armDump() ?: false
         fun isConnected(): Boolean = activeService != null
     }
@@ -58,7 +49,6 @@ class HookerAccessibilityService : AccessibilityService() {
         if (packageName !in targets) return
         if (event.eventType != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED &&
             event.eventType != AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED) return
-
         val root = try {
             rootInActiveWindow
         } catch (error: Exception) {
@@ -66,20 +56,16 @@ class HookerAccessibilityService : AccessibilityService() {
             Log.e(TAG, "Could not obtain active accessibility root", error)
             return
         }
-
         if (root == null) {
             recordRootFailure("root_unavailable")
             return
         }
-
         try {
             val rootPackage = root.packageName?.toString()
             if (!CaptureEligibility.isMatchingTarget(packageName, rootPackage, targets)) {
                 recordRootFailure("root_package_mismatch")
                 return
             }
-
-            // Consume the one-shot arm only after a target-owned root is available.
             dumpArmed = false
             latestDump = AccessibilityTreeDumper.dump(packageName, root)
             latestCaptureStatus = CaptureStatus.CAPTURED
@@ -107,7 +93,15 @@ class HookerAccessibilityService : AccessibilityService() {
     }
 
     override fun onInterrupt() {
-        Log.w(TAG, "Accessibility service interrupted")
+        if (dumpArmed) {
+            dumpArmed = false
+            rootRetryPolicy.reset()
+            latestDump = null
+            latestCaptureStatus = CaptureLifecycle.interruptionStatus(latestCaptureStatus)
+            Log.w(TAG, "Accessibility service interrupted while capture was armed; capture disarmed")
+        } else {
+            Log.w(TAG, "Accessibility service interrupted; no capture was armed")
+        }
     }
 
     override fun onDestroy() {
