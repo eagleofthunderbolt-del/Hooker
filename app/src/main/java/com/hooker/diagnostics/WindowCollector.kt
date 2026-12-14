@@ -11,19 +11,21 @@ object WindowCollector {
         val failures = JSONArray()
         try {
             service.windows.forEachIndexed { index, window ->
+                var root: android.view.accessibility.AccessibilityNodeInfo? = null
                 try {
                     val bounds = Rect()
                     window.getBoundsInScreen(bounds)
+                    root = window.root
                     rows.put(JSONObject()
                         .put("index", index).put("windowId", window.id)
                         .put("type", window.type).put("layer", window.layer)
                         .put("active", window.isActive).put("focused", window.isFocused)
                         .put("bounds", JSONObject().put("left", bounds.left).put("top", bounds.top)
                             .put("right", bounds.right).put("bottom", bounds.bottom))
-                        .put("rootAvailable", window.root != null))
+                        .put("rootAvailable", root != null))
                 } catch (error: Exception) {
                     failures.put("window[$index]: ${error.javaClass.simpleName}: ${error.message.orEmpty()}")
-                }
+                } finally { runCatching { root?.recycle() } }
             }
         } catch (error: Exception) {
             failures.put("windows unavailable: ${error.javaClass.simpleName}: ${error.message.orEmpty()}")
