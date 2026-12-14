@@ -30,7 +30,9 @@ object WindowCollector {
         } catch (error: Exception) {
             failures.put("windows unavailable: ${error.javaClass.simpleName}: ${error.message.orEmpty()}")
         }
-        return JSONObject().put("windows", rows).put("errors", failures)
+        return JSONObject().put("capturedAtEpochMs", System.currentTimeMillis())
+            .put("capturedAtElapsedRealtimeMs", android.os.SystemClock.elapsedRealtime())
+            .put("windows", rows).put("errors", failures)
             .put("classification", if (failures.length() == 0) "OBSERVED" else "ERROR")
     }
 }
