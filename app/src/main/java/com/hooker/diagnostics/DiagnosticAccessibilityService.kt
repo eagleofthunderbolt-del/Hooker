@@ -33,8 +33,9 @@ class DiagnosticAccessibilityService : AccessibilityService() {
         synchronized(DiagnosticStorage.LOCK) {
             val controller = CaptureController(this)
             val session = controller.currentSession() ?: return
-            if (session.state != SessionState.RECORDING || !controller.canCaptureNext()) return
+            if (session.state != SessionState.RECORDING) return
             val captureId = java.util.UUID.randomUUID().toString()
+            if (!controller.canCaptureNext(captureId, event.eventTime)) return
             val dir = CaptureController.sessionDirectory(this, session.id)
             val snapshotKey = "${event.packageName?.toString().orEmpty()}:${event.windowId}"
             val shouldSnapshot = event.eventType in snapshotEventTypes &&
