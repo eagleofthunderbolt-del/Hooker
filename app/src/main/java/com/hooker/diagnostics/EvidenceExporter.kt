@@ -60,6 +60,12 @@ class EvidenceExporter(private val context: Context) {
             classification = ObservationClass.OBSERVED, subject = "dropped_event_count",
             value = session.droppedEvents.toString(), reason = "The collector counted events it could not retain.",
             capturedAtEpochMs = System.currentTimeMillis()).json())
+        journalErrors.forEach { message ->
+            collectionErrors.put(EvidenceObservation(classification = ObservationClass.ERROR,
+                subject = "event_journal_integrity", value = message,
+                reason = "Event ordering or journal integrity could not be established.",
+                capturedAtEpochMs = System.currentTimeMillis()).json())
+        }
         if (session.droppedDetailsOmitted > 0) collectionErrors.put(EvidenceObservation(
             classification = ObservationClass.UNKNOWN, subject = "dropped_event_detail_overflow",
             value = session.droppedDetailsOmitted.toString(),
@@ -70,17 +76,20 @@ class EvidenceExporter(private val context: Context) {
 
         val requiredFiles = listOf("session.json", "device.json", "windows.json", "events.jsonl", "evidence-analysis.json", "reliability-report.json")
         val missingFiles = requiredFiles.filterNot(payload::containsKey)
+        val journalErrors = payload["events.jsonl"]?.toString(Charsets.UTF_8)?.let(EventJournalOrderVerifier::verify)
+            ?: listOf("Event journal is missing.")
         val hasSnapshotTruncation = payload.filterKeys { it.startsWith("accessibility-snapshots/") }
             .values.any { bytes ->
                 runCatching { JSONObject(bytes.toString(Charsets.UTF_8)).optBoolean("captureIncomplete") }.getOrDefault(true)
             }
         val complete = !session.incomplete && session.droppedEvents == 0L && session.errors.isEmpty() &&
-            session.truncationReasons.isEmpty() && !hasSnapshotTruncation && missingFiles.isEmpty()
+            session.truncationReasons.isEmpty() && !hasSnapshotTruncation && missingFiles.isEmpty() && journalErrors.isEmpty()
         val warnings = JSONArray()
         session.errors.forEach(warnings::put)
         session.truncationReasons.forEach(warnings::put)
         if (hasSnapshotTruncation) warnings.put("One or more accessibility snapshots are incomplete.")
         missingFiles.forEach { warnings.put("Required export file missing: $it") }
+        journalErrors.forEach(warnings::put)
         if (session.droppedEvents > 0) warnings.put("Dropped events: ${session.droppedEvents}")
         payload["diagnostic-report.json"] = JSONObject()
             .put("sessionId", sessionId)
