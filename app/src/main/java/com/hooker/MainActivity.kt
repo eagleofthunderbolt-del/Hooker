@@ -76,7 +76,9 @@ class MainActivity : Activity() {
                 status.text = "Capture failed while reading the target accessibility tree. No dump was retained. Arm a new capture to retry."
             CaptureStatus.FAILED_SERVICE_INTERRUPTED ->
                 status.text = "Capture was cancelled because Android interrupted the Accessibility Service. Arm a new capture after the service resumes."
-            CaptureStatus.PARTIAL_COVERAGE ->\n                status.text = "Partial coverage: fewer than two target panes were captured, or one or more windows were unavailable. Do not treat this as a complete split-screen dump."\n            CaptureStatus.FAILED_SERVICE_STOPPED ->
+            CaptureStatus.PARTIAL_COVERAGE ->
+                status.text = "Partial coverage: fewer than two target panes were captured, or one or more windows were unavailable. Do not treat this as a complete split-screen dump."
+            CaptureStatus.FAILED_SERVICE_STOPPED ->
                 status.text = "Capture was interrupted because the Accessibility Service stopped. Re-enable the service if needed, then arm a new capture."
             else -> Unit
         }
