@@ -22,7 +22,7 @@ object ResponseEvidenceAnalyzer {
                 subject = "response_start_and_end_boundaries", value = null,
                 reason = "Generic accessibility hierarchy does not establish complete response boundaries.",
                 capturedAtEpochMs = now).json())
-            .put(EvidenceObservation(classification = ObservationClass.UNKNOWN,
+            .put(EvidenceObservation(classification = EvidenceDecision.responseCompletion(false, false, false),
                 subject = "assistant_generation_completion", value = null,
                 reason = "Generic accessibility events do not prove that generation has completed.",
                 capturedAtEpochMs = now).json())
@@ -31,7 +31,7 @@ object ResponseEvidenceAnalyzer {
 
 object SubmissionEvidenceAnalyzer {
     fun analyze(): JSONArray = JSONArray().put(EvidenceObservation(
-        classification = ObservationClass.UNKNOWN,
+        classification = EvidenceDecision.submissionVerified(false, false, false),
         subject = "message_submission", value = null,
         reason = "Diagnostic Center is read-only and never submits messages; no submission conclusion is made.",
         capturedAtEpochMs = System.currentTimeMillis()).json())
