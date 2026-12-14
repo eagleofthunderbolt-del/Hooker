@@ -126,7 +126,7 @@ internal object MultiWindowCaptureOrchestrator {
   }
   val categories=records.map{it.identityCategory}
   val presence=assessChatGptPresence(state,categories)
-  val triggerSnapshotMismatch = triggerPackage in targets && records.none { it.packageName==triggerPackage }
+  val triggerSnapshotMismatch = triggerPackage!=null && triggerPackage in targets && records.none { it.packageName==triggerPackage }
   val retryRequired=unknownIdentity || target==0 || triggerSnapshotMismatch
   val status=when {
    retryRequired -> CoverageStatus.UNAVAILABLE
