@@ -1,7 +1,7 @@
 package com.hooker
 
 internal enum class CaptureStatus {
-    IDLE, ARMED, WAITING_FOR_ROOT, CAPTURED, FAILED_ROOT_VALIDATION, FAILED_CAPTURE
+    IDLE, ARMED, WAITING_FOR_ROOT, CAPTURED, FAILED_ROOT_VALIDATION, FAILED_CAPTURE, FAILED_SERVICE_STOPPED
 }
 
 internal object CaptureEligibility {
