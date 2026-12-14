@@ -39,10 +39,12 @@ class DiagnosticAccessibilityService : AccessibilityService() {
                     val snapshot = AccessibilityCollector().snapshot(root, session)
                     inaccessible = snapshot.optInt("inaccessibleNodeCount")
                     truncated = snapshot.optBoolean("nodesTruncated") || snapshot.optBoolean("depthTruncated")
+                    val snapshotBytes = snapshot.toString(2).toByteArray(Charsets.UTF_8)
+                    if (!controller.canStoreSnapshot(snapshotBytes.size.toLong())) return
                     val folder = File(dir, "accessibility-snapshots").apply { mkdirs() }
                     val name = "snapshot-$seq.json"
                     val temp = File(folder, "$name.tmp")
-                    FileOutputStream(temp).use { it.write(snapshot.toString(2).toByteArray(Charsets.UTF_8)); it.fd.sync() }
+                    FileOutputStream(temp).use { it.write(snapshotBytes); it.fd.sync() }
                     check(temp.renameTo(File(folder, name))) { "Snapshot atomic rename failed" }
                     snapshotPath = "accessibility-snapshots/$name"
                     if (snapshot.optBoolean("captureIncomplete")) controller.noteTruncation(
