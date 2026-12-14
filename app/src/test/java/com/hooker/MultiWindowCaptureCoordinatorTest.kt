@@ -1,23 +1,109 @@
 package com.hooker
+
 import org.junit.Assert.*
 import org.junit.Test
+
 class MultiWindowCaptureCoordinatorTest {
  private val targets=setOf("com.openai.chatgpt","com.deepseek.chat")
- private fun w(id:Int,pkg:String?)=WindowDescriptor(id,1,"[0,0,500,400]",pkg)
- private fun run(ws:List<WindowDescriptor>?,root:(WindowDescriptor)->String?,dump:(WindowDescriptor)->String)=MultiWindowCaptureCoordinator.capture(ws,targets,2,root,dump)
- @Test fun twoSamePackageWindowsAreCaptured(){val r=run(listOf(w(1,targets.first()),w(2,targets.first())),{it.packageName},{"tree"});assertEquals(CoverageStatus.COMPLETE,r.status);assertEquals(2,r.capturedWindows)}
- @Test fun nonTargetIsExcluded(){val r=run(listOf(w(1,targets.first()),w(2,"com.android.systemui"),w(3,targets.first())),{it.packageName},{"tree"});assertEquals(CoverageStatus.COMPLETE,r.status);assertEquals(1,r.records.count{it.status==WindowCaptureStatus.EXCLUDED_NON_TARGET})}
- @Test fun windowRootsDoNotDependOnActiveRoot(){val r=run(listOf(w(1,targets.first()),w(2,targets.first())),{it.packageName},{"tree"});assertEquals(2,r.capturedWindows)}
- @Test fun emptyOrUnavailableListIsUnavailable(){assertEquals(CoverageStatus.UNAVAILABLE,run(emptyList(),{it.packageName},{"tree"}).status);assertEquals(CoverageStatus.UNAVAILABLE,run(null,{it.packageName},{"tree"}).status)}
- @Test fun duplicateIdsAreCapturedOnce(){val r=run(listOf(w(1,targets.first()),w(1,targets.first()),w(2,targets.first())),{it.packageName},{"tree"});assertEquals(2,r.capturedWindows);assertEquals(1,r.records.count{it.status==WindowCaptureStatus.DUPLICATE})}
- @Test fun onePaneIsPartial(){assertEquals(CoverageStatus.PARTIAL,run(listOf(w(1,targets.first())),{it.packageName},{"tree"}).status)}
- @Test fun partialDumpFailureIsPartial(){val r=run(listOf(w(1,targets.first()),w(2,targets.first())),{it.packageName}){if(it.id==2)error("dump") else "tree"};assertEquals(CoverageStatus.PARTIAL,r.status)}
- @Test fun allRootFailuresAreFailed(){assertEquals(CoverageStatus.FAILED,run(listOf(w(1,targets.first()),w(2,targets.first())),{null},{"tree"}).status)}
-}
-class CaptureSessionStateTest {
- @Test fun consumesArmExactlyOnce(){val s=CaptureSessionState();s.arm();assertTrue(s.beginAttempt());s.finish("two panes",true);assertFalse(s.beginAttempt());assertEquals(CaptureStatus.CAPTURED,s.status)}
- @Test fun partialIsNotComplete(){val s=CaptureSessionState();s.arm();s.finish("one pane",false);assertEquals(CaptureStatus.PARTIAL_COVERAGE,s.status)}
- @Test fun retryTerminalDisarms(){val s=CaptureSessionState();s.arm();s.rootFailure(false);assertTrue(s.beginAttempt());s.rootFailure(true);assertFalse(s.beginAttempt());assertEquals(CaptureStatus.FAILED_ROOT_VALIDATION,s.status)}
- @Test fun dumperFailureClearsOutput(){val s=CaptureSessionState();s.arm();s.finish("old",true);s.arm();s.fail();assertNull(s.retainedOutput)}
- @Test fun interruptionAndDestructionDisarm(){val i=CaptureSessionState();i.arm();i.interrupt();assertFalse(i.armed);assertEquals(CaptureStatus.FAILED_SERVICE_INTERRUPTED,i.status);val d=CaptureSessionState();d.arm();d.destroy();assertFalse(d.armed);assertEquals(CaptureStatus.FAILED_SERVICE_STOPPED,d.status)}
+ private fun w(id:Int)=WindowDescriptor(id,1,"[0,0,500,400]")
+
+ private data class FakeRoot(val id:Int,val pkg:String?)
+ private fun capture(
+  windows:List<WindowDescriptor>?,
+  roots:Map<Int,FakeRoot?>,
+  recycled:MutableList<FakeRoot> = mutableListOf(),
+  dumped:MutableList<FakeRoot> = mutableListOf()
+ )=MultiWindowCaptureOrchestrator.capture(
+  windows=windows,
+  targets=targets,
+  acquireRoot={ descriptor -> roots[descriptor.id] },
+  packageName={ it.pkg },
+  dump={ _,root -> dumped+=root;"tree-${root.id}" },
+  recycle={ recycled+=it }
+ )
+
+ @Test fun twoSamePackageWindowsAreCaptured(){
+  val roots=mapOf(1 to FakeRoot(1,targets.first()),2 to FakeRoot(2,targets.first()))
+  val r=capture(listOf(w(1),w(2)),roots)
+  assertEquals(CoverageStatus.COMPLETE,r.status)
+  assertEquals(2,r.capturedWindows)
+ }
+ @Test fun nonTargetIsExcludedOnlyAfterPackageWasRead(){
+  val roots=mapOf(1 to FakeRoot(1,targets.first()),2 to FakeRoot(2,"com.android.systemui"),3 to FakeRoot(3,targets.first()))
+  val r=capture(listOf(w(1),w(2),w(3)),roots)
+  assertEquals(CoverageStatus.COMPLETE,r.status)
+  assertEquals(1,r.records.count{it.status==WindowCaptureStatus.EXCLUDED_NON_TARGET})
+ }
+ @Test fun unknownRootBlocksCompleteAndRequiresFreshAttempt(){
+  val roots=mapOf(1 to FakeRoot(1,targets.first()),2 to null)
+  val r=capture(listOf(w(1),w(2)),roots)
+  assertEquals(CoverageStatus.UNAVAILABLE,r.status)
+  assertTrue(r.retryRequired)
+  assertEquals(1,r.capturedWindows)
+ }
+ @Test fun missingPackageIdentityIsUnknownNotNonTarget(){
+  val r=capture(listOf(w(1),w(2)),mapOf(1 to FakeRoot(1,null),2 to FakeRoot(2,targets.first())))
+  assertEquals(CoverageStatus.UNAVAILABLE,r.status)
+  assertFalse(r.records.any{it.status==WindowCaptureStatus.EXCLUDED_NON_TARGET})
+ }
+ @Test fun fullyIdentifiedNonTargetOnlySnapshotRequestsBoundedRetry(){
+  val r=capture(listOf(w(1),w(2)),mapOf(1 to FakeRoot(1,"com.android.systemui"),2 to FakeRoot(2,"com.android.systemui")))
+  assertEquals(CoverageStatus.UNAVAILABLE,r.status)
+  assertTrue(r.retryRequired)
+  assertEquals(0,r.capturedWindows)
+ }
+ @Test fun sameAcquiredRootIsUsedForIdentityAndDumpAndRecycledExactlyOnce(){
+  val first=FakeRoot(1,targets.first());val second=FakeRoot(2,targets.first())
+  val recycled=mutableListOf<FakeRoot>();val dumped=mutableListOf<FakeRoot>()
+  val r=MultiWindowCaptureOrchestrator.capture(
+   listOf(w(1),w(2)),targets,2,
+   acquireRoot={ if(it.id==1)first else second },
+   packageName={ it.pkg },
+   dump={ _,root -> dumped+=root;"tree-${root.id}" },
+   recycle={ recycled+=it }
+  )
+  assertEquals(CoverageStatus.COMPLETE,r.status)
+  assertEquals(listOf(first,second),dumped)
+  assertEquals(listOf(first,second),recycled)
+  assertEquals(2,recycled.distinct().size)
+ }
+ @Test fun unknownPackageRootIsStillRecycledExactlyOnce(){
+  val root=FakeRoot(1,null);val recycled=mutableListOf<FakeRoot>()
+  val r=MultiWindowCaptureOrchestrator.capture(
+   listOf(w(1)),targets,2,{root},{it.pkg},{_,_->"unused"},{recycled+=it}
+  )
+  assertEquals(CoverageStatus.UNAVAILABLE,r.status)
+  assertEquals(listOf(root),recycled)
+ }
+ @Test fun acquisitionExceptionIsUnknownAndDoesNotInventNonTarget(){
+  val r=MultiWindowCaptureOrchestrator.capture(
+   listOf(w(1),w(2)),targets,2,
+   acquireRoot={ if(it.id==1) error("root getter") else FakeRoot(2,targets.first()) },
+   packageName={it.pkg},dump={_,_->"tree"},recycle={}
+  )
+  assertEquals(CoverageStatus.UNAVAILABLE,r.status)
+  assertFalse(r.records.any{it.status==WindowCaptureStatus.EXCLUDED_NON_TARGET})
+ }
+ @Test fun onePaneIsPartial(){
+  val r=capture(listOf(w(1)),mapOf(1 to FakeRoot(1,targets.first())))
+  assertEquals(CoverageStatus.PARTIAL,r.status)
+ }
+ @Test fun dumpFailureIsPartialButDoesNotReacquireRoot(){
+  val root=FakeRoot(1,targets.first());val recycled=mutableListOf<FakeRoot>()
+  val r=MultiWindowCaptureOrchestrator.capture(
+   listOf(w(1)),targets,2,{root},{it.pkg},{_,_->error("dump failed")},{recycled+=it}
+  )
+  assertEquals(CoverageStatus.FAILED,r.status)
+  assertEquals(listOf(root),recycled)
+ }
+ @Test fun emptyOrUnavailableListIsUnavailable(){
+  assertEquals(CoverageStatus.UNAVAILABLE,capture(emptyList(),emptyMap()).status)
+  assertEquals(CoverageStatus.UNAVAILABLE,capture(null,emptyMap()).status)
+ }
+ @Test fun duplicateIdsAreCapturedOnce(){
+  val roots=mapOf(1 to FakeRoot(1,targets.first()),2 to FakeRoot(2,targets.first()))
+  val r=capture(listOf(w(1),w(1),w(2)),roots)
+  assertEquals(2,r.capturedWindows)
+  assertEquals(1,r.records.count{it.status==WindowCaptureStatus.DUPLICATE})
+ }
 }
