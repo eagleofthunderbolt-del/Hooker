@@ -84,7 +84,11 @@ internal class DiagnosticRecordStore(
             records = recordsRead.first,
             recordCount = recordsRead.second,
             retention = state,
-            retentionStatus = if (state.droppedRecords == 0L) "COMPLETE_WITHIN_CONFIGURED_LIMIT" else "INCOMPLETE_RECORDS_DROPPED",
+            retentionStatus = when {
+                status != "AVAILABLE" -> "UNKNOWN_RETENTION_METADATA"
+                state.droppedRecords > 0L -> "INCOMPLETE_RECORDS_DROPPED"
+                else -> "COMPLETE_WITHIN_CONFIGURED_LIMIT"
+            },
             retentionMetadataStatus = status,
             recordsReadStatus = recordsRead.third
         )
