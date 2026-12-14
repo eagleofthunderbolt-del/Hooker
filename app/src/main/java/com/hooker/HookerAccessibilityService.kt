@@ -100,8 +100,9 @@ class HookerAccessibilityService : AccessibilityService() {
   appendLine("uniqueWindows=${result.uniqueWindows}")
   appendLine("targetWindows=${result.targetWindows}")
   appendLine("capturedWindows=${result.capturedWindows}")
+  appendLine("capturedTargetWindowCount=${result.capturedTargetWindowCount}")
   result.records.forEach { record ->
-   appendLine("WINDOW id=${record.windowId} type=${record.windowType} bounds=${record.bounds} package=${record.packageName} identity=${record.identityCategory} status=${record.status} treeStatus=${record.treeSummary?.status ?: "UNKNOWN"} truncationReasons=${record.treeSummary?.truncationReasons?.joinToString(",") ?: "none"}")
+   appendLine("WINDOW id=${record.windowId} type=${record.windowType} bounds=${record.bounds} package=${record.packageName} identity=${record.identityCategory} status=${record.status} paneRole=${record.paneRole} treeStatus=${record.treeSummary?.status ?: "UNKNOWN"} truncationReasons=${record.treeSummary?.truncationReasons?.joinToString(",") ?: "none"}")
    record.dump?.let(::append)
   }
   appendLine("HOOKER_MULTI_WINDOW_END")
