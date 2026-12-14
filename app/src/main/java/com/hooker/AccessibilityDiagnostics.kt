@@ -99,6 +99,7 @@ class AccessibilityDiagnostics(context: Context) {
             appendLine("Retention status: ${snapshot.retentionStatus}")
             appendLine("Retention reason: ${snapshot.retention.reason}")
             appendLine("Retention metadata status: ${snapshot.retentionMetadataStatus}")
+            appendLine("Records read status: ${snapshot.recordsReadStatus}")
             appendLine("Last storage failure: ${lastStorageFailure ?: "NONE"}")
             appendLine("--- JSONL ---")
             append(snapshot.records)
