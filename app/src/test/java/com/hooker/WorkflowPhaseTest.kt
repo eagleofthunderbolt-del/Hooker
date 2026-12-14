@@ -5,7 +5,7 @@ import org.junit.Test
 
 class WorkflowPhaseTest {
     @Test fun submissionPhasesDistinguishAttemptFromConfirmation() {
-        assertNotEquals(WorkflowPhase.SUBMITTING, WorkflowPhase.VERIFYING_SUBMISSION)
+        assertNotEquals(WorkflowPhase.SUBMITTING_DESTINATION, WorkflowPhase.VERIFYING_SUBMISSION)
         assertNotEquals(WorkflowPhase.VERIFYING_SUBMISSION, WorkflowPhase.COMPLETED)
     }
 
