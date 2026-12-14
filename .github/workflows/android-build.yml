@@ -31,11 +31,82 @@ jobs:
       - name: Generate Gradle wrapper
         run: gradle wrapper --gradle-version 8.9
 
+      - name: Prepare persistent signing key
+        shell: bash
+        env:
+          HOOKER_SIGNING_KEYSTORE_BASE64: ${{ secrets.HOOKER_SIGNING_KEYSTORE_BASE64 }}
+          HOOKER_SIGNING_STORE_PASSWORD: ${{ secrets.HOOKER_SIGNING_STORE_PASSWORD }}
+          HOOKER_SIGNING_KEY_ALIAS: ${{ secrets.HOOKER_SIGNING_KEY_ALIAS }}
+          HOOKER_SIGNING_KEY_PASSWORD: ${{ secrets.HOOKER_SIGNING_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+
+          for name in \
+            HOOKER_SIGNING_KEYSTORE_BASE64 \
+            HOOKER_SIGNING_STORE_PASSWORD \
+            HOOKER_SIGNING_KEY_ALIAS \
+            HOOKER_SIGNING_KEY_PASSWORD; do
+            if [[ -z "${!name}" ]]; then
+              echo "::error::Required repository Actions secret $name is missing."
+              exit 1
+            fi
+          done
+
+          key_path="$RUNNER_TEMP/hooker-signing.jks"
+          if ! printf '%s' "$HOOKER_SIGNING_KEYSTORE_BASE64" | base64 --decode > "$key_path"; then
+            echo "::error::HOOKER_SIGNING_KEYSTORE_BASE64 is not valid base64."
+            rm -f "$key_path"
+            exit 1
+          fi
+          chmod 600 "$key_path"
+
+          if ! keytool -list -keystore "$key_path" \
+              -storepass "$HOOKER_SIGNING_STORE_PASSWORD" \
+              -alias "$HOOKER_SIGNING_KEY_ALIAS" >/dev/null 2>&1; then
+            echo "::error::Signing keystore, store password, or key alias is invalid."
+            rm -f "$key_path"
+            exit 1
+          fi
+
+          echo "HOOKER_SIGNING_KEYSTORE_PATH=$key_path" >> "$GITHUB_ENV"
+
       - name: Run unit tests
+        env:
+          HOOKER_SIGNING_STORE_PASSWORD: ${{ secrets.HOOKER_SIGNING_STORE_PASSWORD }}
+          HOOKER_SIGNING_KEY_ALIAS: ${{ secrets.HOOKER_SIGNING_KEY_ALIAS }}
+          HOOKER_SIGNING_KEY_PASSWORD: ${{ secrets.HOOKER_SIGNING_KEY_PASSWORD }}
         run: ./gradlew testDebugUnitTest
 
-      - name: Build debug APK
+      - name: Build persistently signed debug APK
+        env:
+          HOOKER_SIGNING_STORE_PASSWORD: ${{ secrets.HOOKER_SIGNING_STORE_PASSWORD }}
+          HOOKER_SIGNING_KEY_ALIAS: ${{ secrets.HOOKER_SIGNING_KEY_ALIAS }}
+          HOOKER_SIGNING_KEY_PASSWORD: ${{ secrets.HOOKER_SIGNING_KEY_PASSWORD }}
         run: ./gradlew assembleDebug
+
+      - name: Verify APK certificate fingerprint
+        shell: bash
+        run: |
+          set -euo pipefail
+          apk="app/build/outputs/apk/debug/app-debug.apk"
+          apksigner="$(find "$ANDROID_HOME/build-tools" -type f -name apksigner | sort -V | tail -n 1)"
+          if [[ -z "$apksigner" || ! -x "$apksigner" ]]; then
+            echo "::error::Android apksigner was not found."
+            exit 1
+          fi
+
+          cert_output="$("$apksigner" verify --print-certs "$apk" 2>&1)"
+          fingerprint="$(printf '%s\n' "$cert_output" | sed -n 's/^Signer #1 certificate SHA-256 digest: //p' | head -n 1)"
+          if [[ -z "$fingerprint" ]]; then
+            echo "::error::Could not extract the APK signer SHA-256 certificate fingerprint."
+            exit 1
+          fi
+          {
+            echo "### APK signing certificate"
+            echo
+            echo "SHA-256: `$fingerprint`"
+          } >> "$GITHUB_STEP_SUMMARY"
+          echo "APK signature verified; certificate SHA-256 fingerprint recorded in the job summary."
 
       - name: Upload debug APK
         if: success()
@@ -44,3 +115,8 @@ jobs:
           name: hooker-debug-apk
           path: app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
+
+      - name: Remove temporary signing key
+        if: always()
+        shell: bash
+        run: rm -f "$RUNNER_TEMP/hooker-signing.jks"
