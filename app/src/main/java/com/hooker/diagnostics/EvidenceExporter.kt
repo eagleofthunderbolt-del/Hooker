@@ -85,7 +85,8 @@ class EvidenceExporter(private val context: Context) {
                 runCatching { JSONObject(bytes.toString(Charsets.UTF_8)).optBoolean("captureIncomplete") }.getOrDefault(true)
             }
         val complete = !session.incomplete && session.droppedEvents == 0L && session.errors.isEmpty() &&
-            session.truncationReasons.isEmpty() && !hasSnapshotTruncation && missingFiles.isEmpty() && journalErrors.isEmpty()
+            session.truncationReasons.isEmpty() && !hasSnapshotTruncation && missingFiles.isEmpty() &&
+            journalErrors.isEmpty() && session.state == SessionState.STOPPED
         val warnings = JSONArray()
         session.errors.forEach(warnings::put)
         session.truncationReasons.forEach(warnings::put)
@@ -93,11 +94,13 @@ class EvidenceExporter(private val context: Context) {
         missingFiles.forEach { warnings.put("Required export file missing: $it") }
         journalErrors.forEach(warnings::put)
         if (session.droppedEvents > 0) warnings.put("Dropped events: ${session.droppedEvents}")
+        if (session.state != SessionState.STOPPED) warnings.put("Session was not stopped; this export is a live snapshot.")
         payload["diagnostic-report.json"] = JSONObject()
             .put("sessionId", sessionId)
             .put("classification", if (complete) "OBSERVED" else "UNKNOWN")
             .put("complete", complete)
             .put("captureIncomplete", !complete)
+            .put("unredactedAuthorized", session.unredactedAuthorized)
             .put("warnings", warnings)
             .put("limitations", JSONArray(listOf(
                 "Generic accessibility observation does not prove assistant response identity or completion.",
@@ -116,6 +119,7 @@ class EvidenceExporter(private val context: Context) {
             .put("complete", complete).put("completenessStatus", if (complete) "COMPLETE" else "INCOMPLETE")
             .put("truncated", !complete).put("droppedEvents", session.droppedEvents)
             .put("droppedDetailsOmitted", session.droppedDetailsOmitted)
+            .put("privacyMode", if (session.unredactedAuthorized) "UNREDACTED_AUTHORIZED_PASSWORD_FIELDS_STILL_REDACTED" else "REDACTED_DEFAULT")
             .put("manifestExclusion", "manifest.json is excluded from its own file list to avoid a recursive self-hash; manifest.sha256 hashes the manifest bytes.")
             .put("files", files).toString(2).toByteArray(Charsets.UTF_8)
         val manifestHash = sha256(manifestBytes)
