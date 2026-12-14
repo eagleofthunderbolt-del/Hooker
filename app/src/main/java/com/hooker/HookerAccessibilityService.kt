@@ -34,12 +34,12 @@ class HookerAccessibilityService : AccessibilityService() {
 
     private fun armDump(): Boolean {
         if (targetPackages.isEmpty()) {
-            Log.w(TAG, "No installed ChatGPT/DeepSeek launcher packages detected")
+            Log.w(TAG, "Both Agogo and ChatGPT endpoint packages must be detected")
             return false
         }
         latestDump = null
         dumpArmed = true
-        Log.i(TAG, "Tree dump armed. Target packages=$targetPackages. Switch to ChatGPT or DeepSeek.")
+        Log.i(TAG, "Tree dump armed. Target packages=$targetPackages. Switch to Agogo browser or ChatGPT Android.")
         return true
     }
 
