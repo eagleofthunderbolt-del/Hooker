@@ -77,7 +77,13 @@ internal class DiagnosticRecordStore(
         } else {
             runCatching {
                 val content = recordsFile.readText(StandardCharsets.UTF_8)
-                Triple(content, if (content.isEmpty()) 0 else content.lineSequence().count(), "AVAILABLE")
+                val completeLines = content.count { it == '\n' }
+                val framingStatus = if (content.isNotEmpty() && !content.endsWith('\n')) {
+                    "ERROR_INCOMPLETE_FINAL_LINE"
+                } else {
+                    "AVAILABLE"
+                }
+                Triple(content, completeLines, framingStatus)
             }.getOrElse { Triple("", -1, "ERROR_READ") }
         }
         Snapshot(
@@ -101,7 +107,9 @@ internal class DiagnosticRecordStore(
     }
 
     fun recordCount(): Int = synchronized(STORAGE_LOCK) {
-        if (recordsFile.exists()) runCatching { recordsFile.useLines { it.count() } }.getOrDefault(0) else 0
+        if (!recordsFile.exists()) 0 else runCatching {
+            recordsFile.readText(StandardCharsets.UTF_8).count { it == '\n' }
+        }.getOrDefault(-1)
     }
 
     private fun readRetentionState(): RetentionState {
