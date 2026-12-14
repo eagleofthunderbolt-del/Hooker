@@ -11,6 +11,6 @@ object EvidenceDecision {
 }
 
 object PrivacyPolicy {
-    fun storedValue(value: String, explicitlyAuthorized: Boolean): String? =
-        if (explicitlyAuthorized) value else null
+    fun storedValue(value: String, explicitlyAuthorized: Boolean, forceRedact: Boolean = false): String? =
+        if (explicitlyAuthorized && !forceRedact) value else null
 }
