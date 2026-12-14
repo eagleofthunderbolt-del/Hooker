@@ -165,6 +165,7 @@ class DiagnosticRecordStoreTest {
         val snapshot = store.snapshot()
         assertEquals("ERROR_READ", snapshot.recordsReadStatus)
         assertEquals(-1, snapshot.recordCount)
+        assertEquals("UNKNOWN_RECORDS_READ", snapshot.retentionStatus)
     }
 
     @Test fun clearRemovesBothRecordsAndRetentionMetadata() {
