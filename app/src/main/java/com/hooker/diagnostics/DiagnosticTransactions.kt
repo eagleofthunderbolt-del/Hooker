@@ -22,7 +22,7 @@ class ExportTransaction {
 
 object SessionAccessPolicy {
     fun canCapture(state: SessionState) = state == SessionState.RECORDING
-    fun canClear(state: SessionState) = state == SessionState.STOPPED
+    fun canClear(state: SessionState) = state == SessionState.STOPPED || state == SessionState.LIMIT_REACHED
 }
 
 object SessionDirectoryIdentity {
