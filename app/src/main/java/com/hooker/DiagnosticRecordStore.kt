@@ -92,6 +92,7 @@ internal class DiagnosticRecordStore(
             retention = state,
             retentionStatus = when {
                 status != "AVAILABLE" -> "UNKNOWN_RETENTION_METADATA"
+                recordsRead.third != "AVAILABLE" -> "UNKNOWN_RECORDS_READ"
                 state.droppedRecords > 0L -> "INCOMPLETE_RECORDS_DROPPED"
                 else -> "COMPLETE_WITHIN_CONFIGURED_LIMIT"
             },
