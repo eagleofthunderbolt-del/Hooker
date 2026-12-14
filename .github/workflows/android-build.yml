@@ -31,7 +31,7 @@ jobs:
       - name: Generate Gradle wrapper
         run: gradle wrapper --gradle-version 8.9
 
-      - name: Prepare persistent signing key
+      - name: Prepare and validate persistent signing key
         shell: bash
         env:
           HOOKER_SIGNING_KEYSTORE_BASE64: ${{ secrets.HOOKER_SIGNING_KEYSTORE_BASE64 }}
@@ -40,6 +40,8 @@ jobs:
           HOOKER_SIGNING_KEY_PASSWORD: ${{ secrets.HOOKER_SIGNING_KEY_PASSWORD }}
         run: |
           set -euo pipefail
+          set +x
+          umask 077
 
           for name in \
             HOOKER_SIGNING_KEYSTORE_BASE64 \
@@ -52,29 +54,40 @@ jobs:
             fi
           done
 
-          key_path="$RUNNER_TEMP/hooker-signing.jks"
-          if ! printf '%s' "$HOOKER_SIGNING_KEYSTORE_BASE64" | base64 --decode > "$key_path"; then
+          key_path="$(mktemp "$RUNNER_TEMP/hooker-signing.XXXXXX")"
+          csr_path="$(mktemp "$RUNNER_TEMP/hooker-signing-check.XXXXXX")"
+
+          cleanup_on_error() {
+            rm -f -- "$key_path" "$csr_path"
+          }
+          trap cleanup_on_error ERR
+
+          if ! printf '%s' "$HOOKER_SIGNING_KEYSTORE_BASE64" | base64 --decode > "$key_path" 2>/dev/null; then
             echo "::error::HOOKER_SIGNING_KEYSTORE_BASE64 is not valid base64."
-            rm -f "$key_path"
             exit 1
           fi
-          chmod 600 "$key_path"
 
           if ! keytool -list -keystore "$key_path" \
-              -storepass "$HOOKER_SIGNING_STORE_PASSWORD" \
+              -storepass:env HOOKER_SIGNING_STORE_PASSWORD \
               -alias "$HOOKER_SIGNING_KEY_ALIAS" >/dev/null 2>&1; then
             echo "::error::Signing keystore, store password, or key alias is invalid."
-            rm -f "$key_path"
             exit 1
           fi
 
+          if ! keytool -certreq -keystore "$key_path" \
+              -storepass:env HOOKER_SIGNING_STORE_PASSWORD \
+              -keypass:env HOOKER_SIGNING_KEY_PASSWORD \
+              -alias "$HOOKER_SIGNING_KEY_ALIAS" \
+              -file "$csr_path" >/dev/null 2>&1; then
+            echo "::error::Signing private-key password is invalid, or the selected alias does not contain an accessible private key."
+            exit 1
+          fi
+
+          rm -f -- "$csr_path"
           echo "HOOKER_SIGNING_KEYSTORE_PATH=$key_path" >> "$GITHUB_ENV"
+          echo "Persistent signing keystore and private-key access validated."
 
       - name: Run unit tests
-        env:
-          HOOKER_SIGNING_STORE_PASSWORD: ${{ secrets.HOOKER_SIGNING_STORE_PASSWORD }}
-          HOOKER_SIGNING_KEY_ALIAS: ${{ secrets.HOOKER_SIGNING_KEY_ALIAS }}
-          HOOKER_SIGNING_KEY_PASSWORD: ${{ secrets.HOOKER_SIGNING_KEY_PASSWORD }}
         run: ./gradlew testDebugUnitTest
 
       - name: Build persistently signed debug APK
@@ -82,12 +95,29 @@ jobs:
           HOOKER_SIGNING_STORE_PASSWORD: ${{ secrets.HOOKER_SIGNING_STORE_PASSWORD }}
           HOOKER_SIGNING_KEY_ALIAS: ${{ secrets.HOOKER_SIGNING_KEY_ALIAS }}
           HOOKER_SIGNING_KEY_PASSWORD: ${{ secrets.HOOKER_SIGNING_KEY_PASSWORD }}
-        run: ./gradlew assembleDebug
+        run: |
+          set +x
+          ./gradlew --no-daemon assembleDebug
 
       - name: Verify APK certificate fingerprint
         shell: bash
+        env:
+          HOOKER_EXPECTED_SIGNING_CERT_SHA256: ${{ vars.HOOKER_EXPECTED_SIGNING_CERT_SHA256 }}
         run: |
           set -euo pipefail
+          set +x
+
+          if [[ -z "${HOOKER_EXPECTED_SIGNING_CERT_SHA256:-}" ]]; then
+            echo "::error::Owner must configure the repository variable HOOKER_EXPECTED_SIGNING_CERT_SHA256 with the approved 64-character SHA-256 certificate fingerprint."
+            exit 1
+          fi
+
+          expected_fingerprint="$(printf '%s' "$HOOKER_EXPECTED_SIGNING_CERT_SHA256" | tr -d '[:space:]:' | tr '[:upper:]' '[:lower:]')"
+          if [[ ! "$expected_fingerprint" =~ ^[0-9a-f]{64}$ ]]; then
+            echo "::error::HOOKER_EXPECTED_SIGNING_CERT_SHA256 must contain exactly 64 hexadecimal SHA-256 characters (colon separators are allowed)."
+            exit 1
+          fi
+
           apk="app/build/outputs/apk/debug/app-debug.apk"
           apksigner="$(find "$ANDROID_HOME/build-tools" -type f -name apksigner | sort -V | tail -n 1)"
           if [[ -z "$apksigner" || ! -x "$apksigner" ]]; then
@@ -96,17 +126,25 @@ jobs:
           fi
 
           cert_output="$("$apksigner" verify --print-certs "$apk" 2>&1)"
-          fingerprint="$(printf '%s\n' "$cert_output" | sed -n 's/^Signer #1 certificate SHA-256 digest: //p' | head -n 1)"
-          if [[ -z "$fingerprint" ]]; then
-            echo "::error::Could not extract the APK signer SHA-256 certificate fingerprint."
+          fingerprint="$(printf '%s\n' "$cert_output" | sed -n 's/^Signer #1 certificate SHA-256 digest: //p' | head -n 1 | tr -d '[:space:]:' | tr '[:upper:]' '[:lower:]')"
+          if [[ ! "$fingerprint" =~ ^[0-9a-f]{64}$ ]]; then
+            echo "::error::Could not extract a valid APK signer SHA-256 certificate fingerprint."
             exit 1
           fi
+
+          if [[ "$fingerprint" != "$expected_fingerprint" ]]; then
+            echo "::error::APK signing certificate does not match the Owner-approved expected fingerprint."
+            exit 1
+          fi
+
           {
             echo "### APK signing certificate"
             echo
             echo "SHA-256: `$fingerprint`"
+            echo
+            echo "Owner-approved fingerprint comparison: PASS"
           } >> "$GITHUB_STEP_SUMMARY"
-          echo "APK signature verified; certificate SHA-256 fingerprint recorded in the job summary."
+          echo "APK signature verified and matches the Owner-approved certificate fingerprint."
 
       - name: Upload debug APK
         if: success()
@@ -116,7 +154,9 @@ jobs:
           path: app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
 
-      - name: Remove temporary signing key
+      - name: Remove temporary signing files
         if: always()
         shell: bash
-        run: rm -f "$RUNNER_TEMP/hooker-signing.jks"
+        run: |
+          set +x
+          rm -f -- "$RUNNER_TEMP"/hooker-signing.* "$RUNNER_TEMP"/hooker-signing-check.*
