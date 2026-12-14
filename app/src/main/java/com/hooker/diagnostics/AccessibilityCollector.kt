@@ -83,7 +83,7 @@ class AccessibilityCollector(
             .put("textEvidence", PrivacyRedactor.describe(text, unredacted))
             .put("contentDescriptionEvidence", PrivacyRedactor.describe(description, unredacted)))
         for (childIndex in 0 until children) {
-            if (output.length() >= maxNodes) { state.nodesTruncated = true; break }
+            if (output.length() >= maxNodes) { state.markNodesTruncated(); break }
             val child = try { node.getChild(childIndex) } catch (error: Exception) {
                 state.inaccessibleCount++
                 errors.put("child[$childIndex] inaccessible under node[$index]: ${error.javaClass.simpleName}")
