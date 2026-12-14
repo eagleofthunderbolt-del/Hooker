@@ -21,13 +21,14 @@ class MultiWindowCaptureCoordinatorTest {
   recycle={ recycled+=it }
  )
 
- @Test fun twoSamePackageWindowsAreCaptured(){
+ @Test fun twoSamePackageWindowsAreCapturedWithoutClaimingTwoPanes(){
   val r=capture(listOf(w(1),w(2)),mapOf(1 to FakeRoot(1,targets.first()),2 to FakeRoot(2,targets.first())))
-  assertEquals(CoverageStatus.COMPLETE,r.status);assertEquals(2,r.capturedWindows)
+  assertEquals(CoverageStatus.WINDOWS_CAPTURED_PANE_UNVERIFIED,r.status);assertEquals(2,r.capturedWindows)
+  assertEquals(0,r.qualifiedPaneCount)
  }
  @Test fun nonTargetIsExcludedOnlyAfterPackageWasRead(){
   val r=capture(listOf(w(1),w(2),w(3)),mapOf(1 to FakeRoot(1,targets.first()),2 to FakeRoot(2,"com.android.systemui"),3 to FakeRoot(3,targets.first())))
-  assertEquals(CoverageStatus.COMPLETE,r.status)
+  assertEquals(CoverageStatus.WINDOWS_CAPTURED_PANE_UNVERIFIED,r.status)
   assertEquals(1,r.records.count{it.status==WindowCaptureStatus.EXCLUDED_NON_TARGET})
  }
  @Test fun unknownRootBlocksCompleteAndRequiresFreshAttempt(){
@@ -53,7 +54,7 @@ class MultiWindowCaptureCoordinatorTest {
    dump={ _,root -> dumped+=root;"tree-${root.id}" },
    recycle={ recycled+=it }
   )
-  assertEquals(CoverageStatus.COMPLETE,r.status)
+  assertEquals(CoverageStatus.WINDOWS_CAPTURED_PANE_UNVERIFIED,r.status)
   assertSame(first,dumped[0]);assertSame(second,dumped[1])
   assertSame(first,recycled[0]);assertSame(second,recycled[1]);assertEquals(2,recycled.size)
  }
@@ -65,7 +66,7 @@ class MultiWindowCaptureCoordinatorTest {
    acquireRoot={ d -> calls[d.id]=(calls[d.id]?:0)+1;roots[d.id] },
    packageName={it.pkg},dump={_,root->"tree-${root.id}"},recycle={recycled+=it}
   )
-  assertEquals(CoverageStatus.COMPLETE,r.status);assertEquals(mapOf(1 to 1,2 to 1),calls);assertEquals(2,recycled.size)
+  assertEquals(CoverageStatus.WINDOWS_CAPTURED_PANE_UNVERIFIED,r.status);assertEquals(mapOf(1 to 1,2 to 1),calls);assertEquals(2,recycled.size)
  }
  @Test fun unknownPackageRootIsStillRecycledExactlyOnce(){
   val root=FakeRoot(1,null);val recycled=mutableListOf<FakeRoot>()
@@ -101,7 +102,7 @@ class MultiWindowCaptureCoordinatorTest {
  @Test fun recycleExceptionDoesNotCauseDoubleRecycleOrLoseCapturedTree(){
   val root=FakeRoot(1,targets.first());var recycleCalls=0
   val r=MultiWindowCaptureOrchestrator.capture(listOf(w(1)),targets,1,{root},{it.pkg},{_,_->"tree"},{recycleCalls++;throw IllegalStateException("recycle")})
-  assertEquals(CoverageStatus.COMPLETE,r.status);assertEquals(1,recycleCalls);assertEquals("tree",r.records.single().dump)
+  assertEquals(CoverageStatus.WINDOWS_CAPTURED_PANE_UNVERIFIED,r.status);assertEquals(1,recycleCalls);assertEquals("tree",r.records.single().dump)
  }
  @Test fun emptyOrUnavailableListIsUnavailable(){
   assertEquals(CoverageStatus.UNAVAILABLE,capture(emptyList(),emptyMap()).status)
