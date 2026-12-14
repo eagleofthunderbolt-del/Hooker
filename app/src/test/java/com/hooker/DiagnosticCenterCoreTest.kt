@@ -5,6 +5,7 @@ import org.junit.Assert.*
 import org.junit.Test
 import java.io.ByteArrayInputStream
 import java.io.IOException
+import java.io.File
 import java.nio.file.Files
 import java.util.UUID
 import java.io.ByteArrayOutputStream
