@@ -115,16 +115,12 @@ class EvidenceExporter(private val context: Context) {
                 ?: error("manifest.sha256 missing")
             if (sidecar != sha256(manifestBytes)) error("Manifest sidecar hash mismatch")
             val listed = manifest.getJSONArray("files")
-            val expected = mutableSetOf("manifest.json", "manifest.sha256")
-            for (i in 0 until listed.length()) {
+            val files = (0 until listed.length()).map { i ->
                 val row = listed.getJSONObject(i)
-                val name = row.getString("path")
-                expected += name
-                val content = entries[name] ?: error("Missing file: $name")
-                if (content.size != row.getLong("sizeBytes")) error("Size mismatch: $name")
-                if (sha256(content) != row.getString("sha256")) error("SHA-256 mismatch: $name")
+                ManifestFile(row.getString("path"), row.getLong("sizeBytes"), row.getString("sha256"))
             }
-            if (entries.keys != expected) error("ZIP contains unmanifested or missing entries.")
+            val verificationErrors = ArchiveIntegrityVerifier.verify(entries, manifestBytes, sidecar, files)
+            if (verificationErrors.isNotEmpty()) error(verificationErrors.joinToString("; "))
             true
         } catch (error: Exception) {
             errors += "${error.javaClass.simpleName}: ${error.message.orEmpty()}"
