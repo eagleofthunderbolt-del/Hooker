@@ -197,4 +197,19 @@ class DiagnosticRecordStoreTest {
         assertEquals(corruptContent, retention.readText())
     }
 
+
+    @Test fun incompleteTrailingJsonlLineIsPreservedButNotCountedAsACompleteRecord() {
+        val directory = temporaryFolder.newFolder()
+        val records = File(directory, "records.jsonl")
+        val partial = """{"eventType":"""
+        records.writeText(partial)
+        val store = DiagnosticRecordStore(records, File(directory, "retention.json"), 10_000)
+
+        val snapshot = store.snapshot()
+
+        assertEquals(partial, snapshot.records)
+        assertEquals(0, snapshot.recordCount)
+        assertEquals("ERROR_INCOMPLETE_FINAL_LINE", snapshot.recordsReadStatus)
+    }
+
 }
