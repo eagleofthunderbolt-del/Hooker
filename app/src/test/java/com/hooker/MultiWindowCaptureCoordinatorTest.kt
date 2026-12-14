@@ -26,7 +26,7 @@ class MultiWindowCaptureCoordinatorTest {
  @Test fun twoSamePackageWindowsAreCapturedWithoutClaimingTwoPanes(){
   val r=capture(listOf(w(1),w(2)),mapOf(1 to FakeRoot(1,targets.first()),2 to FakeRoot(2,targets.first())))
   assertEquals(CoverageStatus.WINDOWS_CAPTURED_PANE_UNVERIFIED,r.status);assertEquals(2,r.capturedWindows)
-  assertEquals(0,r.qualifiedPaneCount)
+  assertEquals(0,r.qualifiedPaneCount);assertTrue(r.records.all{it.paneRole==PaneRole.UNKNOWN})
  }
  @Test fun nonTargetIsExcludedOnlyAfterPackageWasRead(){
   val r=capture(listOf(w(1),w(2),w(3)),mapOf(1 to FakeRoot(1,targets.first()),2 to FakeRoot(2,"com.android.systemui"),3 to FakeRoot(3,targets.first())))
@@ -109,6 +109,48 @@ class MultiWindowCaptureCoordinatorTest {
  @Test fun emptyOrUnavailableListIsUnavailable(){
   assertEquals(CoverageStatus.UNAVAILABLE,capture(emptyList(),emptyMap()).status)
   assertEquals(CoverageStatus.UNAVAILABLE,capture(null,emptyMap()).status)
+ }
+ @Test fun emptySuccessfulSnapshotIsUnknownNotNegativeAbsence(){
+  val r=capture(emptyList(),emptyMap())
+  assertEquals(EnumerationState.EMPTY_SNAPSHOT,r.enumerationState)
+  assertEquals(ChatGptPresence.UNKNOWN,r.chatgptPresence)
+ }
+ @Test fun nullSnapshotIsUnknownNotNegativeAbsence(){
+  val r=capture(null,emptyMap())
+  assertEquals(EnumerationState.UNAVAILABLE,r.enumerationState)
+  assertEquals(ChatGptPresence.UNKNOWN,r.chatgptPresence)
+ }
+ @Test fun enumerationExceptionIsUnknownNotNegativeAbsence(){
+  val r=MultiWindowCaptureOrchestrator.capture<FakeRoot>(null,targets,acquireRoot={null},packageName={it.pkg},dump={_,_->td("unused")},recycle={},enumerationFailure=true)
+  assertEquals(EnumerationState.FAILED,r.enumerationState)
+  assertEquals(ChatGptPresence.UNKNOWN,r.chatgptPresence)
+ }
+ @Test fun resolvedDeepSeekOnlySnapshotHasBoundedNegativeObservation(){
+  val r=capture(listOf(w(1)),mapOf(1 to FakeRoot(1,"com.deepseek.chat")))
+  assertEquals(ChatGptPresence.NOT_OBSERVED_IN_RETURNED_DEFAULT_DISPLAY_SNAPSHOT,r.chatgptPresence)
+ }
+ @Test fun anyUnknownIdentityPreventsNegativeObservation(){
+  val r=capture(listOf(w(1),w(2)),mapOf(1 to FakeRoot(1,"com.deepseek.chat"),2 to null))
+  assertEquals(ChatGptPresence.UNKNOWN,r.chatgptPresence)
+ }
+ @Test fun exactChatGptPackageIsObserved(){
+  val r=capture(listOf(w(1)),mapOf(1 to FakeRoot(1,"com.openai.chatgpt")))
+  assertEquals(ChatGptPresence.OBSERVED,r.chatgptPresence)
+ }
+ @Test fun treeTraversalOutcomeDoesNotOverwriteWindowCoverage(){
+  val r=MultiWindowCaptureOrchestrator.capture(
+   listOf(w(1),w(2)),targets,2,
+   acquireRoot={FakeRoot(it.id,targets.first())},packageName={it.pkg},
+   dump={_,root->if(root.id==1)
+    TreeDumpResult("truncated",TreeTraversalSummary(TraversalStatus.TRUNCATED,3000,20,setOf(TruncationReason.NODE_LIMIT)))
+   else TreeDumpResult("failed",TreeTraversalSummary(TraversalStatus.FAILED,7,3,emptySet(),"IllegalStateException"))},
+   recycle={}
+  )
+  assertEquals(CoverageStatus.WINDOWS_CAPTURED_PANE_UNVERIFIED,r.status)
+  assertEquals(0,r.qualifiedPaneCount)
+  assertEquals(1,r.truncatedTreeCount)
+  assertEquals(1,r.failedTreeCount)
+  assertEquals(0,r.completeTreeCount)
  }
  @Test fun duplicateIdsAreCapturedOnce(){
   val r=capture(listOf(w(1),w(1),w(2)),mapOf(1 to FakeRoot(1,targets.first()),2 to FakeRoot(2,targets.first())))
