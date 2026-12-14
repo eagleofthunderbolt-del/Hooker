@@ -66,7 +66,7 @@ class MainActivity : Activity() {
         val currentDump = HookerAccessibilityService.latestDump
         if (currentDump != null && currentDump !== displayedDump) {
             displayedDump = currentDump
-            status.text = if (HookerAccessibilityService.latestCaptureStatus == CaptureStatus.PARTIAL_COVERAGE) "PARTIAL COVERAGE: Android exposed fewer than two target windows or one or more windows failed. This is not a complete split-screen capture. Output: ${currentDump.length} characters." else "Multi-window diagnostic capture complete (${currentDump.length} characters). Copy or save it from this screen."
+            status.text = if (HookerAccessibilityService.latestCaptureStatus == CaptureStatus.CAPTURED_PANE_UNVERIFIED) "Captured ${currentDump.length} characters from target windows. Pane identity is unverified; this is not proof of two distinct panes. Copy or save the diagnostic output." else "PARTIAL COVERAGE: one or more target windows were unavailable. Pane identity remains unverified. Output: ${currentDump.length} characters."
             return
         }
         when (HookerAccessibilityService.latestCaptureStatus) {
@@ -76,8 +76,10 @@ class MainActivity : Activity() {
                 status.text = "Capture failed while reading the target accessibility tree. No dump was retained. Arm a new capture to retry."
             CaptureStatus.FAILED_SERVICE_INTERRUPTED ->
                 status.text = "Capture was cancelled because Android interrupted the Accessibility Service. Arm a new capture after the service resumes."
+            CaptureStatus.CAPTURED_PANE_UNVERIFIED ->
+                status.text = "Target windows captured, but semantic pane identity is UNKNOWN. Do not treat this as proof of two distinct panes."
             CaptureStatus.PARTIAL_COVERAGE ->
-                status.text = "Partial coverage: fewer than two target panes were captured, or one or more windows were unavailable. Do not treat this as a complete split-screen dump."
+                status.text = "Partial target-window capture. Pane identity is UNKNOWN; do not treat this as a complete split-screen dump."
             CaptureStatus.FAILED_SERVICE_STOPPED ->
                 status.text = "Capture was interrupted because the Accessibility Service stopped. Re-enable the service if needed, then arm a new capture."
             else -> Unit
