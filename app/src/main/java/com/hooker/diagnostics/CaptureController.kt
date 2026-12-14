@@ -5,6 +5,7 @@ import android.os.SystemClock
 import org.json.JSONObject
 import java.io.File
 import java.io.FileOutputStream
+import java.io.RandomAccessFile
 import java.util.UUID
 
 class CaptureController(context: Context) {
@@ -132,19 +133,40 @@ class CaptureController(context: Context) {
             json.optLong("droppedDetailsOmitted"))
         val eventFile = File(sessionDirectory(app, id), "events.jsonl")
         var recoveredNext = 0L
-        var corruptLines = 0
-        if (eventFile.exists()) eventFile.forEachLine { line ->
+        var recoveryError: String? = null
+        if (eventFile.exists() && eventFile.length() > 0L) {
             try {
-                val sequence = JSONObject(line).getLong("sequence")
-                if (sequence != recoveredNext) corruptLines++
-                recoveredNext = maxOf(recoveredNext, sequence + 1)
-            } catch (_: Exception) { corruptLines++ }
+                val lastLine = RandomAccessFile(eventFile, "r").use { raf ->
+                    var position = raf.length() - 1
+                    if (position >= 0) {
+                        raf.seek(position)
+                        if (raf.readByte().toInt().toChar() == '\\n') position--
+                    }
+                    while (position >= 0) {
+                        raf.seek(position)
+                        if (raf.readByte().toInt().toChar() == '\\n') break
+                        position--
+                    }
+                    val start = position + 1
+                    val size = (raf.length() - start).coerceAtMost(8L * 1024L * 1024L).toInt()
+                    val bytes = ByteArray(size)
+                    raf.seek(start)
+                    raf.readFully(bytes)
+                    String(bytes, Charsets.UTF_8)
+                }
+                recoveredNext = JSONObject(lastLine).getLong("sequence") + 1
+                if (recoveredNext < stored.nextSequence || recoveredNext > stored.nextSequence + 1) {
+                    recoveryError = "Event journal sequence recovery found a mismatch with persisted session metadata."
+                }
+            } catch (_: Exception) {
+                recoveryError = "Event journal tail is malformed; sequence recovery is uncertain."
+            }
         }
         val recovered = stored.copy(
             nextSequence = maxOf(stored.nextSequence, recoveredNext),
-            incomplete = stored.incomplete || corruptLines > 0,
-            errors = if (corruptLines > 0 && !stored.errors.contains("Event log contains $corruptLines malformed or out-of-order record(s)."))
-                stored.errors + "Event log contains $corruptLines malformed or out-of-order record(s)." else stored.errors
+            incomplete = stored.incomplete || recoveryError != null,
+            errors = if (recoveryError != null && !stored.errors.contains(recoveryError))
+                stored.errors + recoveryError else stored.errors
         )
         if (recovered != stored) writeJson(File(sessionDirectory(app, id), "session.json"), recovered.json())
         recovered
