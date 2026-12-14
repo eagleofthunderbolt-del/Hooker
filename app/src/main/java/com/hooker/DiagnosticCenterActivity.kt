@@ -68,7 +68,7 @@ class DiagnosticCenterActivity : Activity() {
         root.addView(button("Live Monitor") { showLive() })
         root.addView(button("Evidence Review") { showEvidence() })
         root.addView(button("Export selected session") { beginExport() })
-        root.addView(button("Clear selected stopped session") {
+        root.addView(button("Clear selected terminal session") {
             runCatching {
                 val selected = selectedSession() ?: error("No session selected.")
                 check(CaptureController(this).clearSession(selected.id)) { "Session could not be cleared." }
