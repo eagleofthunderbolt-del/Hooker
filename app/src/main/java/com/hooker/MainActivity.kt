@@ -83,6 +83,15 @@ class MainActivity : Activity() {
         if (currentDump != null && currentDump !== displayedDump) {
             displayedDump = currentDump
             status.text = "Diagnostic dump captured in memory (${currentDump.length} characters). Copy or save it from this screen."
+            return
+        }
+
+        when (HookerAccessibilityService.latestCaptureStatus) {
+            CaptureStatus.FAILED_ROOT_VALIDATION ->
+                status.text = "Capture stopped: no matching target-app accessibility root became available after 5 qualifying updates. Arm a new capture and retry."
+            CaptureStatus.FAILED_CAPTURE ->
+                status.text = "Capture failed while reading the target accessibility tree. No dump was retained. Arm a new capture to retry."
+            else -> Unit
         }
     }
 
