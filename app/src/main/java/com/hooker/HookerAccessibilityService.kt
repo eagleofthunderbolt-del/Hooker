@@ -1,118 +1,94 @@
 package com.hooker
 
 import android.accessibilityservice.AccessibilityService
+import android.graphics.Rect
 import android.util.Log
 import android.view.accessibility.AccessibilityEvent
+import android.view.accessibility.AccessibilityWindowInfo
 
 /** Diagnostic-only service: no clicks, typing, launching, or submissions. */
 class HookerAccessibilityService : AccessibilityService() {
-    companion object {
-        private const val TAG = "Hooker"
-        private const val MAX_ROOT_ATTEMPTS = 5
-        @Volatile private var activeService: HookerAccessibilityService? = null
-        @Volatile private var targetPackages: Set<String> = emptySet()
-        @Volatile var latestDump: String? = null
-            private set
-        @Volatile internal var latestCaptureStatus: CaptureStatus = CaptureStatus.IDLE
-            private set
-        fun configureTargetPackages(packages: Set<String>) { targetPackages = packages.toSet() }
-        fun armTreeDump(): Boolean = activeService?.armDump() ?: false
-        fun isConnected(): Boolean = activeService != null
+ companion object {
+  private const val TAG="Hooker"; private const val MAX_ROOT_ATTEMPTS=5
+  @Volatile private var activeService:HookerAccessibilityService?=null
+  @Volatile private var targetPackages:Set<String> = emptySet()
+  @Volatile var latestDump:String?=null; private set
+  @Volatile internal var latestCaptureStatus:CaptureStatus=CaptureStatus.IDLE; private set
+  fun configureTargetPackages(packages:Set<String>){targetPackages=packages.toSet()}
+  fun armTreeDump():Boolean=activeService?.armDump()?:false
+  fun isConnected()=activeService!=null
+ }
+ @Volatile private var dumpArmed=false
+ private val retry=RootRetryPolicy(MAX_ROOT_ATTEMPTS)
+ override fun onServiceConnected(){super.onServiceConnected();activeService=this;serviceInfo=serviceInfo.apply{flags=flags or android.accessibilityservice.AccessibilityServiceInfo.FLAG_RETRIEVE_INTERACTIVE_WINDOWS};Log.i(TAG,"Read-only multi-window diagnostics connected")}
+ private fun armDump():Boolean {
+  if(targetPackages.isEmpty())return false
+  latestDump=null;latestCaptureStatus=CaptureStatus.ARMED;retry.reset();dumpArmed=true;return true
+ }
+ override fun onAccessibilityEvent(event:AccessibilityEvent?) {
+  if(!dumpArmed||event==null)return
+  val eventPkg=event.packageName?.toString()?:return
+  val targets=targetPackages
+  if(eventPkg !in targets)return
+  if(event.eventType!=AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED &&
+     event.eventType!=AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED &&
+     event.eventType!=AccessibilityEvent.TYPE_WINDOWS_CHANGED)return
+  captureInteractiveWindows(targets)
+ }
+ private fun captureInteractiveWindows(targets:Set<String>) {
+  val windows=try{windows}catch(error:Exception){recordFailure("window_enumeration_exception");return}
+  if(windows.isNullOrEmpty()){recordFailure("interactive_window_list_empty_or_unavailable");return}
+  val descriptors=mutableListOf<WindowDescriptor>()
+  val owned=windows.toList()
+  try {
+   for(w in owned){
+    val bounds=Rect();w.getBoundsInScreen(bounds)
+    descriptors+=WindowDescriptor(w.id,w.type,"[${bounds.left},${bounds.top},${bounds.right},${bounds.bottom}]",null)
+   }
+   val result=MultiWindowCaptureCoordinator.capture(descriptors,targets,2,
+    root={ descriptor ->
+     val w=owned.firstOrNull{it.id==descriptor.id} ?: return@capture null
+     val node=w.root ?: return@capture null
+     try { node.packageName?.toString() } finally { node.recycle() }
+    },
+    dump={ descriptor ->
+     val w=owned.first{it.id==descriptor.id}
+     val node=w.root ?: error("window_root_unavailable")
+     try { AccessibilityTreeDumper.dump(node.packageName?.toString()?:error("missing_package"),node) }
+     finally { node.recycle() }
+    })
+   latestDump=buildString {
+    appendLine("HOOKER_MULTI_WINDOW_BEGIN")
+    appendLine("coverage=${result.status}")
+    appendLine("discoveredWindows=${result.discoveredWindows}")
+    appendLine("uniqueWindows=${result.uniqueWindows}")
+    appendLine("targetWindows=${result.targetWindows}")
+    appendLine("capturedWindows=${result.capturedWindows}")
+    result.records.forEach { r ->
+     appendLine("WINDOW id=${r.windowId} type=${r.windowType} bounds=${r.bounds} package=${r.packageName} status=${r.status}")
+     r.dump?.let(::append)
     }
-
-    @Volatile private var dumpArmed = false
-    private val rootRetryPolicy = RootRetryPolicy(MAX_ROOT_ATTEMPTS)
-
-    override fun onServiceConnected() {
-        super.onServiceConnected()
-        activeService = this
-        Log.i(TAG, "Diagnostic service connected; read-only mode")
-    }
-
-    private fun armDump(): Boolean {
-        if (targetPackages.isEmpty()) {
-            Log.w(TAG, "No installed ChatGPT/DeepSeek launcher packages detected")
-            return false
-        }
-        latestDump = null
-        latestCaptureStatus = CaptureStatus.ARMED
-        rootRetryPolicy.reset()
-        dumpArmed = true
-        Log.i(TAG, "Tree dump armed. Target packages=$targetPackages. Switch to ChatGPT or DeepSeek.")
-        return true
-    }
-
-    override fun onAccessibilityEvent(event: AccessibilityEvent?) {
-        if (!dumpArmed || event == null) return
-        val packageName = event.packageName?.toString() ?: return
-        val targets = targetPackages
-        if (packageName !in targets) return
-        if (event.eventType != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED &&
-            event.eventType != AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED) return
-        val root = try {
-            rootInActiveWindow
-        } catch (error: Exception) {
-            recordRootFailure("root_access_exception")
-            Log.e(TAG, "Could not obtain active accessibility root", error)
-            return
-        }
-        if (root == null) {
-            recordRootFailure("root_unavailable")
-            return
-        }
-        try {
-            val rootPackage = root.packageName?.toString()
-            if (!CaptureEligibility.isMatchingTarget(packageName, rootPackage, targets)) {
-                recordRootFailure("root_package_mismatch")
-                return
-            }
-            dumpArmed = false
-            latestDump = AccessibilityTreeDumper.dump(packageName, root)
-            latestCaptureStatus = CaptureStatus.CAPTURED
-            Log.i(TAG, "Diagnostic tree captured in memory; chars=${latestDump?.length ?: 0}")
-        } catch (error: Exception) {
-            dumpArmed = false
-            latestDump = null
-            latestCaptureStatus = CaptureStatus.FAILED_CAPTURE
-            Log.e(TAG, "Read-only tree capture failed; no diagnostic output retained", error)
-        } finally {
-            root.recycle()
-        }
-    }
-
-    private fun recordRootFailure(reason: String) {
-        val terminal = rootRetryPolicy.recordFailure()
-        if (terminal) {
-            dumpArmed = false
-            latestCaptureStatus = CaptureStatus.FAILED_ROOT_VALIDATION
-            Log.e(TAG, "Capture stopped after ${rootRetryPolicy.attemptCount} qualifying events; reason=$reason")
-        } else {
-            latestCaptureStatus = CaptureStatus.WAITING_FOR_ROOT
-            Log.w(TAG, "Target root not ready; retaining capture arm. attempt=${rootRetryPolicy.attemptCount}/$MAX_ROOT_ATTEMPTS reason=$reason")
-        }
-    }
-
-    override fun onInterrupt() {
-        if (dumpArmed) {
-            dumpArmed = false
-            rootRetryPolicy.reset()
-            latestDump = null
-            latestCaptureStatus = CaptureLifecycle.interruptionStatus(latestCaptureStatus)
-            Log.w(TAG, "Accessibility service interrupted while capture was armed; capture disarmed")
-        } else {
-            Log.w(TAG, "Accessibility service interrupted; no capture was armed")
-        }
-    }
-
-    override fun onDestroy() {
-        if (activeService === this) {
-            if (dumpArmed) {
-                latestCaptureStatus = CaptureStatus.FAILED_SERVICE_STOPPED
-                Log.w(TAG, "Accessibility service stopped while a diagnostic capture was armed")
-            }
-            activeService = null
-        }
-        dumpArmed = false
-        super.onDestroy()
-    }
+    appendLine("HOOKER_MULTI_WINDOW_END")
+   }
+   dumpArmed=false
+   latestCaptureStatus=if(result.status==CoverageStatus.COMPLETE) CaptureStatus.CAPTURED else CaptureStatus.PARTIAL_COVERAGE
+  } catch(error:Exception) {
+   dumpArmed=false;latestDump=null;latestCaptureStatus=CaptureStatus.FAILED_CAPTURE
+   Log.e(TAG,"Multi-window diagnostic capture failed",error)
+  } finally { owned.forEach { try{it.recycle()}catch(_:Exception){} } }
+ }
+ private fun recordFailure(reason:String) {
+  val terminal=retry.recordFailure()
+  if(terminal){dumpArmed=false;latestCaptureStatus=CaptureStatus.FAILED_ROOT_VALIDATION}
+  else latestCaptureStatus=CaptureStatus.WAITING_FOR_ROOT
+  Log.w(TAG,"Multi-window capture unavailable: $reason attempt=${retry.attemptCount}/$MAX_ROOT_ATTEMPTS")
+ }
+ override fun onInterrupt(){
+  if(dumpArmed){dumpArmed=false;retry.reset();latestDump=null;latestCaptureStatus=CaptureStatus.FAILED_SERVICE_INTERRUPTED}
+  Log.w(TAG,"Accessibility service interrupted")
+ }
+ override fun onDestroy(){
+  if(activeService===this){if(dumpArmed)latestCaptureStatus=CaptureStatus.FAILED_SERVICE_STOPPED;activeService=null}
+  dumpArmed=false;super.onDestroy()
+ }
 }
