@@ -2,6 +2,7 @@ package com.hooker
 
 import android.app.Activity
 import android.content.ClipboardManager
+import android.content.ClipData
 import android.content.Intent
 import android.os.Bundle
 import android.widget.ArrayAdapter
@@ -43,6 +44,24 @@ class MainActivity : Activity() {
             setOnClickListener { startActivity(Intent(android.provider.Settings.ACTION_ACCESSIBILITY_SETTINGS)) }
         }
         val start = Button(this).apply { text = "Start transfer"; setOnClickListener { startWorkflow() } }
+        val openSource = Button(this).apply {
+            text = "Open source AI"
+            setOnClickListener {
+                endpoints.getOrNull(sourceSpinner.selectedItemPosition)?.let { openSelected(it.packageName, it.label) }
+                    ?: run { status.text = "No source AI is available to launch." }
+            }
+        }
+        val openDestination = Button(this).apply {
+            text = "Open destination AI"
+            setOnClickListener {
+                endpoints.getOrNull(destinationSpinner.selectedItemPosition)?.let { openSelected(it.packageName, it.label) }
+                    ?: run { status.text = "No destination AI is available to launch." }
+            }
+        }
+        val copyDiagnostics = Button(this).apply {
+            text = "Copy Diagnostics"
+            setOnClickListener { copyDiagnostics() }
+        }
         val refresh = Button(this).apply { text = "Refresh status"; setOnClickListener { renderStatus() } }
         val exportDiagnostics = Button(this).apply {
             text = "Export diagnostics"
@@ -70,8 +89,8 @@ class MainActivity : Activity() {
             addView(sourceSpinner)
             addView(TextView(this@MainActivity).apply { text = "Destination AI application" })
             addView(destinationSpinner)
-            addView(enable); addView(start); addView(refresh)
-            addView(exportDiagnostics); addView(clearDiagnostics); addView(reset); addView(status)
+            addView(enable); addView(start); addView(openSource); addView(openDestination); addView(refresh)
+            addView(copyDiagnostics); addView(exportDiagnostics); addView(clearDiagnostics); addView(reset); addView(status)
         })
         handleIntent(intent)
         renderStatus()
@@ -104,6 +123,40 @@ class MainActivity : Activity() {
         captureHandled = true
         pendingCaptureAction = null
         captureClipboard(action)
+    }
+
+    private fun copyDiagnostics() {
+        try {
+            val workflow = WorkflowStore(this).load()
+            val report = buildString {
+                appendLine("Hooker diagnostic bundle")
+                appendLine("Crash report:")
+                appendLine(CrashDiagnostics(this@MainActivity).report())
+                appendLine()
+                appendLine("Accessibility diagnostics:")
+                appendLine(AccessibilityDiagnostics(this@MainActivity).export())
+                appendLine()
+                appendLine("Workflow phase: ${workflow?.phase ?: "NONE"}")
+                if (workflow != null) appendLine("Workflow failure: ${workflow.failureReason.ifBlank { "NONE" }}")
+            }
+            val clipboard = getSystemService(CLIPBOARD_SERVICE) as ClipboardManager
+            clipboard.setPrimaryClip(ClipData.newPlainText("Hooker diagnostics", report))
+            Toast.makeText(this, "Diagnostics copied. Review before sharing; diagnostic data can still be sensitive.", Toast.LENGTH_LONG).show()
+        } catch (error: Exception) {
+            Toast.makeText(this, "Could not copy diagnostics (${error.javaClass.simpleName}).", Toast.LENGTH_LONG).show()
+        }
+    }
+
+    private fun openSelected(packageName: String, label: String) {
+        try {
+            val launch = packageManager.getLaunchIntentForPackage(packageName)
+                ?: throw IllegalStateException("No launchable activity found. Check that the app is installed and enabled.")
+            startActivity(launch)
+            status.text = "Opened $label."
+        } catch (error: Exception) {
+            status.text = "Could not open $label (${error.javaClass.simpleName}): ${error.message ?: "unknown error"}"
+            Toast.makeText(this, status.text, Toast.LENGTH_LONG).show()
+        }
     }
 
     private fun exportDiagnostics() {
