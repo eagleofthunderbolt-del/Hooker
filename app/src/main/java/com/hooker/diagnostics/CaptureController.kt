@@ -117,7 +117,7 @@ class CaptureController(context: Context) {
         val current = currentSession() ?: return@synchronized
         if (current.state == SessionState.STOPPED) return@synchronized
         val changed = transform(current)
-        writeJson(File(sessionDirectory(app, current.id), "session.json"), changed.json())
+        if (changed != current) writeJson(File(sessionDirectory(app, current.id), "session.json"), changed.json())
     }
 
     private fun readSession(id: String): CaptureSession? = runCatching {
@@ -168,7 +168,6 @@ class CaptureController(context: Context) {
             errors = if (recoveryError != null && !stored.errors.contains(recoveryError))
                 stored.errors + recoveryError else stored.errors
         )
-        if (recovered != stored) writeJson(File(sessionDirectory(app, id), "session.json"), recovered.json())
         recovered
     }.getOrNull()
 
