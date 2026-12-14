@@ -34,7 +34,7 @@ internal fun assessChatGptPresence(state:EnumerationState,categories:List<Target
  else ChatGptPresence.NOT_OBSERVED_IN_RETURNED_DEFAULT_DISPLAY_SNAPSHOT
 }
 
-internal data class WindowCaptureRecord(val windowId:Int,val windowType:Int,val bounds:String,val packageName:String?,val status:WindowCaptureStatus,val dump:String?=null) {
+internal data class WindowCaptureRecord(val windowId:Int,val windowType:Int,val bounds:String,val packageName:String?,val status:WindowCaptureStatus,val dump:String?=null,val treeSummary:TreeTraversalSummary?=null) {
  val identityCategory:TargetIdentityCategory get()=identityCategory(packageName)
 }
 internal enum class CoverageStatus { WINDOWS_CAPTURED_PANE_UNVERIFIED, PARTIAL, UNAVAILABLE, FAILED }
@@ -52,7 +52,11 @@ internal data class MultiWindowCaptureResult(
  val triggerPackage:String?=null,
  val triggerEventType:Int?=null,
  val triggerWindowId:Int?=null
-)
+) {
+ val completeTreeCount:Int get()=records.count{it.treeSummary?.status==TraversalStatus.COMPLETE}
+ val truncatedTreeCount:Int get()=records.count{it.treeSummary?.status==TraversalStatus.TRUNCATED}
+ val failedTreeCount:Int get()=records.count{it.treeSummary?.status==TraversalStatus.FAILED || (it.status==WindowCaptureStatus.FAILED && it.packageName!=null)}
+}
 
 /** Same acquired root supplies package identity and dump; semantic pane role is never inferred. */
 internal object MultiWindowCaptureOrchestrator {
@@ -62,7 +66,7 @@ internal object MultiWindowCaptureOrchestrator {
   minimumTargetWindowsForCompleteCoverage:Int=2,
   acquireRoot:(WindowDescriptor)->R?,
   packageName:(R)->String?,
-  dump:(String,R)->String,
+  dump:(String,R)->TreeDumpResult,
   recycle:(R)->Unit,
   triggerPackage:String?=null,
   triggerEventType:Int?=null,
@@ -108,7 +112,7 @@ internal object MultiWindowCaptureOrchestrator {
      target++
      try {
       val tree=dump(pkg,root)
-      records+=WindowCaptureRecord(window.id,window.type,window.bounds,pkg,WindowCaptureStatus.CAPTURED,tree)
+      records+=WindowCaptureRecord(window.id,window.type,window.bounds,pkg,WindowCaptureStatus.CAPTURED,tree.text,tree.summary)
       captured++
      } catch (_:Exception) {
       records+=WindowCaptureRecord(window.id,window.type,window.bounds,pkg,WindowCaptureStatus.FAILED)
