@@ -17,6 +17,9 @@ sealed class ResponseAcquisition {
 /**
  * Assembles ordered, non-overlapping segments for one assistant response.
  * Ordinals are assigned from the response's beginning, independent of scroll direction.
+ *
+ * COMPLETE is returned only when boundary metadata is internally consistent:
+ * exactly one first segment and one last segment, with contiguous ordinals.
  */
 object ResponseSegmentAssembler {
     fun assemble(segments: List<ResponseSegment>): ResponseAcquisition {
@@ -32,25 +35,29 @@ object ResponseSegmentAssembler {
         for (segment in segments) {
             if (segment.ordinal < 0) return ResponseAcquisition.Incomplete("INVALID_SEGMENT_ORDINAL")
             val existing = byOrdinal[segment.ordinal]
-            if (existing != null && existing.exactText != segment.exactText) {
+            if (existing != null && existing != segment) {
                 return ResponseAcquisition.Incomplete("CONFLICTING_DUPLICATE_SEGMENT")
             }
             if (existing == null) byOrdinal[segment.ordinal] = segment
         }
 
         val ordered = byOrdinal.toSortedMap()
-        val first = ordered.values.first()
-        val last = ordered.values.last()
-        if (!first.beginsResponse) return ResponseAcquisition.Incomplete("MISSING_RESPONSE_START")
-        if (!last.endsResponse) return ResponseAcquisition.Incomplete("MISSING_RESPONSE_END")
-
         val ordinals = ordered.keys.toList()
         if (ordinals.first() != 0 || ordinals.last() != ordinals.size - 1) {
             return ResponseAcquisition.Incomplete("MISSING_SEGMENT")
         }
-        return ResponseAcquisition.Complete(
-            responseId = responseIds.single(),
-            exactText = ordered.values.joinToString(separator = "") { it.exactText }
-        )
+
+        val first = ordered.getValue(0)
+        val last = ordered.getValue(ordinals.last())
+        if (!first.beginsResponse || ordered.values.drop(1).any { it.beginsResponse }) {
+            return ResponseAcquisition.Incomplete("INVALID_RESPONSE_START_BOUNDARY")
+        }
+        if (!last.endsResponse || ordered.values.dropLast(1).any { it.endsResponse }) {
+            return ResponseAcquisition.Incomplete("INVALID_RESPONSE_END_BOUNDARY")
+        }
+
+        val exactText = ordered.values.joinToString(separator = "") { it.exactText }
+        if (exactText.isEmpty()) return ResponseAcquisition.Incomplete("EMPTY_RESPONSE")
+        return ResponseAcquisition.Complete(responseIds.single(), exactText)
     }
 }
