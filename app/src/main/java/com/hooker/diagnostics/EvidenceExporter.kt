@@ -38,6 +38,10 @@ class EvidenceExporter(private val context: Context) {
             .toString(2).toByteArray(Charsets.UTF_8)
         payload["submission-evidence.json"] = JSONObject().put("observations", submissionEvidence)
             .toString(2).toByteArray(Charsets.UTF_8)
+        val requiredFiles = listOf("session.json", "device.json", "windows.json", "events.jsonl", "evidence-analysis.json", "reliability-report.json")
+        val missingFiles = requiredFiles.filterNot(payload::containsKey)
+        val journalErrors = payload["events.jsonl"]?.toString(Charsets.UTF_8)?.let { EventJournalOrderVerifier.verify(it) }
+            ?: listOf("Event journal is missing.")
         val collectionErrors = JSONArray()
         session.errors.forEach { message ->
             collectionErrors.put(EvidenceObservation(classification = ObservationClass.ERROR,
@@ -76,10 +80,6 @@ class EvidenceExporter(private val context: Context) {
         payload["collection-errors.json"] = JSONObject().put("observations", collectionErrors)
             .toString(2).toByteArray(Charsets.UTF_8)
 
-        val requiredFiles = listOf("session.json", "device.json", "windows.json", "events.jsonl", "evidence-analysis.json", "reliability-report.json")
-        val missingFiles = requiredFiles.filterNot(payload::containsKey)
-        val journalErrors = payload["events.jsonl"]?.toString(Charsets.UTF_8)?.let { EventJournalOrderVerifier.verify(it) }
-            ?: listOf("Event journal is missing.")
         val hasSnapshotTruncation = payload.filterKeys { it.startsWith("accessibility-snapshots/") }
             .values.any { bytes ->
                 runCatching { JSONObject(bytes.toString(Charsets.UTF_8)).optBoolean("captureIncomplete") }.getOrDefault(true)
