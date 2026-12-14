@@ -117,3 +117,53 @@ These are separate from action outcomes. A verified recognition result never mea
 - Overlay does not intercept unrelated app touches or create an accessibility event feedback loop.
 - Adaptation is atomic, evidence-backed and reversible; uncertainty never causes silent profile mutation.
 - SEND is never functionally tested by clicking; recognition and dispatch verification remain separate.
+
+
+## Owner-approved ChatGPT composer identity detail
+
+ChatGPT Android and ChatGPT Web are distinct integration identities and MUST have separate recognition profiles, even though both may expose the placeholder `Ask ChatGPT`.
+- Add the exact normalized label `Ask ChatGPT` to the allowlist as supporting COMPOSER evidence for ChatGPT Android and ChatGPT Web.
+- Placeholder evidence is optional and non-authoritative: it commonly disappears as soon as text is entered.
+- A composer match must still satisfy editability/focusability, expected structural ancestry/neighbor context, package-or-web-origin identity, and current geometry. A matching string elsewhere in the page is not a composer.
+- When the composer contains user text and no placeholder is exposed, structural and functional evidence must continue to recognize it.
+- The web integration identity is origin + browser/tab context, not the browser package alone. Never merge its profile with the native ChatGPT package profile.
+
+## Adaptive conversation scrolling and complete response acquisition
+
+Scrolling is a separate controller from Smart Anchor. Both consume fresh results from Adaptive Recognition Engine, but Smart Anchor tracks COMPOSER geometry while scrolling navigates the conversation and validates response acquisition.
+
+### Teach-time roles and metadata
+Teach and persist, per integration profile:
+- `RESPONSE_CONTAINER`: the latest assistant response element and its stable structural context.
+- `SCROLLABLE_CONVERSATION`: scrollable ancestor/container, supported scroll actions, and observed direction toward the latest boundary.
+- `LATEST_MESSAGE_BOUNDARY`: structural marker/relationship identifying the newest assistant message, not merely the last visible text.
+- `GENERATION_STATUS`: allowlisted generating/stop/completion indicators and their context.
+- Scroll direction is learned per app/profile; runtime must not assume that forward or backward means newer content.
+
+### Runtime acquisition protocol
+1. Confirm conversation identity and acquire a fresh hierarchy snapshot.
+2. Determine whether the latest assistant response is visible and whether its boundary is verified.
+3. If not visible, navigate the recognized conversation container toward the latest boundary using its current supported accessibility scroll action.
+4. Use a freshly validated gesture only if accessibility scrolling is unavailable; never replay stored coordinates. Revalidate the container and viewport after each scroll.
+5. Verify generation completion using contextual status evidence; spinner disappearance alone is insufficient. If completion cannot be established, wait within a bounded policy or return UNKNOWN.
+6. Extract response text in ordered, bounded segments, including off-viewport content through accessibility traversal/scrolling where available. Do not assume off-screen text is accessible.
+7. Track response identity, segment order/boundaries, viewport overlap and content fingerprints. Detect gaps, conflicting duplicates, truncation, changed response identity, and missing start/end boundaries.
+8. Assemble only contiguous, non-conflicting segments for the same response. Preserve exact Unicode text, whitespace and newlines; do not normalize content.
+9. Persist the complete response to Response Memory before any transfer attempt.
+10. If full content, latest-response identity, generation completion, or either response boundary is uncertain, do not forward.
+
+No application auto-scroll behavior is required. App-specific scrolling differences live in per-integration profiles and the adaptive controller, not the central exchange engine. Response acquisition and scrolling must never infer completion from visibility alone.
+
+### Explicit result states
+- Scroll navigation: `AT_LATEST`, `SCROLL_REQUIRED(direction)`, `WAIT_GENERATION`, `UNKNOWN(reason)`.
+- Acquisition: `COMPLETE(responseId, exactText, evidence)` or `INCOMPLETE(reason)`.
+- Only `COMPLETE` can be persisted as a forwardable response. A viewport capture or partial segment is never a complete response.
+
+### Additional acceptance criteria
+- Auto-scroll-disabled conversations still reach and verify the latest assistant response.
+- Both scroll directions are tested; direction is learned/validated per app.
+- Nested scroll containers and multiple scrollable ancestors do not cause blind scrolling of the wrong pane.
+- No latest-response boundary, ambiguous conversation, incomplete generation, repeated viewport with no progress, missing segment, duplicate conflict, truncation or missing response boundary may be forwarded.
+- Exact text including Unicode, whitespace and multiline content is preserved.
+- Response Memory persistence precedes destination interaction; failed destination transfer does not erase a completed source response.
+- ChatGPT Android and ChatGPT Web profiles remain isolated; `Ask ChatGPT` is supporting evidence only and is not required after composer text entry.

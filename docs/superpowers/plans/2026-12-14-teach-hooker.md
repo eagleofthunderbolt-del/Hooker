@@ -104,3 +104,32 @@
 - [ ] Implement cautious atomic profile adaptation and explicit Teach Mode re-teaching for material identity changes.
 - [ ] Run unit tests and debug build; device-test keyboard, scroll, rotation, permission denial/revocation and app-version change before claiming Smart Anchor works.
 - [ ] Review for overlay feedback loops, focus theft, stale node use, blind coordinate actions, and accidental DeepSeek removal.
+
+
+### Task 7: ChatGPT composer variants and integration identity
+
+- [ ] Model integration identity separately from package name: native Android package versus web origin + browser/tab context.
+- [ ] Add `Ask ChatGPT` as an allowlisted supporting COMPOSER label for ChatGPT Android and ChatGPT Web.
+- [ ] Keep independent profiles; never merge Android and Web selectors.
+- [ ] Test placeholder-present, placeholder-absent-after-text-entry, matching text in a non-composer node, and wrong-origin/package cases.
+- [ ] Require editable/focusable semantics plus structural and current-geometry evidence even when the placeholder is present.
+
+### Task 8: Adaptive conversation scrolling and response acquisition
+
+**Files:** Create `AdaptiveScrollController.kt`, `ResponseSegmentAssembler.kt`, and focused unit tests; extend per-integration profile schema and AccessibilityService integration.
+
+**Interfaces:**
+- Scroll navigation: `AT_LATEST`, `SCROLL_REQUIRED(direction)`, `WAIT_GENERATION`, `UNKNOWN(reason)`.
+- Acquisition: `COMPLETE(responseId, exactText, evidence)` or `INCOMPLETE(reason)`.
+- Teach scrollable conversation container, direction toward latest boundary, response boundaries, and generation status per app profile.
+- Reuse Adaptive Recognition Engine for fresh container/response/status validation. This controller owns navigation/acquisition; Smart Anchor remains composer-only.
+- Prefer current accessibility scroll actions; use a freshly validated gesture only as fallback.
+- Assemble ordered contiguous response segments; preserve exact text and reject gaps, conflicting duplicates, truncation, identity changes, and missing boundaries.
+- Persist only COMPLETE response data before transfer.
+
+- [ ] Add tests for both scroll directions, auto-scroll disabled, nested container ambiguity, no-progress loops, generation incomplete, and latest boundary missing.
+- [ ] Add segment assembly tests for Unicode/multiline preservation, overlap/duplicates, conflicting duplicates, gaps, missing start/end, response ID changes, and truncation.
+- [ ] Implement bounded adaptive scrolling and revalidate after every scroll.
+- [ ] Implement generation completion validation and exact segment acquisition.
+- [ ] Implement Response Memory persistence before transfer and preserve completed source response after downstream failure.
+- [ ] Run full unit suite and debug build; mark real-device checks unverified until actually exercised on device.
