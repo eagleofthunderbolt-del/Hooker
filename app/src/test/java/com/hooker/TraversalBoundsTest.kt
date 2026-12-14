@@ -6,51 +6,74 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class TraversalBoundsTest {
-    private data class FakeNode(val children: List<FakeNode> = emptyList())
-
-    private fun walk(node: FakeNode, depth: Int, state: TraversalState) {
-        if (!state.enter(depth)) return
-        for (child in node.children) {
-            if (!state.canVisitAnotherChild()) break
-            walk(child, depth + 1, state)
-        }
+    private data class FakeNode(
+        val children: List<FakeNode> = emptyList(),
+        override val className: String? = "FakeNode",
+        override val viewId: String? = null,
+        override val contentDescription: String? = null,
+        override val editable: Boolean = false,
+        override val clickable: Boolean = true,
+        override val scrollable: Boolean = false,
+        override val visible: Boolean = true,
+        override val enabled: Boolean = true,
+        override val bounds: String = "[0,0,1,1]"
+    ) : DiagnosticNode {
+        override val childCount: Int get() = children.size
+        override fun childAt(index: Int): DiagnosticNode? = children.getOrNull(index)
+        override fun recycle() = Unit
     }
 
     private fun chain(depth: Int): FakeNode {
         var node = FakeNode()
-        repeat(depth) { node = FakeNode(listOf(node)) }
+        repeat(depth) { node = FakeNode(children = listOf(node)) }
         return node
     }
 
-    @Test fun actualRecursiveWalkVisitsDepth80WithoutTruncation() {
-        val state = TraversalState()
-        walk(chain(80), 0, state)
-        assertEquals(81, state.visited)
-        assertFalse(state.truncated)
-        assertEquals(null, state.truncationReason)
+    private fun metadata(dump: String, key: String): String =
+        dump.lineSequence().first { it.startsWith("$key=") }.substringAfter("=")
+
+    @Test fun productionSerializerAcceptsDepth80() {
+        val dump = AccessibilityTreeDumper.dumpNodes("synthetic", chain(80))
+        assertEquals("81", metadata(dump, "visitedNodes"))
+        assertEquals("81", metadata(dump, "emittedNodes"))
+        assertEquals("false", metadata(dump, "truncated"))
+        assertEquals("NONE", metadata(dump, "truncationReason"))
+        assertTrue(dump.contains("node depth=80"))
     }
 
-    @Test fun actualRecursiveWalkReportsReachableDepth81() {
-        val state = TraversalState()
-        walk(chain(81), 0, state)
-        assertEquals(81, state.visited)
-        assertTrue(state.truncated)
-        assertEquals("MAX_DEPTH", state.truncationReason)
+    @Test fun productionSerializerReportsReachableDepth81() {
+        val dump = AccessibilityTreeDumper.dumpNodes("synthetic", chain(81))
+        assertEquals("81", metadata(dump, "visitedNodes"))
+        assertEquals("81", metadata(dump, "emittedNodes"))
+        assertEquals("true", metadata(dump, "truncated"))
+        assertEquals("MAX_DEPTH", metadata(dump, "truncationReason"))
+        assertFalse(dump.contains("node depth=81"))
     }
 
-    @Test fun exactNodeLimitWithNoUnvisitedChildIsNotTruncated() {
-        val state = TraversalState()
-        walk(FakeNode(List(TraversalBounds.MAX_NODES - 1) { FakeNode() }), 0, state)
-        assertEquals(TraversalBounds.MAX_NODES, state.visited)
-        assertFalse(state.truncated)
-        assertEquals(null, state.truncationReason)
+    @Test fun productionSerializerDoesNotTruncateAtExactly3000WithoutAnotherChild() {
+        val root = FakeNode(children = List(TraversalBounds.MAX_NODES - 1) { FakeNode() })
+        val dump = AccessibilityTreeDumper.dumpNodes("synthetic", root)
+        assertEquals("3000", metadata(dump, "visitedNodes"))
+        assertEquals("3000", metadata(dump, "emittedNodes"))
+        assertEquals("false", metadata(dump, "truncated"))
+        assertEquals("NONE", metadata(dump, "truncationReason"))
     }
 
-    @Test fun nodeBeyondExactLimitReportsMaxNodes() {
-        val state = TraversalState()
-        walk(FakeNode(List(TraversalBounds.MAX_NODES) { FakeNode() }), 0, state)
-        assertEquals(TraversalBounds.MAX_NODES, state.visited)
-        assertTrue(state.truncated)
-        assertEquals("MAX_NODES", state.truncationReason)
+    @Test fun productionSerializerReportsReachable3001stNode() {
+        val root = FakeNode(children = List(TraversalBounds.MAX_NODES) { FakeNode() })
+        val dump = AccessibilityTreeDumper.dumpNodes("synthetic", root)
+        assertEquals("3000", metadata(dump, "visitedNodes"))
+        assertEquals("3000", metadata(dump, "emittedNodes"))
+        assertEquals("true", metadata(dump, "truncated"))
+        assertEquals("MAX_NODES", metadata(dump, "truncationReason"))
+    }
+
+    @Test fun serializedDescriptionIsRedactedWithoutLengthSideChannel() {
+        val dump = AccessibilityTreeDumper.dumpNodes(
+            "synthetic", FakeNode(contentDescription = "private conversation detail")
+        )
+        assertTrue(dump.contains("contentDescription=[REDACTED]"))
+        assertFalse(dump.contains("private conversation detail"))
+        assertFalse(dump.contains("contentDescriptionLength"))
     }
 }

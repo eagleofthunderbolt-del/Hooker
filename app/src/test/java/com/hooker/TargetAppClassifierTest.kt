@@ -6,6 +6,11 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class TargetAppClassifierTest {
+    private val agogo = TargetAppClassifier.Candidate(
+        "agogo.browser", "Agogo Browser", TargetAppClassifier.Role.AGOGO_BROWSER)
+    private val chatGpt = TargetAppClassifier.Candidate(
+        "com.openai.chatgpt", "ChatGPT", TargetAppClassifier.Role.CHATGPT_ANDROID)
+
     @Test fun recognizesExactDeviceDerivedEndpointIdentities() {
         assertEquals(TargetAppClassifier.Role.AGOGO_BROWSER,
             TargetAppClassifier.classify("agogo.browser", "Agogo Browser"))
@@ -28,27 +33,20 @@ class TargetAppClassifierTest {
     }
 
     @Test fun uniqueEndpointsRequiresExactlyOneCandidatePerRole() {
-        val agogo = TargetAppClassifier.Candidate(
-            "agogo.browser", "Agogo Browser", TargetAppClassifier.Role.AGOGO_BROWSER)
-        val chatGpt = TargetAppClassifier.Candidate(
-            "com.openai.chatgpt", "ChatGPT", TargetAppClassifier.Role.CHATGPT_ANDROID)
         val selected = TargetAppClassifier.uniqueEndpoints(listOf(agogo, chatGpt))
         assertEquals(agogo, selected?.get(TargetAppClassifier.Role.AGOGO_BROWSER))
         assertEquals(chatGpt, selected?.get(TargetAppClassifier.Role.CHATGPT_ANDROID))
     }
 
-    @Test fun duplicateCandidatesForEitherRoleDisableDiscovery() {
-        val agogo = TargetAppClassifier.Candidate(
-            "agogo.browser", "Agogo Browser", TargetAppClassifier.Role.AGOGO_BROWSER)
-        val duplicateAgogo = agogo.copy(label = "Agogo")
-        val chatGpt = TargetAppClassifier.Candidate(
-            "com.openai.chatgpt", "ChatGPT", TargetAppClassifier.Role.CHATGPT_ANDROID)
-        assertNull(TargetAppClassifier.uniqueEndpoints(listOf(agogo, duplicateAgogo, chatGpt)))
+    @Test fun duplicateAgogoCandidatesDisableDiscovery() {
+        assertNull(TargetAppClassifier.uniqueEndpoints(listOf(agogo, agogo.copy(label = "Agogo"), chatGpt)))
+    }
+
+    @Test fun duplicateChatGptCandidatesDisableDiscovery() {
+        assertNull(TargetAppClassifier.uniqueEndpoints(listOf(agogo, chatGpt, chatGpt.copy(label = "ChatGPT Android"))))
     }
 
     @Test fun missingRoleDisablesDiscovery() {
-        val agogo = TargetAppClassifier.Candidate(
-            "agogo.browser", "Agogo Browser", TargetAppClassifier.Role.AGOGO_BROWSER)
         assertNull(TargetAppClassifier.uniqueEndpoints(listOf(agogo)))
         assertTrue(TargetAppClassifier.uniqueEndpoints(emptyList()) == null)
     }
