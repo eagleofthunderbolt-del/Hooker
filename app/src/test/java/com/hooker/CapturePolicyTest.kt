@@ -32,7 +32,7 @@ class CaptureLifecycleTest {
         assertEquals(CaptureStatus.FAILED_SERVICE_INTERRUPTED, CaptureLifecycle.interruptionStatus(CaptureStatus.WAITING_FOR_ROOT))
     }
     @Test fun interruptionDoesNotOverwriteCompletedOrAlreadyFailedStatus() {
-        assertEquals(CaptureStatus.CAPTURED, CaptureLifecycle.interruptionStatus(CaptureStatus.CAPTURED))
+        assertEquals(CaptureStatus.CAPTURED_PANE_UNVERIFIED, CaptureLifecycle.interruptionStatus(CaptureStatus.CAPTURED_PANE_UNVERIFIED))
         assertEquals(CaptureStatus.FAILED_ROOT_VALIDATION, CaptureLifecycle.interruptionStatus(CaptureStatus.FAILED_ROOT_VALIDATION))
     }
 }
