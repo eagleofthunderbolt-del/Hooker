@@ -5,9 +5,6 @@ import android.view.accessibility.AccessibilityNodeInfo
 
 /** Read-only structural diagnostics. Raw node.text is never accessed. */
 object AccessibilityTreeDumper {
-    private const val MAX_NODES = 3000
-    private const val MAX_DEPTH = 80
-
     private val safeLabels = setOf(
         "send", "send message", "send prompt", "send message to chatgpt",
         "send message to deepseek", "submit", "submit prompt", "stop", "stop generating",
@@ -52,8 +49,8 @@ object AccessibilityTreeDumper {
             appendLine("emittedNodes=${state.emitted}")
             appendLine("truncated=${state.truncated}")
             appendLine("truncationReason=${state.truncationReason ?: "NONE"}")
-            appendLine("maxDepth=$MAX_DEPTH")
-            appendLine("maxNodes=$MAX_NODES")
+            appendLine("maxDepth=${TraversalBounds.MAX_DEPTH}")
+            appendLine("maxNodes=${TraversalBounds.MAX_NODES}")
             appendLine("FILTER: editable, clickable, scrollable, resource-ID, or described nodes; required ancestors retained")
             if (treeText.isNotEmpty()) append(treeText)
             appendLine()
