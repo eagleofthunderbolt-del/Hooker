@@ -12,7 +12,6 @@ import java.io.FileOutputStream
 class DiagnosticAccessibilityService : AccessibilityService() {
     companion object {
         @Volatile private var active: DiagnosticAccessibilityService? = null
-        private val captureLock = Any()
         fun isConnected() = active != null
     }
 
@@ -54,12 +53,9 @@ class DiagnosticAccessibilityService : AccessibilityService() {
                 } else controller.noteError("Accessibility event had no retrievable active-window root.")
                 val windows = WindowCollector.collect(this)
                 writeAtomic(File(dir, "windows.json"), windows.toString(2))
-                val observations = JSONArray()
-                val response = ResponseEvidenceAnalyzer.analyze(event.eventType, event.packageName?.toString(), root != null)
-                val submission = SubmissionEvidenceAnalyzer.analyze()
-                for (i in 0 until response.length()) observations.put(response.get(i))
-                for (i in 0 until submission.length()) observations.put(submission.get(i))
-                writeAtomic(File(dir, "evidence-analysis.json"), JSONObject().put("observations", observations).toString(2))
+                appendObservations(File(dir, "evidence-analysis.json"),
+                    ResponseEvidenceAnalyzer.analyze(event.eventType, event.packageName?.toString(), root != null),
+                    SubmissionEvidenceAnalyzer.analyze())
                 val reliability = ReliabilityAnalyzer.analyze(controller.currentSession() ?: session, inaccessible, truncated)
                 writeAtomic(File(dir, "reliability-report.json"), reliability.toString(2))
                 EventRecorder(this).record(event, captureId, snapshotPath, windows)
@@ -68,6 +64,17 @@ class DiagnosticAccessibilityService : AccessibilityService() {
                 Log.e("HookerDiagnosticCenter", "Passive capture failed", error)
             } finally { runCatching { root?.recycle() } }
         }
+    }
+
+    private fun appendObservations(file: File, response: JSONArray, submission: JSONArray) {
+        val observations = JSONArray()
+        if (file.exists()) runCatching {
+            val previous = JSONObject(file.readText()).optJSONArray("observations")
+            if (previous != null) for (i in 0 until previous.length()) observations.put(previous.get(i))
+        }.onFailure { CaptureController(this).noteError("Prior evidence analysis could not be read: ${it.javaClass.simpleName}") }
+        for (i in 0 until response.length()) observations.put(response.get(i))
+        for (i in 0 until submission.length()) observations.put(submission.get(i))
+        writeAtomic(file, JSONObject().put("observations", observations).toString(2))
     }
 
     private fun writeAtomic(file: File, text: String) {
