@@ -14,7 +14,7 @@ class CaptureController(context: Context) {
 
     fun start(unredactedAuthorized: Boolean): CaptureSession = synchronized(DiagnosticStorage.LOCK) {
         val existing = currentSession()
-        require(existing == null || existing.state == SessionState.STOPPED) { "A capture session is already active." }
+        require(existing == null || existing.state == SessionState.STOPPED || existing.state == SessionState.LIMIT_REACHED) { "A capture session is already active." }
         val session = CaptureSession(UUID.randomUUID().toString(), System.currentTimeMillis(),
             SystemClock.elapsedRealtime(), SessionState.RECORDING, unredactedAuthorized,
             0, 0, false, emptyList(), emptyList(),
@@ -67,19 +67,21 @@ class CaptureController(context: Context) {
         val dir = sessionDirectory(app, session.id)
         val events = File(dir, "events.jsonl")
         if (events.length() >= MAX_EVENT_BYTES) {
-            noteDroppedEvent("events.jsonl reached its 8 MiB retention limit", captureId, eventTimeUptimeMs)
+            noteDroppedEvent("events.jsonl reached its 8 MiB retention limit", captureId, eventTimeUptimeMs, terminal = true)
             return@synchronized false
         }
         true
     }
 
-    fun noteDroppedEvent(reason: String, captureId: String, eventTimeUptimeMs: Long) = update {
+    fun noteDroppedEvent(reason: String, captureId: String, eventTimeUptimeMs: Long, terminal: Boolean = false) = update {
         val detail = JSONObject().put("attemptedSequence", it.nextSequence)
             .put("captureId", captureId).put("eventTimeUptimeMs", eventTimeUptimeMs)
             .put("capturedAtEpochMs", System.currentTimeMillis()).put("reason", reason)
             .put("classification", "OBSERVED").toString()
         val all = it.droppedEventDetails + detail
-        it.copy(droppedEvents = it.droppedEvents + 1, incomplete = true,
+        it.copy(state = if (terminal) SessionState.LIMIT_REACHED else it.state,
+            stateHistory = if (terminal) it.stateHistory + "${System.currentTimeMillis()}|${SystemClock.elapsedRealtime()}|LIMIT_REACHED" else it.stateHistory,
+            droppedEvents = it.droppedEvents + 1, incomplete = true,
             truncationReasons = (it.truncationReasons + reason).distinct(),
             droppedEventDetails = all.takeLast(MAX_DROPPED_DETAILS),
             droppedDetailsOmitted = it.droppedDetailsOmitted + (all.size - MAX_DROPPED_DETAILS).coerceAtLeast(0))
@@ -105,6 +107,7 @@ class CaptureController(context: Context) {
             SessionState.PAUSED -> SessionLifecycle.pause(current.state)
             SessionState.RECORDING -> SessionLifecycle.resume(current.state)
             SessionState.STOPPED -> SessionLifecycle.stop(current.state)
+            SessionState.LIMIT_REACHED -> error("Retention-limited sessions cannot resume or change state.")
         }
         val changed = current.copy(state = next,
             stateHistory = current.stateHistory + "${System.currentTimeMillis()}|${SystemClock.elapsedRealtime()}|$next")
@@ -114,7 +117,7 @@ class CaptureController(context: Context) {
 
     private fun update(transform: (CaptureSession) -> CaptureSession) = synchronized(DiagnosticStorage.LOCK) {
         val current = currentSession() ?: return@synchronized
-        if (current.state == SessionState.STOPPED) return@synchronized
+        if (current.state == SessionState.STOPPED || current.state == SessionState.LIMIT_REACHED) return@synchronized
         val changed = transform(current)
         if (changed != current) writeJson(File(sessionDirectory(app, current.id), "session.json"), changed.json())
     }
