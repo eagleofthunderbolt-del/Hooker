@@ -22,26 +22,24 @@ class MainActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         status = TextView(this).apply {
-            text = "Read-only diagnostic mode. Raw chat text is not accessed or stored."
+            text = "Discovery-only mode. No messages are read, typed, or sent."
         }
         packages = TextView(this)
 
         val settings = Button(this).apply {
             text = "Open accessibility settings"
-            setOnClickListener {
-                startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
-            }
+            setOnClickListener { startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) }
         }
         val dump = Button(this).apply {
-            text = "Arm Dump Tree"
+            text = "Arm endpoint tree capture"
             setOnClickListener {
                 refreshTargets()
                 HookerAccessibilityService.configureTargetPackages(detectedTargets)
                 if (HookerAccessibilityService.armTreeDump()) {
                     displayedDump = null
-                    status.text = "Dump armed. Switch to ChatGPT or DeepSeek. The next accessibility update from a detected app will be captured once."
+                    status.text = "Capture armed. Open Agogo browser or ChatGPT Android. The next accessibility update from a detected endpoint is captured once."
                 } else {
-                    status.text = "No detected target app or Accessibility Service disconnected. Refresh and enable Hooker in Accessibility settings."
+                    status.text = "Both endpoints must be detected and Hooker's Accessibility Service must be connected. Refresh and check Accessibility settings."
                 }
             }
         }
@@ -54,7 +52,7 @@ class MainActivity : Activity() {
             setOnClickListener { saveDump() }
         }
         val refresh = Button(this).apply {
-            text = "Refresh installed-app check"
+            text = "Refresh endpoint discovery"
             setOnClickListener { refreshTargets() }
         }
 
@@ -62,8 +60,8 @@ class MainActivity : Activity() {
             orientation = LinearLayout.VERTICAL
             setPadding(32, 48, 32, 32)
             addView(TextView(this@MainActivity).apply {
-                text = "Hooker diagnostics"
-                textSize = 24f
+                text = "Hooker — Agogo ↔ ChatGPT discovery"
+                textSize = 22f
             })
             addView(packages)
             addView(settings)
@@ -82,61 +80,63 @@ class MainActivity : Activity() {
         val currentDump = HookerAccessibilityService.latestDump
         if (currentDump != null && currentDump !== displayedDump) {
             displayedDump = currentDump
-            status.text = "Diagnostic dump captured in memory (${currentDump.length} characters). Copy or save it from this screen."
+            status.text = "Endpoint structure captured (${currentDump.length} characters). Copy or save it for selector review."
         }
     }
 
     private fun copyDump() {
         val dump = HookerAccessibilityService.latestDump
         if (dump.isNullOrEmpty()) {
-            status.text = "No dump available. Arm a capture and switch to ChatGPT or DeepSeek first."
+            status.text = "No dump available. Arm a capture and switch to Agogo browser or ChatGPT Android first."
             return
         }
         val clipboard = getSystemService(CLIPBOARD_SERVICE) as ClipboardManager
-        clipboard.setPrimaryClip(ClipData.newPlainText("HookerDump", dump))
-        status.text = "Diagnostic dump copied to clipboard (${dump.length} characters)."
+        clipboard.setPrimaryClip(ClipData.newPlainText("HookerEndpointTree", dump))
+        status.text = "Endpoint tree copied (${dump.length} characters)."
         displayedDump = dump
     }
 
     private fun saveDump() {
         val dump = HookerAccessibilityService.latestDump
         if (dump.isNullOrEmpty()) {
-            status.text = "No dump available. Arm a capture and switch to ChatGPT or DeepSeek first."
+            status.text = "No dump available. Arm a capture and switch to Agogo browser or ChatGPT Android first."
             return
         }
         try {
             val directory = getExternalFilesDir(null) ?: filesDir
-            val output = File(directory, "dump.txt")
+            val output = File(directory, "endpoint-tree.txt")
             output.writeText(dump, Charsets.UTF_8)
-            status.text = "Diagnostic dump saved to: ${output.absolutePath}"
+            status.text = "Endpoint tree saved to: ${output.absolutePath}"
             Toast.makeText(this, "Saved: ${output.absolutePath}", Toast.LENGTH_LONG).show()
             displayedDump = dump
         } catch (error: Exception) {
-            status.text = "Could not save diagnostic dump: ${error.message ?: "unknown error"}"
+            status.text = "Could not save endpoint tree: ${error.message ?: "unknown error"}"
         }
     }
 
     private fun refreshTargets() {
         val launcherIntent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
         @Suppress("DEPRECATION")
-        val launchables: List<ResolveInfo> =
-            packageManager.queryIntentActivities(launcherIntent, 0)
-
-        val found = linkedMapOf<String, String>()
+        val launchables: List<ResolveInfo> = packageManager.queryIntentActivities(launcherIntent, 0)
+        val found = linkedMapOf<String, Pair<String, TargetAppClassifier.Role>>()
         for (info in launchables) {
             val activityInfo = info.activityInfo ?: continue
             val label = info.loadLabel(packageManager)?.toString() ?: continue
-            if (label.contains("ChatGPT", ignoreCase = true) ||
-                label.contains("DeepSeek", ignoreCase = true)) {
-                found[activityInfo.packageName] = label
-            }
+            val role = TargetAppClassifier.classify(label) ?: continue
+            found[activityInfo.packageName] = label to role
         }
-        detectedTargets = found.keys
-        packages.text = if (found.isEmpty()) {
-            "No launchable apps named ChatGPT or DeepSeek were detected."
-        } else {
-            "Detected target applications:\n" +
-                found.entries.joinToString("\n") { (pkg, label) -> "$label ($pkg)" }
+        val rolesFound = found.values.map { it.second }.toSet()
+        detectedTargets = if (rolesFound.size == 2) found.keys else emptySet()
+        packages.text = buildString {
+            appendLine("Requested endpoints:")
+            appendLine("Agogo browser: " + if (TargetAppClassifier.Role.AGOGO_BROWSER in rolesFound) "detected" else "NOT DETECTED")
+            appendLine("ChatGPT Android: " + if (TargetAppClassifier.Role.CHATGPT_ANDROID in rolesFound) "detected" else "NOT DETECTED")
+            if (found.isNotEmpty()) {
+                appendLine("Detected launcher entries:")
+                found.forEach { (pkg, entry) -> appendLine("${entry.first} — ${entry.second} ($pkg)") }
+            }
+            if (rolesFound.size != 2) append("Capture remains disabled until both endpoint labels are detected.")
+            else append("Both endpoint packages discovered. Package IDs are device-derived, not assumed.")
         }
         HookerAccessibilityService.configureTargetPackages(detectedTargets)
     }
