@@ -20,7 +20,7 @@ object AccessibilityTreeDumper {
     fun dump(packageName: String, root: AccessibilityNodeInfo?): String =
         dumpResult(packageName, root).text
 
-    fun dumpResult(packageName: String, root: AccessibilityNodeInfo?): TreeDumpResult {
+    internal fun dumpResult(packageName: String, root: AccessibilityNodeInfo?): TreeDumpResult {
         if (root == null) {
             val summary = TreeTraversalSummary(TraversalStatus.FAILED, 0, 0, emptySet(), "RootUnavailable")
             return TreeDumpResult(
