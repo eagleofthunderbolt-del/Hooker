@@ -143,7 +143,7 @@ class CaptureController(context: Context) {
                     }
                     while (position >= 0) {
                         raf.seek(position)
-                        if (raf.readByte().toInt().toChar() == '\\n') break
+                        if (raf.readByte().toInt().toChar() == 10.toChar()) break
                         position--
                     }
                     val start = position + 1
