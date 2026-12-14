@@ -117,7 +117,7 @@ internal object MultiWindowCaptureOrchestrator {
       records+=WindowCaptureRecord(window.id,window.type,window.bounds,pkg,WindowCaptureStatus.CAPTURED,tree.text,tree.summary)
       captured++
      } catch (_:Exception) {
-      records+=WindowCaptureRecord(window.id,window.type,window.bounds,pkg,WindowCaptureStatus.FAILED)
+      records+=WindowCaptureRecord(window.id,window.type,window.bounds,pkg,WindowCaptureStatus.FAILED,treeSummary=TreeTraversalSummary(TraversalStatus.FAILED,0,0,emptySet(),"DumpException"))
      }
     }
    } finally {
