@@ -93,7 +93,7 @@ class CaptureController(context: Context) {
 
     fun clearSession(sessionId: String) = synchronized(DiagnosticStorage.LOCK) {
         val session = readSession(sessionId) ?: return@synchronized false
-        require(SessionAccessPolicy.canClear(session.state)) { "Only stopped sessions can be cleared." }
+        require(SessionAccessPolicy.canClear(session.state)) { "Only terminal sessions can be cleared." }
         val dir = sessionDirectory(app, sessionId)
         check(dir.deleteRecursively()) { "Could not delete stopped session storage." }
         val activeId = app.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(ACTIVE_ID, null)
