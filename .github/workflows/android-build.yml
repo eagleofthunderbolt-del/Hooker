@@ -31,6 +31,9 @@ jobs:
       - name: Generate Gradle wrapper
         run: gradle wrapper --gradle-version 8.9
 
+      - name: Test persistent signing keystore decoder
+        run: bash scripts/validate-signing-keystore.sh --self-test
+
       - name: Prepare and validate persistent signing key
         shell: bash
         env:
@@ -38,55 +41,7 @@ jobs:
           HOOKER_SIGNING_STORE_PASSWORD: ${{ secrets.HOOKER_SIGNING_STORE_PASSWORD }}
           HOOKER_SIGNING_KEY_ALIAS: ${{ secrets.HOOKER_SIGNING_KEY_ALIAS }}
           HOOKER_SIGNING_KEY_PASSWORD: ${{ secrets.HOOKER_SIGNING_KEY_PASSWORD }}
-        run: |
-          set -euo pipefail
-          set +x
-          umask 077
-
-          for name in \
-            HOOKER_SIGNING_KEYSTORE_BASE64 \
-            HOOKER_SIGNING_STORE_PASSWORD \
-            HOOKER_SIGNING_KEY_ALIAS \
-            HOOKER_SIGNING_KEY_PASSWORD; do
-            if [[ -z "${!name}" ]]; then
-              echo "::error::Required repository Actions secret $name is missing."
-              exit 1
-            fi
-          done
-
-          key_path="$(mktemp "$RUNNER_TEMP/hooker-signing.XXXXXX")"
-          csr_path="$(mktemp "$RUNNER_TEMP/hooker-signing-check.XXXXXX")"
-
-          cleanup_on_error() {
-            rm -f -- "$key_path" "$csr_path"
-          }
-          trap cleanup_on_error ERR
-
-          if ! printf '%s' "$HOOKER_SIGNING_KEYSTORE_BASE64" | base64 --decode > "$key_path" 2>/dev/null; then
-            echo "::error::HOOKER_SIGNING_KEYSTORE_BASE64 is not valid base64."
-            exit 1
-          fi
-
-          if ! keytool -list -keystore "$key_path" \
-              -storepass:env HOOKER_SIGNING_STORE_PASSWORD \
-              -alias "$HOOKER_SIGNING_KEY_ALIAS" >/dev/null 2>&1; then
-            echo "::error::Signing keystore, store password, or key alias is invalid."
-            exit 1
-          fi
-
-          if ! keytool -certreq -keystore "$key_path" \
-              -storepass:env HOOKER_SIGNING_STORE_PASSWORD \
-              -keypass:env HOOKER_SIGNING_KEY_PASSWORD \
-              -alias "$HOOKER_SIGNING_KEY_ALIAS" \
-              -file "$csr_path" >/dev/null 2>&1; then
-            echo "::error::Signing private-key password is invalid, or the selected alias does not contain an accessible private key."
-            exit 1
-          fi
-
-          rm -f -- "$csr_path"
-          echo "HOOKER_SIGNING_KEYSTORE_PATH=$key_path" >> "$GITHUB_ENV"
-          echo "Persistent signing keystore and private-key access validated."
-
+        run: bash scripts/validate-signing-keystore.sh
       - name: Run unit tests
         run: ./gradlew testDebugUnitTest
 
