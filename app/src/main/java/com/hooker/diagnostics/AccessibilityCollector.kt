@@ -56,6 +56,7 @@ class AccessibilityCollector(
             unavailable.put("bounds")
             errors.put("bounds inaccessible at node[$index]: ${error.javaClass.simpleName}")
         }
+        val password = read("password", false) { node.isPassword }
         val text = read("text", null as CharSequence?) { node.text }
         val description = read("contentDescription", null as CharSequence?) { node.contentDescription }
         val children = read("childCount", 0) { node.childCount }
@@ -68,6 +69,11 @@ class AccessibilityCollector(
         val focused = read("focused", false) { node.isFocused }
         val editable = read("editable", false) { node.isEditable }
         val scrollable = read("scrollable", false) { node.isScrollable }
+        val longClickable = read("longClickable", false) { node.isLongClickable }
+        val selected = read("selected", false) { node.isSelected }
+        val checkable = read("checkable", false) { node.isCheckable }
+        val checked = read("checked", false) { node.isChecked }
+        val actionIds = read("actions", emptyList<Int>()) { node.actionList.map { it.id } }
         output.put(JSONObject()
             .put("captureId", java.util.UUID.randomUUID().toString())
             .put("classification", if (unavailable.length() == 0) "OBSERVED" else "ERROR")
@@ -79,9 +85,12 @@ class AccessibilityCollector(
             .put("visibleToUser", visible).put("enabled", enabled)
             .put("clickable", clickable).put("focusable", focusable)
             .put("focused", focused).put("editable", editable).put("scrollable", scrollable)
+            .put("longClickable", longClickable).put("selected", selected)
+            .put("checkable", checkable).put("checked", checked).put("password", password)
+            .put("actions", JSONArray(actionIds))
             .put("childCount", children)
-            .put("textEvidence", PrivacyRedactor.describe(text, unredacted))
-            .put("contentDescriptionEvidence", PrivacyRedactor.describe(description, unredacted)))
+            .put("textEvidence", PrivacyRedactor.describe(text, unredacted, password))
+            .put("contentDescriptionEvidence", PrivacyRedactor.describe(description, unredacted, password)))
         for (childIndex in 0 until children) {
             if (output.length() >= maxNodes) { state.markNodesTruncated(); break }
             val child = try { node.getChild(childIndex) } catch (error: Exception) {
