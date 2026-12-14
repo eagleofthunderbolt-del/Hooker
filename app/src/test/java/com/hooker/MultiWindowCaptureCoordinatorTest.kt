@@ -63,9 +63,9 @@ class MultiWindowCaptureCoordinatorTest {
    recycle={ recycled+=it }
   )
   assertEquals(CoverageStatus.COMPLETE,r.status)
-  assertEquals(listOf(first,second),dumped)
-  assertEquals(listOf(first,second),recycled)
-  assertEquals(2,recycled.distinct().size)
+  assertSame(first,dumped[0]);assertSame(second,dumped[1])
+  assertSame(first,recycled[0]);assertSame(second,recycled[1])
+  assertEquals(2,recycled.size)
  }
  @Test fun unknownPackageRootIsStillRecycledExactlyOnce(){
   val root=FakeRoot(1,null);val recycled=mutableListOf<FakeRoot>()
@@ -88,7 +88,7 @@ class MultiWindowCaptureCoordinatorTest {
   val r=capture(listOf(w(1)),mapOf(1 to FakeRoot(1,targets.first())))
   assertEquals(CoverageStatus.PARTIAL,r.status)
  }
- @Test fun dumpFailureIsPartialButDoesNotReacquireRoot(){
+ @Test fun dumpFailureFailsAndRecyclesRoot(){
   val root=FakeRoot(1,targets.first());val recycled=mutableListOf<FakeRoot>()
   val r=MultiWindowCaptureOrchestrator.capture(
    listOf(w(1)),targets,2,{root},{it.pkg},{_,_->error("dump failed")},{recycled+=it}
