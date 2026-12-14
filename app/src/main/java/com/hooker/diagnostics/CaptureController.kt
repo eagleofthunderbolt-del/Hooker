@@ -140,7 +140,7 @@ class CaptureController(context: Context) {
                     var position = raf.length() - 1
                     if (position >= 0) {
                         raf.seek(position)
-                        if (raf.readByte().toInt().toChar() == '\\n') position--
+                        if (raf.readByte().toInt().toChar() == 10.toChar()) position--
                     }
                     while (position >= 0) {
                         raf.seek(position)
