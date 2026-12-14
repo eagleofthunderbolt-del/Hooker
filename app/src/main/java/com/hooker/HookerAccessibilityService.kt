@@ -18,15 +18,15 @@ class HookerAccessibilityService : AccessibilityService() {
   fun armTreeDump():Boolean=activeService?.armDump()?:false
   fun isConnected()=activeService!=null
  }
- @Volatile private var dumpArmed=false
+ private val session=CaptureSessionState()
  private val retry=RootRetryPolicy(MAX_ROOT_ATTEMPTS)
  override fun onServiceConnected(){super.onServiceConnected();activeService=this;serviceInfo=serviceInfo.apply{flags=flags or android.accessibilityservice.AccessibilityServiceInfo.FLAG_RETRIEVE_INTERACTIVE_WINDOWS};Log.i(TAG,"Read-only multi-window diagnostics connected")}
  private fun armDump():Boolean {
   if(targetPackages.isEmpty())return false
-  latestDump=null;latestCaptureStatus=CaptureStatus.ARMED;retry.reset();dumpArmed=true;return true
+  latestDump=null;latestCaptureStatus=CaptureStatus.ARMED;retry.reset();session.arm();return true
  }
  override fun onAccessibilityEvent(event:AccessibilityEvent?) {
-  if(!dumpArmed||event==null)return
+  if(!session.beginAttempt()||event==null)return
   val eventPkg=event.packageName?.toString()?:return
   val targets=targetPackages
   if(eventPkg !in targets)return
@@ -73,22 +73,22 @@ class HookerAccessibilityService : AccessibilityService() {
    dumpArmed=false
    latestCaptureStatus=if(result.status==CoverageStatus.COMPLETE) CaptureStatus.CAPTURED else CaptureStatus.PARTIAL_COVERAGE
   } catch(error:Exception) {
-   dumpArmed=false;latestDump=null;latestCaptureStatus=CaptureStatus.FAILED_CAPTURE
+   session.fail();latestDump=null;latestCaptureStatus=CaptureStatus.FAILED_CAPTURE
    Log.e(TAG,"Multi-window diagnostic capture failed",error)
-  } finally { owned.forEach { try{it.recycle()}catch(_:Exception){} } }
+  } finally { CaptureResourceCleanup.recycleAll(owned){it.recycle()} }
  }
  private fun recordFailure(reason:String) {
   val terminal=retry.recordFailure()
-  if(terminal){dumpArmed=false;latestCaptureStatus=CaptureStatus.FAILED_ROOT_VALIDATION}
+  session.rootFailure(terminal);if(terminal)latestCaptureStatus=CaptureStatus.FAILED_ROOT_VALIDATION
   else latestCaptureStatus=CaptureStatus.WAITING_FOR_ROOT
   Log.w(TAG,"Multi-window capture unavailable: $reason attempt=${retry.attemptCount}/$MAX_ROOT_ATTEMPTS")
  }
  override fun onInterrupt(){
-  if(dumpArmed){dumpArmed=false;retry.reset();latestDump=null;latestCaptureStatus=CaptureStatus.FAILED_SERVICE_INTERRUPTED}
+  if(session.armed){session.interrupt();retry.reset();latestDump=null;latestCaptureStatus=CaptureStatus.FAILED_SERVICE_INTERRUPTED}
   Log.w(TAG,"Accessibility service interrupted")
  }
  override fun onDestroy(){
-  if(activeService===this){if(dumpArmed)latestCaptureStatus=CaptureStatus.FAILED_SERVICE_STOPPED;activeService=null}
-  dumpArmed=false;super.onDestroy()
+  if(activeService===this){if(session.armed){session.destroy();latestDump=null;latestCaptureStatus=CaptureStatus.FAILED_SERVICE_STOPPED};activeService=null}
+  session.destroy();super.onDestroy()
  }
 }
