@@ -71,7 +71,7 @@ class EventRecorder(private val context: Context) {
             if (file.length() + bytes.size > MAX_EVENT_BYTES) {
                 controller.noteDroppedEvent(
                     if (bytes.size > MAX_EVENT_BYTES) "Single event exceeded the 8 MiB journal limit" else "Insufficient remaining space in the 8 MiB event journal",
-                    captureId, event.eventTime, terminal = bytes.size > MAX_EVENT_BYTES)
+                    captureId, event.eventTime, terminal = true)
                 return@synchronized
             }
             try {
