@@ -85,3 +85,5 @@ internal object TreeTraversal {
         return TreeTraversalOutput(text, TreeTraversalSummary(status, visited, emitted, reasons.toSet(), failure))
     }
 }
+
+internal data class TreeDumpResult(val text:String,val summary:TreeTraversalSummary)
