@@ -2,6 +2,7 @@ package com.hooker
 
 import java.io.File
 import java.io.FileOutputStream
+import java.io.RandomAccessFile
 import java.nio.charset.StandardCharsets
 
 /**
@@ -22,7 +23,8 @@ internal class DiagnosticRecordStore(
         val recordCount: Int,
         val retention: RetentionState,
         val retentionStatus: String,
-        val retentionMetadataStatus: String
+        val retentionMetadataStatus: String,
+        val recordsReadStatus: String
     )
     internal sealed class AppendResult {
         object Appended : AppendResult()
@@ -51,19 +53,36 @@ internal class DiagnosticRecordStore(
             }
             AppendResult.Appended
         } catch (error: Exception) {
-            AppendResult.Failed("RECORD_APPEND", error.javaClass.simpleName)
+            val rolledBack = runCatching {
+                if (recordsFile.exists() && recordsFile.isFile) {
+                    RandomAccessFile(recordsFile, "rw").use { it.setLength(currentBytes) }
+                }
+            }.isSuccess
+            AppendResult.Failed(
+                if (rolledBack) "RECORD_APPEND" else "RECORD_APPEND_AND_ROLLBACK",
+                error.javaClass.simpleName
+            )
         }
     }
 
     fun snapshot(): Snapshot = synchronized(STORAGE_LOCK) {
         val state = readRetentionState()
         val status = if (state.reason == "RETENTION_METADATA_UNREADABLE") "ERROR_UNREADABLE" else "AVAILABLE"
+        val recordsRead = if (!recordsFile.exists()) {
+            Triple("", 0, "AVAILABLE")
+        } else {
+            runCatching {
+                val content = recordsFile.readText(StandardCharsets.UTF_8)
+                Triple(content, if (content.isEmpty()) 0 else content.lineSequence().count(), "AVAILABLE")
+            }.getOrElse { Triple("", -1, "ERROR_READ") }
+        }
         Snapshot(
-            records = if (recordsFile.exists()) runCatching { recordsFile.readText(StandardCharsets.UTF_8) }.getOrDefault("") else "",
-            recordCount = if (recordsFile.exists()) runCatching { recordsFile.useLines { it.count() } }.getOrDefault(0) else 0,
+            records = recordsRead.first,
+            recordCount = recordsRead.second,
             retention = state,
             retentionStatus = if (state.droppedRecords == 0L) "COMPLETE_WITHIN_CONFIGURED_LIMIT" else "INCOMPLETE_RECORDS_DROPPED",
-            retentionMetadataStatus = status
+            retentionMetadataStatus = status,
+            recordsReadStatus = recordsRead.third
         )
     }
 
