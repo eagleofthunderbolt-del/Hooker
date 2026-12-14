@@ -70,15 +70,17 @@ class MainActivity : Activity() {
         val clearDiagnostics = Button(this).apply {
             text = "Clear diagnostics"
             setOnClickListener {
-                AccessibilityDiagnostics(this@MainActivity).clear()
-                Toast.makeText(this@MainActivity, "Diagnostics cleared.", Toast.LENGTH_SHORT).show()
+                runCatching { AccessibilityDiagnostics(this@MainActivity).clear() }
+                    .onSuccess { Toast.makeText(this@MainActivity, "Diagnostics cleared.", Toast.LENGTH_SHORT).show() }
+                    .onFailure { showUiFailure("Clear diagnostics", it) }
             }
         }
         val reset = Button(this).apply {
             text = "Reset workflow"
             setOnClickListener {
-                WorkflowStore(this@MainActivity).clear()
-                status.text = "Workflow journal reset. Stored responses are retained."
+                runCatching { WorkflowStore(this@MainActivity).clear() }
+                    .onSuccess { status.text = "Workflow journal reset. Stored responses are retained." }
+                    .onFailure { showUiFailure("Reset workflow", it) }
             }
         }
         setContentView(LinearLayout(this).apply {
@@ -160,6 +162,14 @@ class MainActivity : Activity() {
     }
 
     private fun exportDiagnostics() {
+        try {
+            exportDiagnosticsSafely()
+        } catch (error: Exception) {
+            showUiFailure("Export diagnostics", error)
+        }
+    }
+
+    private fun exportDiagnosticsSafely() {
         val report = AccessibilityDiagnostics(this).export()
         if (report.isBlank()) {
             Toast.makeText(this, "No Agogo or ChatGPT diagnostics captured yet. Open either app first.", Toast.LENGTH_LONG).show()
@@ -174,6 +184,14 @@ class MainActivity : Activity() {
     }
 
     private fun startWorkflow() {
+        try {
+            startWorkflowSafely()
+        } catch (error: Exception) {
+            fail("Start transfer failed (${error.javaClass.simpleName}): ${error.message ?: "unknown error"}")
+        }
+    }
+
+    private fun startWorkflowSafely() {
         if (endpoints.size < 2) { status.text = "Agogo and ChatGPT are required."; return }
         val source = endpoints[sourceSpinner.selectedItemPosition]
         val destination = endpoints[destinationSpinner.selectedItemPosition]
@@ -196,6 +214,14 @@ class MainActivity : Activity() {
     }
 
     private fun captureClipboard(action: String) {
+        try {
+            captureClipboardSafely(action)
+        } catch (error: Exception) {
+            fail("Clipboard capture failed (${error.javaClass.simpleName}): ${error.message ?: "unknown error"}")
+        }
+    }
+
+    private fun captureClipboardSafely(action: String) {
         val store = WorkflowStore(this)
         val state = store.load() ?: return
         val clipboard = getSystemService(CLIPBOARD_SERVICE) as ClipboardManager
@@ -272,28 +298,38 @@ class MainActivity : Activity() {
             .joinToString("") { "%02x".format(it) }
 
     private fun fail(message: String) {
-        val store = WorkflowStore(this)
-        store.load()?.let { state ->
-            val uncertain = state.phase == WorkflowPhase.SUBMITTING_DESTINATION ||
-                state.phase == WorkflowPhase.VERIFYING_SUBMISSION
-            if (state.sourceResponseId.isNotBlank()) {
-                runCatching {
-                    val memory = ResponseMemoryStore(File(filesDir, "response-memory"))
-                    val current = memory.get(state.sourceResponseId)
-                    if (current?.transferStatus == TransferStatus.PENDING) {
-                        memory.updateTransferStatus(
-                            state.sourceResponseId,
-                            if (uncertain) TransferStatus.UNKNOWN else TransferStatus.FAILED
-                        )
+        val persistence = runCatching {
+            val store = WorkflowStore(this)
+            store.load()?.let { state ->
+                val uncertain = state.phase == WorkflowPhase.SUBMITTING_DESTINATION ||
+                    state.phase == WorkflowPhase.VERIFYING_SUBMISSION
+                if (state.sourceResponseId.isNotBlank()) {
+                    runCatching {
+                        val memory = ResponseMemoryStore(File(filesDir, "response-memory"))
+                        val current = memory.get(state.sourceResponseId)
+                        if (current?.transferStatus == TransferStatus.PENDING) {
+                            memory.updateTransferStatus(
+                                state.sourceResponseId,
+                                if (uncertain) TransferStatus.UNKNOWN else TransferStatus.FAILED
+                            )
+                        }
                     }
                 }
+                store.save(state.copy(
+                    phase = if (uncertain) WorkflowPhase.UNKNOWN else WorkflowPhase.FAILED,
+                    failureReason = message
+                ))
             }
-            store.save(state.copy(
-                phase = if (uncertain) WorkflowPhase.UNKNOWN else WorkflowPhase.FAILED,
-                failureReason = message
-            ))
         }
-        status.text = "Stopped safely: $message"
+        status.text = if (persistence.isFailure) {
+            "Stopped safely: $message (workflow state could not be persisted)"
+        } else "Stopped safely: $message"
+        Toast.makeText(this, status.text, Toast.LENGTH_LONG).show()
+    }
+
+    private fun showUiFailure(operation: String, error: Throwable) {
+        val message = "$operation failed (${error.javaClass.simpleName}): ${error.message ?: "unknown error"}"
+        status.text = message
         Toast.makeText(this, message, Toast.LENGTH_LONG).show()
     }
 
