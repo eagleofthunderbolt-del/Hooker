@@ -10,11 +10,12 @@ class AccessibilityCollector(
     private val maxDepth: Int = 60
 ) {
     fun snapshot(root: AccessibilityNodeInfo?, session: CaptureSession): JSONObject {
+        val captureId = java.util.UUID.randomUUID().toString()
         val nodes = JSONArray()
         val errors = JSONArray()
         val state = Traversal()
         if (root == null) {
-            return JSONObject().put("classification", "UNKNOWN")
+            return JSONObject().put("captureId", captureId).put("classification", "UNKNOWN")
                 .put("rootAvailable", false).put("nodes", nodes)
                 .put("nodesVisited", 0).put("nodesTruncated", false)
                 .put("depthTruncated", false).put("captureIncomplete", true)
@@ -24,6 +25,7 @@ class AccessibilityCollector(
         visit(root, -1, 0, nodes, errors, state, session.unredactedAuthorized)
         val incomplete = state.nodesTruncated || state.depthTruncated || errors.length() > 0
         return JSONObject()
+            .put("captureId", captureId)
             .put("classification", if (incomplete) "UNKNOWN" else "OBSERVED")
             .put("rootAvailable", true).put("nodes", nodes)
             .put("nodesVisited", state.visited).put("nodesEmitted", nodes.length())
