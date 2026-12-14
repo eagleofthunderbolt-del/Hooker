@@ -55,16 +55,19 @@ class EvidenceExporter(private val context: Context) {
         payload["collection-errors.json"] = JSONObject().put("observations", collectionErrors)
             .toString(2).toByteArray(Charsets.UTF_8)
 
+        val requiredFiles = listOf("session.json", "device.json", "windows.json", "events.jsonl", "evidence-analysis.json", "reliability-report.json")
+        val missingFiles = requiredFiles.filterNot(payload::containsKey)
         val hasSnapshotTruncation = payload.filterKeys { it.startsWith("accessibility-snapshots/") }
             .values.any { bytes ->
                 runCatching { JSONObject(bytes.toString(Charsets.UTF_8)).optBoolean("captureIncomplete") }.getOrDefault(true)
             }
         val complete = !session.incomplete && session.droppedEvents == 0L && session.errors.isEmpty() &&
-            session.truncationReasons.isEmpty() && !hasSnapshotTruncation
+            session.truncationReasons.isEmpty() && !hasSnapshotTruncation && missingFiles.isEmpty()
         val warnings = JSONArray()
         session.errors.forEach(warnings::put)
         session.truncationReasons.forEach(warnings::put)
         if (hasSnapshotTruncation) warnings.put("One or more accessibility snapshots are incomplete.")
+        missingFiles.forEach { warnings.put("Required export file missing: $it") }
         if (session.droppedEvents > 0) warnings.put("Dropped events: ${session.droppedEvents}")
         payload["diagnostic-report.json"] = JSONObject()
             .put("sessionId", sessionId)
