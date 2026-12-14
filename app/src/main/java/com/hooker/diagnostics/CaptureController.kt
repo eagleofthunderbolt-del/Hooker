@@ -73,7 +73,6 @@ class CaptureController(context: Context) {
         true
     }
 
-    fun advanceSequence(next: Long) = update { it.copy(nextSequence = next) }
     fun noteDroppedEvent(reason: String, captureId: String, eventTimeUptimeMs: Long) = update {
         val detail = JSONObject().put("attemptedSequence", it.nextSequence)
             .put("captureId", captureId).put("eventTimeUptimeMs", eventTimeUptimeMs)
@@ -155,12 +154,15 @@ class CaptureController(context: Context) {
                     String(bytes, Charsets.UTF_8)
                 }
                 recoveredNext = JSONObject(lastLine).getLong("sequence") + 1
-                if (recoveredNext < stored.nextSequence || recoveredNext > stored.nextSequence + 1) {
-                    recoveryError = "Event journal sequence recovery found a mismatch with persisted session metadata."
+                if (recoveredNext < stored.nextSequence) {
+                    recoveryError = "Event journal tail is behind the persisted session sequence."
                 }
             } catch (_: Exception) {
                 recoveryError = "Event journal tail is malformed; sequence recovery is uncertain."
             }
+        }
+        if ((!eventFile.exists() || eventFile.length() == 0L) && stored.nextSequence > 0L) {
+            recoveryError = "Event journal is empty but persisted session metadata records prior events."
         }
         val recovered = stored.copy(
             nextSequence = maxOf(stored.nextSequence, recoveredNext),
