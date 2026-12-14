@@ -20,10 +20,10 @@ class DiagnosticAccessibilityService : AccessibilityService() {
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
         if (event == null) return
-        synchronized(captureLock) {
+        synchronized(DiagnosticStorage.LOCK) {
             val controller = CaptureController(this)
             val session = controller.currentSession() ?: return
-            if (session.state != SessionState.RECORDING) return
+            if (session.state != SessionState.RECORDING || !controller.canCaptureNext()) return
             var root: android.view.accessibility.AccessibilityNodeInfo? = null
             try {
                 root = try { rootInActiveWindow } catch (error: Exception) {
