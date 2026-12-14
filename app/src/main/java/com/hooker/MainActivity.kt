@@ -4,21 +4,28 @@ import android.app.Activity
 import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
+import android.provider.Settings
+import android.widget.ArrayAdapter
 import android.widget.Button
 import android.widget.CheckBox
 import android.widget.LinearLayout
 import android.widget.ScrollView
+import android.widget.Spinner
 import android.widget.TextView
 import android.widget.Toast
 import com.hooker.diagnostics.CaptureController
+import com.hooker.diagnostics.CaptureSession
 import com.hooker.diagnostics.DiagnosticAccessibilityService
 import com.hooker.diagnostics.EvidenceExporter
+import com.hooker.diagnostics.SessionState
 import java.io.File
 
 class MainActivity : Activity() {
     private lateinit var status: TextView
     private lateinit var panel: TextView
     private lateinit var consent: CheckBox
+    private lateinit var sessionPicker: Spinner
+    private var sessions: List<CaptureSession> = emptyList()
     private var exportSessionId: String? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -28,9 +35,11 @@ class MainActivity : Activity() {
         consent = CheckBox(this).apply {
             text = "I explicitly authorize storing visible text without redaction for this capture session. I understand it may contain sensitive information and will be included in exports."
         }
+        sessionPicker = Spinner(this)
         val root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(28, 36, 28, 28) }
         root.addView(TextView(this).apply { text = "Hooker Diagnostic Center"; textSize = 25f })
         root.addView(TextView(this).apply { text = "Passive, application-independent observation. This subsystem never clicks, types, submits, or modifies target applications." })
+        root.addView(button("Accessibility Settings") { startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) })
         root.addView(consent)
         root.addView(button("Start Capture") {
             runCatching { CaptureController(this).start(consent.isChecked); consent.isChecked = false; refresh() }
@@ -39,13 +48,24 @@ class MainActivity : Activity() {
         root.addView(button("Pause") { action { CaptureController(this).pause() } })
         root.addView(button("Resume") { action { CaptureController(this).resume() } })
         root.addView(button("Stop") { action { CaptureController(this).stop() } })
+        root.addView(TextView(this).apply { text = "Evidence session" })
+        root.addView(sessionPicker)
         root.addView(button("Capture") { showCapture() })
         root.addView(button("Live Monitor") { showLive() })
         root.addView(button("Evidence Review") { showEvidence() })
-        root.addView(button("Export") { beginExport() })
+        root.addView(button("Export selected session") { beginExport() })
+        root.addView(button("Clear selected stopped session") {
+            runCatching {
+                val selected = selectedSession() ?: error("No session selected.")
+                check(CaptureController(this).clearSession(selected.id)) { "Session could not be cleared." }
+                refresh()
+                panel.text = "Selected stopped session cleared. Other sessions were not changed."
+            }.onFailure { toast(it.message ?: "Could not clear session") }
+        })
         root.addView(status)
         root.addView(ScrollView(this).apply { addView(panel) })
         setContentView(root)
+        refresh()
         showCapture()
     }
 
@@ -54,12 +74,13 @@ class MainActivity : Activity() {
         runCatching(block).onFailure { toast(it.message ?: "Capture action failed") }
         refresh()
     }
+    private fun selectedSession(): CaptureSession? = sessions.getOrNull(sessionPicker.selectedItemPosition)
     private fun showCapture() {
-        panel.text = "CAPTURE\nStart creates an isolated session. Pause retains the session and sequence. Resume continues it. Stop freezes the session. Starting a new session never overwrites an earlier one.\n\nPrivacy: redacted by default. Unredacted capture requires explicit per-session authorization."
+        panel.text = "CAPTURE\nStart creates an isolated session. Pause retains the session and event sequence. Resume continues it. Stop freezes it. Starting a new session never overwrites an earlier one.\n\nPrivacy: redacted by default. Unredacted capture requires explicit per-session authorization."
         refresh()
     }
     private fun showLive() {
-        val session = CaptureController(this).currentSession()
+        val session = selectedSession()
         if (session == null) { panel.text = "No session selected."; return }
         val dir = CaptureController.sessionDirectory(this, session.id)
         val eventFile = File(dir, "events.jsonl")
@@ -68,16 +89,16 @@ class MainActivity : Activity() {
         refresh()
     }
     private fun showEvidence() {
-        val session = CaptureController(this).currentSession()
+        val session = selectedSession()
         if (session == null) { panel.text = "No session selected."; return }
         val dir = CaptureController.sessionDirectory(this, session.id)
         val analysis = File(dir, "evidence-analysis.json").takeIf { it.exists() }?.readText() ?: "{}"
         val reliability = File(dir, "reliability-report.json").takeIf { it.exists() }?.readText() ?: "{}"
-        panel.text = "EVIDENCE REVIEW\nSession metadata:\n${session.json().toString(2)}\n\nObservations:\n$analysis\n\nReliability:\n$reliability\n\nGeneric accessibility activity does not establish response completion or message submission."
+        panel.text = "EVIDENCE REVIEW\nSession metadata:\n${session.json().toString(2)}\n\nObservations:\n$analysis\n\nReliability:\n$reliability\n\nMissing evidence remains UNKNOWN. Generic accessibility activity does not establish response completion or message submission."
         refresh()
     }
     private fun beginExport() {
-        val session = CaptureController(this).currentSession()
+        val session = selectedSession()
         if (session == null) { toast("No session to export."); return }
         exportSessionId = session.id
         val intent = Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
@@ -106,9 +127,19 @@ class MainActivity : Activity() {
         refresh()
     }
     private fun refresh() {
-        val session = CaptureController(this).currentSession()
-        status.text = if (session == null) "No capture session. Enable Hooker's Diagnostic Accessibility Service in Android settings."
-        else "Session ${session.id} | ${session.state} | events=${session.nextSequence} | dropped=${session.droppedEvents} | incomplete=${session.incomplete} | service=${DiagnosticAccessibilityService.isConnected()}"
+        val controller = CaptureController(this)
+        val current = controller.currentSession()
+        val oldSelection = selectedSession()?.id
+        sessions = controller.listSessions()
+        val labels = sessions.map { "${it.createdAtEpochMs} | ${it.id.take(8)} | ${it.state}" }
+        sessionPicker.adapter = ArrayAdapter(this, android.R.layout.simple_spinner_item, labels).also {
+            it.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item)
+        }
+        val selected = sessions.indexOfFirst { it.id == oldSelection }.takeIf { it >= 0 }
+            ?: sessions.indexOfFirst { it.id == current?.id }.coerceAtLeast(0)
+        if (sessions.isNotEmpty()) sessionPicker.setSelection(selected)
+        status.text = if (current == null) "No active session. Service connected=${DiagnosticAccessibilityService.isConnected()}"
+        else "Active session ${current.id} | ${current.state} | events=${current.nextSequence} | dropped=${current.droppedEvents} | incomplete=${current.incomplete} | service=${DiagnosticAccessibilityService.isConnected()}"
     }
     private fun toast(message: String) = Toast.makeText(this, message, Toast.LENGTH_LONG).show()
     companion object { private const val REQUEST_EXPORT = 7421 }
