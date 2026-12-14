@@ -31,9 +31,12 @@ class HookerAccessibilityService : AccessibilityService() {
                 AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED, AccessibilityEvent.TYPE_VIEW_SCROLLED,
                 AccessibilityEvent.TYPE_VIEW_FOCUSED, AccessibilityEvent.TYPE_VIEW_TEXT_CHANGED)) return
 
-        val root = rootInActiveWindow
+        var root: AccessibilityNodeInfo? = null
         val nodes = mutableListOf<AccessibilityNodeInfo>()
         try {
+            // Android may revoke the active window while the accessibility service is
+            // transitioning. Keep the getter inside the guarded callback.
+            root = rootInActiveWindow
             // Diagnostics run independently of an active transfer workflow.
             AccessibilityDiagnostics(this).record(event, root)
             val state = WorkflowStore(this).load() ?: return
@@ -61,7 +64,12 @@ class HookerAccessibilityService : AccessibilityService() {
         } catch (error: Exception) {
             markUnknown("Accessibility workflow error: ${error.message ?: error.javaClass.simpleName}")
         } finally {
-            nodes.asReversed().forEach { runCatching { it.recycle() } }
+            if (nodes.isNotEmpty()) {
+                nodes.asReversed().forEach { runCatching { it.recycle() } }
+            } else {
+                // Early exits before tree traversal still own the active-window root.
+                runCatching { root?.recycle() }
+            }
         }
     }
 
