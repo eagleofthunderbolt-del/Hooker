@@ -38,6 +38,9 @@ internal class DiagnosticRecordStore(
         val decision = DiagnosticRecordPolicy.retentionDecision(currentBytes, bytes, maxBytes)
         if (!decision.shouldAppend) {
             val previous = readRetentionState()
+            if (previous.reason == "RETENTION_METADATA_UNREADABLE") {
+                return@synchronized AppendResult.Failed("RETENTION_METADATA_READ", "IOException")
+            }
             val updated = previous.copy(
                 droppedRecords = previous.droppedRecords + decision.droppedRecordIncrement,
                 reason = "MAX_FILE_BYTES_REACHED; existing records preserved; subsequent records dropped"
@@ -114,10 +117,11 @@ internal class DiagnosticRecordStore(
         val json = "{\"droppedRecords\":${state.droppedRecords},\"reason\":\"${state.reason}\",\"updatedAtEpochMs\":${System.currentTimeMillis()}}"
         temp.writeText(json, StandardCharsets.UTF_8)
         if (!temp.renameTo(retentionFile)) {
-            retentionFile.writeText(temp.readText(StandardCharsets.UTF_8), StandardCharsets.UTF_8)
             temp.delete()
+            false
+        } else {
+            true
         }
-        true
     }.getOrDefault(false)
 
     private companion object {
