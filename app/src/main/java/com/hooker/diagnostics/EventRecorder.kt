@@ -37,7 +37,7 @@ class EventRecorder(private val context: Context) {
             val file = File(dir, "events.jsonl")
             val bytes = (record.toString() + "\n").toByteArray(Charsets.UTF_8)
             if (file.length() + bytes.size > MAX_EVENT_BYTES) {
-                controller.noteDroppedEvent("events.jsonl reached its 8 MiB retention limit")
+                controller.noteDroppedEvent("events.jsonl reached its 8 MiB retention limit", captureId, event.eventTime)
                 return@synchronized
             }
             try {
