@@ -4,7 +4,6 @@ import android.accessibilityservice.AccessibilityService
 import android.graphics.Rect
 import android.util.Log
 import android.view.accessibility.AccessibilityEvent
-import android.view.accessibility.AccessibilityWindowInfo
 
 /** Diagnostic-only service: no clicks, typing, launching, or submissions. */
 class HookerAccessibilityService : AccessibilityService() {
@@ -20,15 +19,20 @@ class HookerAccessibilityService : AccessibilityService() {
  }
  private val session=CaptureSessionState()
  private val retry=RootRetryPolicy(MAX_ROOT_ATTEMPTS)
- override fun onServiceConnected(){super.onServiceConnected();activeService=this;serviceInfo=serviceInfo.apply{flags=flags or android.accessibilityservice.AccessibilityServiceInfo.FLAG_RETRIEVE_INTERACTIVE_WINDOWS};Log.i(TAG,"Read-only multi-window diagnostics connected")}
+ override fun onServiceConnected(){
+  super.onServiceConnected()
+  activeService=this
+  serviceInfo=serviceInfo.apply { flags=flags or android.accessibilityservice.AccessibilityServiceInfo.FLAG_RETRIEVE_INTERACTIVE_WINDOWS }
+  Log.i(TAG,"Read-only multi-window diagnostics connected")
+ }
  private fun armDump():Boolean {
   if(targetPackages.isEmpty())return false
   latestDump=null;latestCaptureStatus=CaptureStatus.ARMED;retry.reset();session.arm();return true
  }
  override fun onAccessibilityEvent(event:AccessibilityEvent?) {
-  if(!session.beginAttempt()||event==null)return
-  val eventPkg=event.packageName?.toString()?:return
+  if(event==null || !session.beginAttempt())return
   val targets=targetPackages
+  val eventPkg=event.packageName?.toString()?:return
   if(eventPkg !in targets)return
   if(event.eventType!=AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED &&
      event.eventType!=AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED &&
@@ -36,51 +40,75 @@ class HookerAccessibilityService : AccessibilityService() {
   captureInteractiveWindows(targets)
  }
  private fun captureInteractiveWindows(targets:Set<String>) {
-  val windows=try{getWindows()}catch(error:Exception){recordFailure("window_enumeration_exception");return}
-  if(windows.isNullOrEmpty()){recordFailure("interactive_window_list_empty_or_unavailable");return}
-  val descriptors=mutableListOf<WindowDescriptor>()
+  val windows=try { getWindows() } catch(error:Exception) {
+   recordUnavailable("window_enumeration_exception");return
+  }
+  if(windows.isNullOrEmpty()) {
+   recordUnavailable("interactive_window_list_empty_or_unavailable");return
+  }
   val owned=windows.toList()
   try {
-   for(w in owned){
-    val bounds=Rect();w.getBoundsInScreen(bounds)
-    descriptors+=WindowDescriptor(w.id,w.type,"[${bounds.left},${bounds.top},${bounds.right},${bounds.bottom}]",null)
+   val descriptors=owned.map { window ->
+    val bounds=Rect()
+    window.getBoundsInScreen(bounds)
+    WindowDescriptor(window.id,window.type,"[${bounds.left},${bounds.top},${bounds.right},${bounds.bottom}]")
    }
-   val result=MultiWindowCaptureCoordinator.capture(descriptors,targets,2,
-    root={ descriptor ->
-     val w=owned.firstOrNull{it.id==descriptor.id} ?: return@capture null
-     val node=w.root ?: return@capture null
-     try { node.packageName?.toString() } finally { node.recycle() }
+   val result=MultiWindowCaptureOrchestrator.capture(
+    windows=descriptors,
+    targets=targets,
+    minimumTargetWindowsForCompleteCoverage=2,
+    acquireRoot={ descriptor ->
+     owned.firstOrNull { it.id==descriptor.id }?.root
     },
-    dump={ descriptor ->
-     val w=owned.first{it.id==descriptor.id}
-     val node=w.root ?: error("window_root_unavailable")
-     try { AccessibilityTreeDumper.dump(node.packageName?.toString()?:error("missing_package"),node) }
-     finally { node.recycle() }
-    })
-   latestDump=buildString {
-    appendLine("HOOKER_MULTI_WINDOW_BEGIN")
-    appendLine("coverage=${result.status}")
-    appendLine("discoveredWindows=${result.discoveredWindows}")
-    appendLine("uniqueWindows=${result.uniqueWindows}")
-    appendLine("targetWindows=${result.targetWindows}")
-    appendLine("capturedWindows=${result.capturedWindows}")
-    result.records.forEach { r ->
-     appendLine("WINDOW id=${r.windowId} type=${r.windowType} bounds=${r.bounds} package=${r.packageName} status=${r.status}")
-     r.dump?.let(::append)
-    }
-    appendLine("HOOKER_MULTI_WINDOW_END")
+    packageName={ root -> root.packageName?.toString() },
+    dump={ pkg,root -> AccessibilityTreeDumper.dump(pkg,root) },
+    recycle={ root -> root.recycle() }
+   )
+   if(result.retryRequired) {
+    recordUnavailable("snapshot_has_unknown_or_no_validated_target_identity",result)
+    return
    }
+   latestDump=renderResult(result)
    session.finish(latestDump,result.status==CoverageStatus.COMPLETE)
-   if(result.status==CoverageStatus.FAILED){session.fail();latestDump=null;latestCaptureStatus=CaptureStatus.FAILED_CAPTURE} else {latestCaptureStatus=if(result.status==CoverageStatus.COMPLETE) CaptureStatus.CAPTURED else CaptureStatus.PARTIAL_COVERAGE}
+   latestCaptureStatus=when(result.status) {
+    CoverageStatus.COMPLETE -> CaptureStatus.CAPTURED
+    CoverageStatus.PARTIAL -> CaptureStatus.PARTIAL_COVERAGE
+    CoverageStatus.UNAVAILABLE -> CaptureStatus.WAITING_FOR_ROOT
+    CoverageStatus.FAILED -> CaptureStatus.FAILED_CAPTURE
+   }
+   if(result.status==CoverageStatus.FAILED) { session.fail();latestDump=null }
   } catch(error:Exception) {
    session.fail();latestDump=null;latestCaptureStatus=CaptureStatus.FAILED_CAPTURE
    Log.e(TAG,"Multi-window diagnostic capture failed",error)
-  } finally { CaptureResourceCleanup.recycleAll(owned){it.recycle()} }
+  } finally {
+   CaptureResourceCleanup.recycleAll(owned) { it.recycle() }
+  }
  }
- private fun recordFailure(reason:String) {
+ private fun renderResult(result:MultiWindowCaptureResult)=buildString {
+  appendLine("HOOKER_MULTI_WINDOW_BEGIN")
+  appendLine("coverage=${result.status}")
+  appendLine("discoveredWindows=${result.discoveredWindows}")
+  appendLine("uniqueWindows=${result.uniqueWindows}")
+  appendLine("targetWindows=${result.targetWindows}")
+  appendLine("capturedWindows=${result.capturedWindows}")
+  result.records.forEach { record ->
+   appendLine("WINDOW id=${record.windowId} type=${record.windowType} bounds=${record.bounds} package=${record.packageName} status=${record.status}")
+   record.dump?.let(::append)
+  }
+  appendLine("HOOKER_MULTI_WINDOW_END")
+ }
+ private fun recordUnavailable(reason:String,result:MultiWindowCaptureResult?=null) {
   val terminal=retry.recordFailure()
-  session.rootFailure(terminal);if(terminal)latestCaptureStatus=CaptureStatus.FAILED_ROOT_VALIDATION
-  else latestCaptureStatus=CaptureStatus.WAITING_FOR_ROOT
+  if(terminal && result!=null && result.capturedWindows>0) {
+   // After bounded retries, retain only the final attempt's validated target trees as PARTIAL.
+   latestDump=renderResult(result.copy(status=CoverageStatus.PARTIAL,retryRequired=false))
+   session.finish(latestDump,false)
+   latestCaptureStatus=CaptureStatus.PARTIAL_COVERAGE
+  } else {
+   session.rootFailure(terminal)
+   if(terminal) { latestDump=null;latestCaptureStatus=CaptureStatus.FAILED_ROOT_VALIDATION }
+   else latestCaptureStatus=CaptureStatus.WAITING_FOR_ROOT
+  }
   Log.w(TAG,"Multi-window capture unavailable: $reason attempt=${retry.attemptCount}/$MAX_ROOT_ATTEMPTS")
  }
  override fun onInterrupt(){
@@ -88,7 +116,11 @@ class HookerAccessibilityService : AccessibilityService() {
   Log.w(TAG,"Accessibility service interrupted")
  }
  override fun onDestroy(){
-  if(activeService===this){if(session.armed){session.destroy();latestDump=null;latestCaptureStatus=CaptureStatus.FAILED_SERVICE_STOPPED};activeService=null}
-  session.destroy();super.onDestroy()
+  if(activeService===this){
+   if(session.armed){session.destroy();latestDump=null;latestCaptureStatus=CaptureStatus.FAILED_SERVICE_STOPPED}
+   activeService=null
+  }
+  session.destroy()
+  super.onDestroy()
  }
 }
