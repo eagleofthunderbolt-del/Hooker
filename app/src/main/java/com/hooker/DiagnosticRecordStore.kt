@@ -54,7 +54,8 @@ internal class DiagnosticRecordStore(
             AppendResult.Appended
         } catch (error: Exception) {
             val rolledBack = runCatching {
-                if (recordsFile.exists() && recordsFile.isFile) {
+                if (recordsFile.exists()) {
+                    check(recordsFile.isFile) { "Record path is not a regular file" }
                     RandomAccessFile(recordsFile, "rw").use { it.setLength(currentBytes) }
                 }
             }.isSuccess
