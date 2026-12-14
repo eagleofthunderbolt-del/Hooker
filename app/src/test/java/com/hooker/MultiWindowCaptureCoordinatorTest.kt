@@ -7,6 +7,7 @@ class MultiWindowCaptureCoordinatorTest {
  private val targets=setOf("com.openai.chatgpt","com.deepseek.chat")
  private fun w(id:Int)=WindowDescriptor(id,1,"[0,0,500,400]")
  private data class FakeRoot(val id:Int,val pkg:String?)
+ private fun td(text:String)=TreeDumpResult(text,TreeTraversalSummary(TraversalStatus.COMPLETE,1,1,emptySet()))
 
  private fun capture(
   windows:List<WindowDescriptor>?,
@@ -17,7 +18,7 @@ class MultiWindowCaptureCoordinatorTest {
   windows=windows,targets=targets,
   acquireRoot={ descriptor -> roots[descriptor.id] },
   packageName={ it.pkg },
-  dump={ _,root -> dumped+=root;"tree-${root.id}" },
+  dump={ _,root -> dumped+=root;td("tree-${root.id}") },
   recycle={ recycled+=it }
  )
 
@@ -51,7 +52,7 @@ class MultiWindowCaptureCoordinatorTest {
    listOf(w(1),w(2)),targets,2,
    acquireRoot={ if(it.id==1)first else second },
    packageName={ it.pkg },
-   dump={ _,root -> dumped+=root;"tree-${root.id}" },
+   dump={ _,root -> dumped+=root;td("tree-${root.id}") },
    recycle={ recycled+=it }
   )
   assertEquals(CoverageStatus.WINDOWS_CAPTURED_PANE_UNVERIFIED,r.status)
@@ -64,19 +65,19 @@ class MultiWindowCaptureCoordinatorTest {
   val r=MultiWindowCaptureOrchestrator.capture(
    listOf(w(1),w(2)),targets,2,
    acquireRoot={ d -> calls[d.id]=(calls[d.id]?:0)+1;roots[d.id] },
-   packageName={it.pkg},dump={_,root->"tree-${root.id}"},recycle={recycled+=it}
+   packageName={it.pkg},dump={_,root->td("tree-${root.id}")},recycle={recycled+=it}
   )
   assertEquals(CoverageStatus.WINDOWS_CAPTURED_PANE_UNVERIFIED,r.status);assertEquals(mapOf(1 to 1,2 to 1),calls);assertEquals(2,recycled.size)
  }
  @Test fun unknownPackageRootIsStillRecycledExactlyOnce(){
   val root=FakeRoot(1,null);val recycled=mutableListOf<FakeRoot>()
-  val r=MultiWindowCaptureOrchestrator.capture(listOf(w(1)),targets,2,{root},{it.pkg},{_,_->"unused"},{recycled+=it})
+  val r=MultiWindowCaptureOrchestrator.capture(listOf(w(1)),targets,2,{root},{it.pkg},{_,_->td("unused")},{recycled+=it})
   assertEquals(CoverageStatus.UNAVAILABLE,r.status);assertEquals(listOf(root),recycled)
  }
  @Test fun packageIdentityExceptionDoesNotDumpAndStillRecycles(){
   val root=FakeRoot(1,targets.first());val recycled=mutableListOf<FakeRoot>();var dumpCalls=0
   val r=MultiWindowCaptureOrchestrator.capture(
-   listOf(w(1)),targets,2,{root},{throw IllegalStateException("package read")},{_,_->dumpCalls++;"tree"},{recycled+=it}
+   listOf(w(1)),targets,2,{root},{throw IllegalStateException("package read")},{_,_->dumpCalls++;td("tree")},{recycled+=it}
   )
   assertEquals(CoverageStatus.UNAVAILABLE,r.status);assertTrue(r.retryRequired)
   assertEquals(0,dumpCalls);assertEquals(listOf(root),recycled)
@@ -85,7 +86,7 @@ class MultiWindowCaptureCoordinatorTest {
   val r=MultiWindowCaptureOrchestrator.capture(
    listOf(w(1),w(2)),targets,2,
    acquireRoot={ if(it.id==1) error("root getter") else FakeRoot(2,targets.first()) },
-   packageName={it.pkg},dump={_,_->"tree"},recycle={}
+   packageName={it.pkg},dump={_,_->td("tree")},recycle={}
   )
   assertEquals(CoverageStatus.UNAVAILABLE,r.status)
   assertFalse(r.records.any{it.status==WindowCaptureStatus.EXCLUDED_NON_TARGET})
@@ -124,7 +125,7 @@ class CaptureAttemptControllerTest {
    targets,2,
    acquireRoot={ if(it.id==1)Root(1,targets.first()) else null },
    packageName={it.pkg},
-   dump={_,_->tree},
+   dump={_,_->td(tree)},
    recycle={}
   )
  private fun render(r:MultiWindowCaptureResult)=r.records.mapNotNull{it.dump}.joinToString("|")
@@ -152,7 +153,7 @@ class CaptureAttemptControllerTest {
   val noTarget=MultiWindowCaptureOrchestrator.capture(
    listOf(WindowDescriptor(1,1,"system")),targets,2,
    acquireRoot={Root(1,"com.android.systemui")},
-   packageName={it.pkg},dump={_,_->"must-not-dump"},recycle={}
+   packageName={it.pkg},dump={_,_->td("must-not-dump")},recycle={}
   )
   assertEquals(CaptureStatus.WAITING_FOR_ROOT,controller.record(noTarget,::render))
   assertEquals(CaptureStatus.FAILED_ROOT_VALIDATION,controller.record(noTarget,::render))
