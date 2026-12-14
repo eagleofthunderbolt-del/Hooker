@@ -36,7 +36,7 @@ class HookerAccessibilityService : AccessibilityService() {
   captureInteractiveWindows(targets)
  }
  private fun captureInteractiveWindows(targets:Set<String>) {
-  val windows=try{windows}catch(error:Exception){recordFailure("window_enumeration_exception");return}
+  val windows=try{getWindows()}catch(error:Exception){recordFailure("window_enumeration_exception");return}
   if(windows.isNullOrEmpty()){recordFailure("interactive_window_list_empty_or_unavailable");return}
   val descriptors=mutableListOf<WindowDescriptor>()
   val owned=windows.toList()
