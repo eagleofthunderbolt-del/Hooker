@@ -58,7 +58,7 @@ class AccessibilityCollector(
             null
         }
         val children = runCatching { node.childCount }.getOrElse {
-            state.inaccessible++
+            state.inaccessibleCount++
             errors.put("childCount inaccessible node[$index]: ${it.javaClass.simpleName}")
             0
         }
@@ -82,12 +82,12 @@ class AccessibilityCollector(
         for (childIndex in 0 until children) {
             if (output.length() >= maxNodes) { state.nodesTruncated = true; break }
             val child = try { node.getChild(childIndex) } catch (error: Exception) {
-                state.inaccessible++
+                state.inaccessibleCount++
                 errors.put("child[$childIndex] inaccessible under node[$index]: ${error.javaClass.simpleName}")
                 null
             }
             if (child == null) {
-                state.inaccessible++
+                state.inaccessibleCount++
                 errors.put("child[$childIndex] unavailable under node[$index]")
                 continue
             }
