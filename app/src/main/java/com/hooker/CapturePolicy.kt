@@ -1,6 +1,6 @@
 package com.hooker
 
-internal enum class CaptureStatus { IDLE, ARMED, WAITING_FOR_ROOT, CAPTURED, PARTIAL_COVERAGE, FAILED_ROOT_VALIDATION, FAILED_CAPTURE, FAILED_SERVICE_INTERRUPTED, FAILED_SERVICE_STOPPED }
+internal enum class CaptureStatus { IDLE, ARMED, WAITING_FOR_ROOT, CAPTURED_PANE_UNVERIFIED, PARTIAL_COVERAGE, FAILED_ROOT_VALIDATION, FAILED_CAPTURE, FAILED_SERVICE_INTERRUPTED, FAILED_SERVICE_STOPPED }
 internal object CaptureEligibility {
  fun isMatchingTarget(eventPackage:String?,rootPackage:String?,targetPackages:Set<String>):Boolean =
   !eventPackage.isNullOrBlank() && eventPackage==rootPackage && eventPackage in targetPackages
@@ -17,8 +17,27 @@ internal class RootRetryPolicy(private val maxAttempts:Int=5) {
 }
 internal data class WindowDescriptor(val id:Int,val type:Int,val bounds:String)
 internal enum class WindowCaptureStatus { CAPTURED, EXCLUDED_NON_TARGET, ROOT_UNAVAILABLE, FAILED, DUPLICATE }
-internal data class WindowCaptureRecord(val windowId:Int,val windowType:Int,val bounds:String,val packageName:String?,val status:WindowCaptureStatus,val dump:String?=null)
-internal enum class CoverageStatus { COMPLETE, PARTIAL, UNAVAILABLE, FAILED }
+internal enum class TargetIdentityCategory { CHATGPT, DEEPSEEK, KNOWN_NON_TARGET, UNKNOWN }
+internal enum class ChatGptPresence { OBSERVED, NOT_OBSERVED_IN_RETURNED_DEFAULT_DISPLAY_SNAPSHOT, UNKNOWN }
+internal enum class EnumerationState { NONEMPTY_SNAPSHOT, EMPTY_SNAPSHOT, UNAVAILABLE, FAILED }
+
+internal fun identityCategory(packageName:String?):TargetIdentityCategory = when(packageName) {
+ "com.openai.chatgpt" -> TargetIdentityCategory.CHATGPT
+ "com.deepseek.chat" -> TargetIdentityCategory.DEEPSEEK
+ null, "" -> TargetIdentityCategory.UNKNOWN
+ else -> TargetIdentityCategory.KNOWN_NON_TARGET
+}
+
+internal fun assessChatGptPresence(state:EnumerationState,categories:List<TargetIdentityCategory>):ChatGptPresence {
+ if(state!=EnumerationState.NONEMPTY_SNAPSHOT || categories.isEmpty() || categories.any{it==TargetIdentityCategory.UNKNOWN}) return ChatGptPresence.UNKNOWN
+ return if(categories.any{it==TargetIdentityCategory.CHATGPT}) ChatGptPresence.OBSERVED
+ else ChatGptPresence.NOT_OBSERVED_IN_RETURNED_DEFAULT_DISPLAY_SNAPSHOT
+}
+
+internal data class WindowCaptureRecord(val windowId:Int,val windowType:Int,val bounds:String,val packageName:String?,val status:WindowCaptureStatus,val dump:String?=null) {
+ val identityCategory:TargetIdentityCategory get()=identityCategory(packageName)
+}
+internal enum class CoverageStatus { WINDOWS_CAPTURED_PANE_UNVERIFIED, PARTIAL, UNAVAILABLE, FAILED }
 internal data class MultiWindowCaptureResult(
  val status:CoverageStatus,
  val discoveredWindows:Int,
@@ -26,13 +45,16 @@ internal data class MultiWindowCaptureResult(
  val targetWindows:Int,
  val capturedWindows:Int,
  val records:List<WindowCaptureRecord>,
- val retryRequired:Boolean
+ val retryRequired:Boolean,
+ val enumerationState:EnumerationState,
+ val chatgptPresence:ChatGptPresence,
+ val qualifiedPaneCount:Int=0,
+ val triggerPackage:String?=null,
+ val triggerEventType:Int?=null,
+ val triggerWindowId:Int?=null
 )
 
-/**
- * Production and JVM tests share this orchestration path. Each window root is acquired once;
- * that exact object supplies package identity and, when targeted, the dump.
- */
+/** Same acquired root supplies package identity and dump; semantic pane role is never inferred. */
 internal object MultiWindowCaptureOrchestrator {
  fun <R:Any> capture(
   windows:List<WindowDescriptor>?,
@@ -41,17 +63,31 @@ internal object MultiWindowCaptureOrchestrator {
   acquireRoot:(WindowDescriptor)->R?,
   packageName:(R)->String?,
   dump:(String,R)->String,
-  recycle:(R)->Unit
+  recycle:(R)->Unit,
+  triggerPackage:String?=null,
+  triggerEventType:Int?=null,
+  triggerWindowId:Int?=null,
+  enumerationFailure:Boolean=false
  ):MultiWindowCaptureResult {
   require(minimumTargetWindowsForCompleteCoverage>0)
-  if(windows.isNullOrEmpty()) return MultiWindowCaptureResult(CoverageStatus.UNAVAILABLE,0,0,0,0,emptyList(),true)
+  val state=when {
+   enumerationFailure -> EnumerationState.FAILED
+   windows==null -> EnumerationState.UNAVAILABLE
+   windows.isEmpty() -> EnumerationState.EMPTY_SNAPSHOT
+   else -> EnumerationState.NONEMPTY_SNAPSHOT
+  }
+  if(state!=EnumerationState.NONEMPTY_SNAPSHOT) return MultiWindowCaptureResult(
+   CoverageStatus.UNAVAILABLE,windows?.size?:0,0,0,0,emptyList(),true,state,ChatGptPresence.UNKNOWN,0,
+   triggerPackage,triggerEventType,triggerWindowId
+  )
   val seen=mutableSetOf<Int>()
   val records=mutableListOf<WindowCaptureRecord>()
   var target=0
   var captured=0
   var unknownIdentity=false
-  windows.forEach { window ->
+  windows!!.forEach { window ->
    if(!seen.add(window.id)) {
+    unknownIdentity=true
     records+=WindowCaptureRecord(window.id,window.type,window.bounds,null,WindowCaptureStatus.DUPLICATE)
     return@forEach
    }
@@ -82,14 +118,17 @@ internal object MultiWindowCaptureOrchestrator {
     try { recycle(root) } catch (_:Exception) { }
    }
   }
+  val categories=records.map{it.identityCategory}
+  val presence=assessChatGptPresence(state,categories)
   val retryRequired=unknownIdentity || target==0
   val status=when {
    retryRequired -> CoverageStatus.UNAVAILABLE
-   captured==target && target>=minimumTargetWindowsForCompleteCoverage -> CoverageStatus.COMPLETE
+   captured==target && target>=minimumTargetWindowsForCompleteCoverage -> CoverageStatus.WINDOWS_CAPTURED_PANE_UNVERIFIED
    captured>0 -> CoverageStatus.PARTIAL
    else -> CoverageStatus.FAILED
   }
-  return MultiWindowCaptureResult(status,windows.size,seen.size,target,captured,records,retryRequired)
+  return MultiWindowCaptureResult(status,windows.size,seen.size,target,captured,records,retryRequired,state,presence,0,
+   triggerPackage,triggerEventType,triggerWindowId)
  }
 }
 internal class CaptureSessionState {
@@ -98,7 +137,7 @@ internal class CaptureSessionState {
  var status=CaptureStatus.IDLE; private set
  fun arm(){armed=true;retainedOutput=null;status=CaptureStatus.ARMED}
  fun beginAttempt()=armed
- fun finish(output:String?,complete:Boolean){if(armed){armed=false;retainedOutput=output;status=if(complete)CaptureStatus.CAPTURED else CaptureStatus.PARTIAL_COVERAGE}}
+ fun finish(output:String?,complete:Boolean){if(armed){armed=false;retainedOutput=output;status=if(complete)CaptureStatus.CAPTURED_PANE_UNVERIFIED else CaptureStatus.PARTIAL_COVERAGE}}
  fun fail(){armed=false;retainedOutput=null;status=CaptureStatus.FAILED_CAPTURE}
  fun rootFailure(terminal:Boolean){status=if(terminal)CaptureStatus.FAILED_ROOT_VALIDATION else CaptureStatus.WAITING_FOR_ROOT;if(terminal)armed=false}
  fun interrupt(){if(armed){armed=false;retainedOutput=null;status=CaptureStatus.FAILED_SERVICE_INTERRUPTED}}
@@ -123,7 +162,7 @@ internal class CaptureAttemptController(maxAttempts:Int=5) {
    return session.status
   }
   when(result.status) {
-   CoverageStatus.COMPLETE -> session.finish(render(result),true)
+   CoverageStatus.WINDOWS_CAPTURED_PANE_UNVERIFIED -> session.finish(render(result),true)
    CoverageStatus.PARTIAL -> session.finish(render(result),false)
    CoverageStatus.FAILED -> session.fail()
    CoverageStatus.UNAVAILABLE -> {
@@ -136,7 +175,6 @@ internal class CaptureAttemptController(maxAttempts:Int=5) {
  fun interrupt(){retry.reset();session.interrupt()}
  fun destroy(){session.destroy()}
 }
-
 internal object CaptureResourceCleanup {
  fun <T> recycleAll(resources:Iterable<T>,recycle:(T)->Unit) {
   resources.forEach { resource -> try { recycle(resource) } catch (_:Exception) { } }
