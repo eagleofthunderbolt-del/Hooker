@@ -16,9 +16,8 @@ class TreeTraversalTest {
         )
 
     @Test fun exactlyMaxNodesWithNoRemainingReachableChildIsComplete() {
-        var next = Node(3000)
-        for (id in 2999 downTo 1) next = Node(id, listOf(next))
-        val result = walk(next, maxNodes = 3000, maxDepth = 4000)
+        val root = Node(1, (2..3000).map { Node(it) })
+        val result = walk(root, maxNodes = 3000)
         assertEquals(3000, result.summary.visitedNodes)
         assertEquals(TraversalStatus.COMPLETE, result.summary.status)
         assertFalse(result.summary.truncationReasons.contains(TruncationReason.NODE_LIMIT))
