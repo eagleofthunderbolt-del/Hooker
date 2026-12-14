@@ -4,7 +4,7 @@ import org.json.JSONObject
 import java.util.UUID
 
 enum class ObservationClass { OBSERVED, DERIVED, UNKNOWN, ERROR }
-enum class SessionState { RECORDING, PAUSED, STOPPED }
+enum class SessionState { RECORDING, PAUSED, STOPPED, LIMIT_REACHED }
 
 data class EvidenceObservation(
     val id: String = UUID.randomUUID().toString(),
