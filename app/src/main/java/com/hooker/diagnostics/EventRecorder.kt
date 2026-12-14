@@ -8,7 +8,7 @@ import java.io.File
 import java.io.FileOutputStream
 
 class EventRecorder(private val context: Context) {
-    fun record(event: AccessibilityEvent, snapshotFile: String?, windowJson: JSONObject?) =
+    fun record(event: AccessibilityEvent, captureId: String, snapshotFile: String?, windowJson: JSONObject?) =
         synchronized(DiagnosticStorage.LOCK) {
             val controller = CaptureController(context)
             val session = controller.currentSession() ?: return@synchronized
@@ -18,7 +18,7 @@ class EventRecorder(private val context: Context) {
             event.text?.forEach { text.put(PrivacyRedactor.describe(it, session.unredactedAuthorized)) }
             val record = JSONObject()
                 .put("sessionId", session.id).put("sequence", sequence)
-                .put("captureId", java.util.UUID.randomUUID().toString())
+                .put("captureId", captureId)
                 .put("eventTimeUptimeMs", event.eventTime)
                 .put("capturedAtEpochMs", System.currentTimeMillis())
                 .put("capturedAtElapsedRealtimeMs", android.os.SystemClock.elapsedRealtime())
