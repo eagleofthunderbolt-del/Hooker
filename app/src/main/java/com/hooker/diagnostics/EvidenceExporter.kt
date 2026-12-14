@@ -48,9 +48,22 @@ class EvidenceExporter(private val context: Context) {
                 reason = "A collection limit or incomplete capture was explicitly recorded.",
                 capturedAtEpochMs = System.currentTimeMillis()).json())
         }
+        session.droppedEventDetails.forEach { detail ->
+            collectionErrors.put(runCatching { JSONObject(detail) }.getOrElse {
+                EvidenceObservation(classification = ObservationClass.ERROR,
+                    subject = "dropped_event_detail", value = null,
+                    reason = "Dropped-event metadata could not be decoded.",
+                    capturedAtEpochMs = System.currentTimeMillis()).json()
+            })
+        }
         if (session.droppedEvents > 0) collectionErrors.put(EvidenceObservation(
             classification = ObservationClass.OBSERVED, subject = "dropped_event_count",
             value = session.droppedEvents.toString(), reason = "The collector counted events it could not retain.",
+            capturedAtEpochMs = System.currentTimeMillis()).json())
+        if (session.droppedDetailsOmitted > 0) collectionErrors.put(EvidenceObservation(
+            classification = ObservationClass.UNKNOWN, subject = "dropped_event_detail_overflow",
+            value = session.droppedDetailsOmitted.toString(),
+            reason = "Only the most recent 100 dropped-event details are retained; the total dropped count remains available.",
             capturedAtEpochMs = System.currentTimeMillis()).json())
         payload["collection-errors.json"] = JSONObject().put("observations", collectionErrors)
             .toString(2).toByteArray(Charsets.UTF_8)
@@ -91,6 +104,7 @@ class EvidenceExporter(private val context: Context) {
             .put("createdAtEpochMs", System.currentTimeMillis())
             .put("complete", complete).put("completenessStatus", if (complete) "COMPLETE" else "INCOMPLETE")
             .put("truncated", !complete).put("droppedEvents", session.droppedEvents)
+            .put("droppedDetailsOmitted", session.droppedDetailsOmitted)
             .put("manifestExclusion", "manifest.json is excluded from its own file list to avoid a recursive self-hash; manifest.sha256 hashes the manifest bytes.")
             .put("files", files).toString(2).toByteArray(Charsets.UTF_8)
         val manifestHash = sha256(manifestBytes)
