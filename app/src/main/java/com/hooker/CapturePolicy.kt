@@ -34,7 +34,7 @@ internal object MultiWindowCaptureCoordinator {
    try{records+=WindowCaptureRecord(w.id,w.type,w.bounds,pkg,WindowCaptureStatus.CAPTURED,dump(w));captured++}
    catch(_:Exception){records+=WindowCaptureRecord(w.id,w.type,w.bounds,pkg,WindowCaptureStatus.FAILED)}
   }
-  val status=when {target==0->CoverageStatus.FAILED;captured==0->CoverageStatus.FAILED;captured==target&&target>=minimumTargetWindowsForCompleteCoverage->CoverageStatus.COMPLETE;else->CoverageStatus.PARTIAL}
+  val status=when {target==0->CoverageStatus.FAILED;captured==0->CoverageStatus.FAILED;captured==target&&target>=minimumTargetWindowsForCompleteCoverage&&records.none{it.status==WindowCaptureStatus.FAILED||it.status==WindowCaptureStatus.ROOT_UNAVAILABLE}->CoverageStatus.COMPLETE;else->CoverageStatus.PARTIAL}
   return MultiWindowCaptureResult(status,windows.size,seen.size,target,captured,records)
  }
 }
