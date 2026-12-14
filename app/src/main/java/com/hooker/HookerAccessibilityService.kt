@@ -7,6 +7,7 @@ import android.os.Bundle
 import android.util.Log
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
+import java.io.File
 import java.security.MessageDigest
 
 class HookerAccessibilityService : AccessibilityService() {
@@ -27,13 +28,13 @@ class HookerAccessibilityService : AccessibilityService() {
         val state = WorkflowStore(this).load() ?: return
         if (state.phase in setOf(WorkflowPhase.IDLE, WorkflowPhase.COMPLETED, WorkflowPhase.FAILED,
                 WorkflowPhase.UNKNOWN, WorkflowPhase.CAPTURING_SOURCE, WorkflowPhase.CAPTURING_DESTINATION,
-                WorkflowPhase.SOURCE_COPY_REQUESTED, WorkflowPhase.DESTINATION_COPY_REQUESTED,
-                WorkflowPhase.SUBMITTING_DESTINATION)) return
+                WorkflowPhase.SOURCE_COPY_REQUESTED, WorkflowPhase.DESTINATION_COPY_REQUESTED)) return
         val packageName = event.packageName?.toString() ?: return
         val expected = when (state.phase) {
             WorkflowPhase.FINDING_SOURCE_LATEST -> state.sourcePackage
             WorkflowPhase.WAITING_DESTINATION_COMPOSER, WorkflowPhase.VERIFYING_DESTINATION_ENTRY,
-            WorkflowPhase.VERIFYING_SUBMISSION, WorkflowPhase.FINDING_DESTINATION_REPLY -> state.destinationPackage
+            WorkflowPhase.VERIFYING_SUBMISSION, WorkflowPhase.SUBMITTING_DESTINATION,
+            WorkflowPhase.FINDING_DESTINATION_REPLY -> state.destinationPackage
             else -> return
         }
         if (packageName != expected) return
@@ -49,7 +50,8 @@ class HookerAccessibilityService : AccessibilityService() {
                 WorkflowPhase.FINDING_SOURCE_LATEST -> navigateAndCopy(state, nodes, "source")
                 WorkflowPhase.WAITING_DESTINATION_COMPOSER -> insertSourceResponse(state, nodes)
                 WorkflowPhase.VERIFYING_DESTINATION_ENTRY -> submitVerifiedEntry(state, nodes)
-                WorkflowPhase.VERIFYING_SUBMISSION -> verifySubmission(state, nodes)
+                WorkflowPhase.VERIFYING_SUBMISSION, WorkflowPhase.SUBMITTING_DESTINATION ->
+                    reconcileSubmission(state, nodes)
                 WorkflowPhase.FINDING_DESTINATION_REPLY -> navigateAndCopy(state, nodes, "destination")
                 else -> Unit
             }
@@ -70,52 +72,14 @@ class HookerAccessibilityService : AccessibilityService() {
     }
 
     private fun navigateAndCopy(state: WorkflowSnapshot, nodes: List<AccessibilityNodeInfo>, slot: String) {
-        if (hasLabel(nodes, Labels.STOP_LABELS)) return
-        val scrollables = nodes.filter { it.isVisibleToUser && it.isEnabled && it.isScrollable }
-        if (scrollables.isNotEmpty()) {
-            val ranked = scrollables.map { node ->
-                val rect = Rect().also(node::getBoundsInScreen)
-                node to rect.width().toLong().coerceAtLeast(0) * rect.height().toLong().coerceAtLeast(0)
-            }.sortedByDescending { it.second }
-            if (ranked.size > 1 && ranked[0].second == ranked[1].second) {
-                markUnknown("Conversation scroll container is ambiguous."); return
-            }
-            if (state.scrollSteps >= Labels.MAX_SCROLL_STEPS) {
-                markUnknown("Latest response was not reached within the scroll limit."); return
-            }
-            val fingerprint = viewportFingerprint(nodes)
-            if (state.previousViewport.isNotEmpty() && state.previousViewport == fingerprint) {
-                markUnknown("Conversation scrolling made no observable progress."); return
-            }
-            if (ranked.first().first.performAction(AccessibilityNodeInfo.ACTION_SCROLL_FORWARD)) {
-                saveState(state.copy(scrollSteps = state.scrollSteps + 1, previousViewport = fingerprint))
-                return
-            }
-        }
-
-        val copies = nodes.filter { it.isVisibleToUser && it.isEnabled && hasExactLabel(it, Labels.COPY_LABELS) &&
-            (it.isClickable || it.actionList.any { action -> action.id == AccessibilityNodeInfo.ACTION_CLICK }) }
-        if (copies.isEmpty()) { markUnknown("No accessible Copy control at the latest scroll boundary."); return }
-        val rankedCopies = copies.map { node ->
-            val rect = Rect().also(node::getBoundsInScreen)
-            node to rect.bottom
-        }.sortedByDescending { it.second }
-        if (rankedCopies.size > 1 && rankedCopies[0].second == rankedCopies[1].second) {
-            markUnknown("Latest Copy control is ambiguous."); return
-        }
-        val current = WorkflowStore(this).load() ?: state
-        val capturingPhase = if (slot == "source") WorkflowPhase.CAPTURING_SOURCE else WorkflowPhase.CAPTURING_DESTINATION
-        val requestedPhase = if (slot == "source") WorkflowPhase.SOURCE_COPY_REQUESTED else WorkflowPhase.DESTINATION_COPY_REQUESTED
-        saveState(current.copy(phase = requestedPhase))
-        if (!rankedCopies.first().first.performAction(AccessibilityNodeInfo.ACTION_CLICK)) {
-            markUnknown("Copy action was rejected; no retry will be attempted."); return
-        }
-        saveState(current.copy(phase = capturingPhase))
-        launchCaptureActivity(if (slot == "source") MainActivity.ACTION_CAPTURE_SOURCE else MainActivity.ACTION_CAPTURE_DESTINATION)
+        // A scroll edge or visible Copy control is not proof of the latest complete response.
+        // Until an app-specific profile proves response identity, start/end boundaries, and
+        // generation completion, fail closed instead of forwarding stale or truncated text.
+        markUnknown("Latest complete response could not be proven: app-specific identity, start/end boundary, and generation-completion evidence are required.")
     }
 
     private fun insertSourceResponse(state: WorkflowSnapshot, nodes: List<AccessibilityNodeInfo>) {
-        val response = ResponseMemory(this).load("source")
+        val response = loadSourceResponse(state)
             ?: return markUnknown("Source response is missing from Response Memory.")
         val composers = nodes.filter {
             it.isVisibleToUser && it.isEnabled && it.isEditable &&
@@ -148,7 +112,7 @@ class HookerAccessibilityService : AccessibilityService() {
     }
 
     private fun submitVerifiedEntry(state: WorkflowSnapshot, nodes: List<AccessibilityNodeInfo>) {
-        val response = ResponseMemory(this).load("source")
+        val response = loadSourceResponse(state)
             ?: return markUnknown("Source response disappeared before submission.")
         val matching = nodes.filter { it.isVisibleToUser && it.isEditable && it.text?.toString() == response.exactText }
         if (matching.size != 1) { markUnknown("Exact composer read-back is not uniquely verified."); return }
@@ -170,16 +134,56 @@ class HookerAccessibilityService : AccessibilityService() {
     }
 
     private fun verifySubmission(state: WorkflowSnapshot, nodes: List<AccessibilityNodeInfo>) {
-        val response = ResponseMemory(this).load("source")
+        val response = loadSourceResponse(state)
             ?: return markUnknown("Source response missing during submission verification.")
         val composers = nodes.filter { it.isVisibleToUser && it.isEditable }
         val empty = composers.size == 1 && composers.single().text.isNullOrEmpty()
         val messageVisible = nodes.any { !it.isEditable && it.isVisibleToUser && it.text?.toString() == response.exactText }
         if (empty && messageVisible) {
-            saveState(state.copy(phase = WorkflowPhase.FINDING_DESTINATION_REPLY, scrollSteps = 0, previousViewport = ""))
+            // UI text alone is not sufficient to prove the message belongs to the user.
+            markUnknown("Submission reconciliation lacks a taught destination user-message identity anchor.")
         } else if (state.scrollSteps >= Labels.SUBMISSION_VERIFY_EVENTS) {
             markUnknown("Send was dispatched once, but the UI did not prove the exact message was submitted.")
         } else saveState(state.copy(scrollSteps = state.scrollSteps + 1))
+    }
+
+    private fun loadSourceResponse(state: WorkflowSnapshot): StoredResponse? {
+        if (state.sourceResponseId.isBlank()) return null
+        val record = ResponseMemoryStore(File(filesDir, "response-memory")).get(state.sourceResponseId)
+            ?: return null
+        if (record.workflowId != state.workflowId || record.executionId != state.executionId ||
+            record.sourceApp != state.sourcePackage ||
+            !ResponseMemoryIntegrity.verify(record, record.exactText)) return null
+        return record
+    }
+
+    private fun updateSourceTransferStatus(state: WorkflowSnapshot, status: TransferStatus) {
+        if (state.sourceResponseId.isBlank()) return
+        val memory = ResponseMemoryStore(File(filesDir, "response-memory"))
+        val current = memory.get(state.sourceResponseId) ?: return
+        if (current.transferStatus == TransferStatus.PENDING) {
+            memory.updateTransferStatus(state.sourceResponseId, status)
+        }
+    }
+
+    /** Recovery inspects the destination but never clicks Send or blindly retries. */
+    private fun reconcileSubmission(state: WorkflowSnapshot, nodes: List<AccessibilityNodeInfo>) {
+        val response = loadSourceResponse(state)
+        if (response == null) {
+            markUnknown("Pending transfer record is missing or failed integrity verification.")
+            return
+        }
+        val exactMatches = nodes.filter {
+            it.isVisibleToUser && it.text?.toString() == response.exactText
+        }
+        val composers = nodes.filter { it.isVisibleToUser && it.isEditable }
+        if (exactMatches.size == 1 && composers.none { it.text?.toString() == response.exactText }) {
+            // Exact text is only a candidate: without a taught user-message role it is not
+            // enough to transition PENDING to SENT.
+            markUnknown("A matching destination text was found, but its user-message identity is unverified; no retry was attempted.")
+            return
+        }
+        markUnknown("Pending submission could not be reconciled conclusively against the destination UI; no retry was attempted.")
     }
 
     private fun hasLabel(nodes: List<AccessibilityNodeInfo>, labels: Set<String>) =
@@ -210,6 +214,7 @@ class HookerAccessibilityService : AccessibilityService() {
         val store = WorkflowStore(this)
         val state = store.load() ?: return
         store.save(state.copy(phase = WorkflowPhase.UNKNOWN, failureReason = reason))
+        runCatching { updateSourceTransferStatus(state, TransferStatus.UNKNOWN) }
         Log.w(TAG, reason)
         launchCaptureActivity("com.hooker.action.SHOW_STATUS")
     }

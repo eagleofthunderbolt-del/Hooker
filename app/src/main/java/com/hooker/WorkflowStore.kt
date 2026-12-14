@@ -16,7 +16,11 @@ data class WorkflowSnapshot(
     val scrollSteps: Int = 0,
     val previousViewport: String = "",
     val clipboardBeforeCopyHash: String = "",
-    val failureReason: String = ""
+    val failureReason: String = "",
+    val workflowId: String = "",
+    val executionId: String = "",
+    val sourceResponseId: String = "",
+    val destinationResponseId: String = ""
 )
 
 /** Small durable journal. SUBMITTING is persisted before dispatch to prevent blind resubmission. */
@@ -32,7 +36,11 @@ class WorkflowStore(context: Context) {
             prefs.getInt("scrollSteps", 0),
             prefs.getString("previousViewport", "") ?: "",
             prefs.getString("clipboardBeforeCopyHash", "") ?: "",
-            prefs.getString("failureReason", "") ?: ""
+            prefs.getString("failureReason", "") ?: "",
+            prefs.getString("workflowId", "") ?: "",
+            prefs.getString("executionId", "") ?: "",
+            prefs.getString("sourceResponseId", "") ?: "",
+            prefs.getString("destinationResponseId", "") ?: ""
         )
     }
 
@@ -45,6 +53,10 @@ class WorkflowStore(context: Context) {
             .putString("previousViewport", snapshot.previousViewport)
             .putString("clipboardBeforeCopyHash", snapshot.clipboardBeforeCopyHash)
             .putString("failureReason", snapshot.failureReason)
+            .putString("workflowId", snapshot.workflowId)
+            .putString("executionId", snapshot.executionId)
+            .putString("sourceResponseId", snapshot.sourceResponseId)
+            .putString("destinationResponseId", snapshot.destinationResponseId)
             .commit()) { "Could not persist workflow state" }
     }
 

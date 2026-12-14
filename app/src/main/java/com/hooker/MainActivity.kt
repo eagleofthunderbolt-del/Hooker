@@ -10,6 +10,9 @@ import android.widget.LinearLayout
 import android.widget.Spinner
 import android.widget.TextView
 import android.widget.Toast
+import java.io.File
+import java.security.MessageDigest
+import java.util.UUID
 
 class MainActivity : Activity() {
     private lateinit var sourceSpinner: Spinner
@@ -106,7 +109,9 @@ class MainActivity : Activity() {
             ?.getItemAt(0)?.coerceToText(this)?.toString().orEmpty()
         WorkflowStore(this).save(WorkflowSnapshot(
             WorkflowPhase.FINDING_SOURCE_LATEST, source.packageName, destination.packageName,
-            clipboardBeforeCopyHash = ResponseMemory.sha256(oldText)
+            clipboardBeforeCopyHash = sha256(oldText),
+            workflowId = UUID.randomUUID().toString(),
+            executionId = UUID.randomUUID().toString()
         ))
         launchEndpoint(source.packageName)
     }
@@ -123,21 +128,41 @@ class MainActivity : Activity() {
             fail("Copy action did not produce new clipboard content; refusing stale data."); return
         }
         try {
+            val memory = ResponseMemoryStore(File(filesDir, "response-memory"))
+            val saved = memory.save(
+                workflowId = state.workflowId,
+                executionId = state.executionId,
+                sourceApp = if (action == ACTION_CAPTURE_SOURCE) state.sourcePackage else state.destinationPackage,
+                exactText = text
+            )
+            val persisted = memory.get(saved.id)
+                ?: throw IllegalStateException("Saved response could not be read back")
+            if (!ResponseMemoryIntegrity.verify(persisted, text) ||
+                persisted.workflowId != state.workflowId ||
+                persisted.executionId != state.executionId) {
+                throw IllegalStateException("Persisted response failed exact-text or metadata verification")
+            }
             if (action == ACTION_CAPTURE_SOURCE) {
-                ResponseMemory(this).save("source", state.sourcePackage, text)
                 store.save(state.copy(
                     phase = WorkflowPhase.WAITING_DESTINATION_COMPOSER,
-                    clipboardBeforeCopyHash = hash, scrollSteps = 0, previousViewport = "", failureReason = ""
+                    clipboardBeforeCopyHash = hash,
+                    scrollSteps = 0,
+                    previousViewport = "",
+                    failureReason = "",
+                    sourceResponseId = saved.id
                 ))
-                status.text = "Source response saved (${text.toByteArray(Charsets.UTF_8).size} bytes). Launching destination…"
+                status.text = "Source response persisted and integrity-verified. Launching destination…"
                 launchEndpoint(state.destinationPackage)
             } else {
-                ResponseMemory(this).save("destination", state.destinationPackage, text)
-                store.save(state.copy(phase = WorkflowPhase.COMPLETED, failureReason = ""))
-                status.text = "Workflow complete. Destination response saved (${text.toByteArray(Charsets.UTF_8).size} bytes)."
+                store.save(state.copy(
+                    phase = WorkflowPhase.COMPLETED,
+                    failureReason = "",
+                    destinationResponseId = saved.id
+                ))
+                status.text = "Destination response persisted and integrity-verified."
             }
         } catch (error: Exception) {
-            fail("Response Memory write failed: ${error.message ?: "unknown error"}")
+            fail("Response Memory write/read-back failed: ${error.message ?: "unknown error"}")
         }
     }
 
@@ -147,6 +172,10 @@ class MainActivity : Activity() {
         try { startActivity(launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)); renderStatus() }
         catch (error: Exception) { fail("Could not launch $packageName: ${error.message ?: "unknown error"}") }
     }
+
+    private fun sha256(text: String): String =
+        MessageDigest.getInstance("SHA-256").digest(text.toByteArray(Charsets.UTF_8))
+            .joinToString("") { "%02x".format(it) }
 
     private fun fail(message: String) {
         val store = WorkflowStore(this)
