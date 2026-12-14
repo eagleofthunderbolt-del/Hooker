@@ -15,27 +15,81 @@ internal class RootRetryPolicy(private val maxAttempts:Int=5) {
  fun recordFailure():Boolean { if(attemptCount<maxAttempts) attemptCount++; return attemptCount>=maxAttempts }
  fun reset(){attemptCount=0}
 }
-internal data class WindowDescriptor(val id:Int,val type:Int,val bounds:String,val packageName:String?)
+internal data class WindowDescriptor(val id:Int,val type:Int,val bounds:String)
 internal enum class WindowCaptureStatus { CAPTURED, EXCLUDED_NON_TARGET, ROOT_UNAVAILABLE, FAILED, DUPLICATE }
 internal data class WindowCaptureRecord(val windowId:Int,val windowType:Int,val bounds:String,val packageName:String?,val status:WindowCaptureStatus,val dump:String?=null)
 internal enum class CoverageStatus { COMPLETE, PARTIAL, UNAVAILABLE, FAILED }
-internal data class MultiWindowCaptureResult(val status:CoverageStatus,val discoveredWindows:Int,val uniqueWindows:Int,val targetWindows:Int,val capturedWindows:Int,val records:List<WindowCaptureRecord>)
-internal object MultiWindowCaptureCoordinator {
- fun capture(windows:List<WindowDescriptor>?,targets:Set<String>,minimumTargetWindowsForCompleteCoverage:Int=2,root:(WindowDescriptor)->String?,dump:(WindowDescriptor)->String):MultiWindowCaptureResult {
+internal data class MultiWindowCaptureResult(
+ val status:CoverageStatus,
+ val discoveredWindows:Int,
+ val uniqueWindows:Int,
+ val targetWindows:Int,
+ val capturedWindows:Int,
+ val records:List<WindowCaptureRecord>,
+ val retryRequired:Boolean
+)
+
+/**
+ * Production and JVM tests share this orchestration path. Each window root is acquired once;
+ * that exact object supplies package identity and, when targeted, the dump.
+ */
+internal object MultiWindowCaptureOrchestrator {
+ fun <R:Any> capture(
+  windows:List<WindowDescriptor>?,
+  targets:Set<String>,
+  minimumTargetWindowsForCompleteCoverage:Int=2,
+  acquireRoot:(WindowDescriptor)->R?,
+  packageName:(R)->String?,
+  dump:(String,R)->String,
+  recycle:(R)->Unit
+ ):MultiWindowCaptureResult {
   require(minimumTargetWindowsForCompleteCoverage>0)
-  if(windows.isNullOrEmpty()) return MultiWindowCaptureResult(CoverageStatus.UNAVAILABLE,0,0,0,0,emptyList())
-  val seen=mutableSetOf<Int>(); val records=mutableListOf<WindowCaptureRecord>(); var target=0; var captured=0
-  windows.forEach { w ->
-   if(!seen.add(w.id)){records+=WindowCaptureRecord(w.id,w.type,w.bounds,w.packageName,WindowCaptureStatus.DUPLICATE);return@forEach}
-   val pkg=try{root(w)}catch(_:Exception){records+=WindowCaptureRecord(w.id,w.type,w.bounds,w.packageName,WindowCaptureStatus.FAILED);return@forEach}
-   if(pkg.isNullOrBlank()){records+=WindowCaptureRecord(w.id,w.type,w.bounds,w.packageName,WindowCaptureStatus.ROOT_UNAVAILABLE);return@forEach}
-   if(pkg !in targets){records+=WindowCaptureRecord(w.id,w.type,w.bounds,pkg,WindowCaptureStatus.EXCLUDED_NON_TARGET);return@forEach}
-   target++
-   try{records+=WindowCaptureRecord(w.id,w.type,w.bounds,pkg,WindowCaptureStatus.CAPTURED,dump(w));captured++}
-   catch(_:Exception){records+=WindowCaptureRecord(w.id,w.type,w.bounds,pkg,WindowCaptureStatus.FAILED)}
+  if(windows.isNullOrEmpty()) return MultiWindowCaptureResult(CoverageStatus.UNAVAILABLE,0,0,0,0,emptyList(),true)
+  val seen=mutableSetOf<Int>()
+  val records=mutableListOf<WindowCaptureRecord>()
+  var target=0
+  var captured=0
+  var unknownIdentity=false
+  windows.forEach { window ->
+   if(!seen.add(window.id)) {
+    records+=WindowCaptureRecord(window.id,window.type,window.bounds,null,WindowCaptureStatus.DUPLICATE)
+    return@forEach
+   }
+   val root=try { acquireRoot(window) } catch (_:Exception) { null }
+   if(root==null) {
+    unknownIdentity=true
+    records+=WindowCaptureRecord(window.id,window.type,window.bounds,null,WindowCaptureStatus.ROOT_UNAVAILABLE)
+    return@forEach
+   }
+   try {
+    val pkg=try { packageName(root) } catch (_:Exception) { null }
+    if(pkg.isNullOrBlank()) {
+     unknownIdentity=true
+     records+=WindowCaptureRecord(window.id,window.type,window.bounds,null,WindowCaptureStatus.ROOT_UNAVAILABLE)
+    } else if(pkg !in targets) {
+     records+=WindowCaptureRecord(window.id,window.type,window.bounds,pkg,WindowCaptureStatus.EXCLUDED_NON_TARGET)
+    } else {
+     target++
+     try {
+      val tree=dump(pkg,root)
+      records+=WindowCaptureRecord(window.id,window.type,window.bounds,pkg,WindowCaptureStatus.CAPTURED,tree)
+      captured++
+     } catch (_:Exception) {
+      records+=WindowCaptureRecord(window.id,window.type,window.bounds,pkg,WindowCaptureStatus.FAILED)
+     }
+    }
+   } finally {
+    try { recycle(root) } catch (_:Exception) { }
+   }
   }
-  val status=when {target==0->CoverageStatus.FAILED;captured==0->CoverageStatus.FAILED;captured==target&&target>=minimumTargetWindowsForCompleteCoverage&&records.none{it.status==WindowCaptureStatus.FAILED||it.status==WindowCaptureStatus.ROOT_UNAVAILABLE}->CoverageStatus.COMPLETE;else->CoverageStatus.PARTIAL}
-  return MultiWindowCaptureResult(status,windows.size,seen.size,target,captured,records)
+  val retryRequired=unknownIdentity || target==0
+  val status=when {
+   retryRequired -> CoverageStatus.UNAVAILABLE
+   captured==target && target>=minimumTargetWindowsForCompleteCoverage -> CoverageStatus.COMPLETE
+   captured>0 -> CoverageStatus.PARTIAL
+   else -> CoverageStatus.FAILED
+  }
+  return MultiWindowCaptureResult(status,windows.size,seen.size,target,captured,records,retryRequired)
  }
 }
 internal class CaptureSessionState {
