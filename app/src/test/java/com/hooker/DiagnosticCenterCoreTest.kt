@@ -5,7 +5,6 @@ import org.junit.Assert.*
 import org.junit.Test
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
-import java.security.MessageDigest
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
 import java.util.zip.ZipEntry
@@ -29,6 +28,18 @@ class DiagnosticCenterCoreTest {
         assertEquals(2L, budget.droppedRecords)
     }
 
+    @Test fun traversalLimitsExposeNodeAndDepthTruncation() {
+        val nodeLimit = TraversalLimitTracker(2, 10)
+        assertTrue(nodeLimit.enter(0))
+        assertTrue(nodeLimit.enter(1))
+        assertFalse(nodeLimit.enter(2))
+        assertTrue(nodeLimit.nodesTruncated)
+        val depthLimit = TraversalLimitTracker(20, 1)
+        assertTrue(depthLimit.enter(0))
+        assertFalse(depthLimit.enter(2))
+        assertTrue(depthLimit.depthTruncated)
+    }
+
     @Test fun textMetricsDistinguishCharactersFromUtf8Bytes() {
         val metrics = TextMeasurement.measure("A🙂")
         assertEquals(3, metrics.characterCount)
@@ -47,44 +58,70 @@ class DiagnosticCenterCoreTest {
         assertEquals(ObservationClass.OBSERVED, EvidenceDecision.responseCompletion(true, true, true))
     }
 
-    @Test fun sharedStorageLockSerializesConcurrentWriters() {
+    @Test fun sharedStorageLockPreservesEventSequenceAndTimestampOrder() {
         val pool = Executors.newFixedThreadPool(8)
         val latch = CountDownLatch(8)
-        val values = mutableListOf<Int>()
+        val sequences = mutableListOf<Long>()
+        val timestamps = mutableListOf<Long>()
+        var next = 0L
         repeat(8) { worker ->
             pool.execute {
-                repeat(100) { index ->
-                    synchronized(DiagnosticStorage.LOCK) { values.add(worker * 100 + index) }
+                repeat(100) {
+                    synchronized(DiagnosticStorage.LOCK) {
+                        sequences += next++
+                        timestamps += System.nanoTime()
+                    }
                 }
                 latch.countDown()
             }
         }
         latch.await()
         pool.shutdown()
-        assertEquals(800, values.size)
-        assertEquals(800, values.toSet().size)
+        assertEquals((0L until 800L).toList(), sequences)
+        assertEquals(timestamps.sorted(), timestamps)
     }
 
-    @Test fun zipEntriesAndSha256CanBeIndependentlyVerified() {
+    @Test fun zipInventoryAndManifestHashesAreIndependentlyVerifiable() {
         val payload = "evidence".toByteArray()
+        val manifest = """{"schemaVersion":1}""".toByteArray()
+        val manifestHash = Integrity.sha256(manifest)
+        val sidecar = "$manifestHash  manifest.json\n".toByteArray()
+        val entries = linkedMapOf(
+            "events.jsonl" to payload,
+            "manifest.json" to manifest,
+            "manifest.sha256" to sidecar
+        )
         val zipBytes = ByteArrayOutputStream().also { out ->
             ZipOutputStream(out).use { zip ->
-                zip.putNextEntry(ZipEntry("events.jsonl"))
-                zip.write(payload)
-                zip.closeEntry()
+                entries.forEach { (name, bytes) ->
+                    zip.putNextEntry(ZipEntry(name)); zip.write(bytes); zip.closeEntry()
+                }
             }
         }.toByteArray()
-        var extracted: ByteArray? = null
+        val extracted = linkedMapOf<String, ByteArray>()
         ZipInputStream(ByteArrayInputStream(zipBytes)).use { zip ->
             while (true) {
                 val entry = zip.nextEntry ?: break
-                if (entry.name == "events.jsonl") extracted = zip.readBytes()
+                extracted[entry.name] = zip.readBytes()
                 zip.closeEntry()
             }
         }
-        assertArrayEquals(payload, extracted)
-        assertEquals(Integrity.sha256(payload),
-            MessageDigest.getInstance("SHA-256").digest(payload).joinToString("") { "%02x".format(it) })
+        val errors = ArchiveIntegrityVerifier.verify(extracted, manifest, manifestHash,
+            listOf(ManifestFile("events.jsonl", payload.size.toLong(), Integrity.sha256(payload))))
+        assertTrue(errors.toString(), errors.isEmpty())
+        val damaged = extracted.toMutableMap()
+        damaged["events.jsonl"] = "tampered".toByteArray()
+        assertTrue(ArchiveIntegrityVerifier.verify(damaged, manifest, manifestHash,
+            listOf(ManifestFile("events.jsonl", payload.size.toLong(), Integrity.sha256(payload)))).isNotEmpty())
+    }
+
+    @Test fun interruptedOrMissingArchiveEntryIsRejected() {
+        val payload = "evidence".toByteArray()
+        val manifest = "{}".toByteArray()
+        val entries = mapOf("manifest.json" to manifest, "manifest.sha256" to Integrity.sha256(manifest).toByteArray())
+        val errors = ArchiveIntegrityVerifier.verify(entries, manifest, Integrity.sha256(manifest),
+            listOf(ManifestFile("events.jsonl", payload.size.toLong(), Integrity.sha256(payload))))
+        assertTrue(errors.isNotEmpty())
     }
 
     private fun assertFails(block: () -> Unit) {
