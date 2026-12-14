@@ -20,7 +20,7 @@ class AccessibilityCollector(
                 .put("nodesVisited", 0).put("nodesTruncated", false)
                 .put("depthTruncated", false).put("captureIncomplete", true)
                 .put("configuredMaxNodes", maxNodes).put("configuredMaxDepth", maxDepth)
-                .put("errors", JSONArray().put("Active window root unavailable"))
+                .put("inaccessibleNodeCount", 0).put("errors", JSONArray().put("Active window root unavailable"))
         }
         visit(root, -1, 0, nodes, errors, state, session.unredactedAuthorized)
         val incomplete = state.nodesTruncated || state.depthTruncated || errors.length() > 0
@@ -33,29 +33,27 @@ class AccessibilityCollector(
             .put("depthTruncated", state.depthTruncated)
             .put("captureIncomplete", incomplete)
             .put("configuredMaxNodes", maxNodes).put("configuredMaxDepth", maxDepth)
-            .put("inaccessibleNodeCount", inaccessibleCount)
+            .put("inaccessibleNodeCount", state.inaccessibleCount)
             .put("errors", errors)
     }
 
     private fun visit(
         node: AccessibilityNodeInfo, parent: Int, depth: Int, output: JSONArray,
-        errors: JSONArray, state: Traversal, unredacted: Boolean
+        errors: JSONArray, state: TraversalLimitTracker, unredacted: Boolean
     ) {
-        if (output.length() >= maxNodes) { state.nodesTruncated = true; return }
-        if (depth > maxDepth) { state.depthTruncated = true; return }
-        state.visited++
+        if (!state.enter(depth)) return
         val index = output.length()
         val bounds = Rect()
         try { node.getBoundsInScreen(bounds) } catch (error: Exception) {
             errors.put("bounds node[$index]: ${error.javaClass.simpleName}")
         }
         val text = runCatching { node.text }.getOrElse {
-            inaccessibleCount++
+            state.inaccessibleCount++
             errors.put("text inaccessible node[$index]: ${it.javaClass.simpleName}")
             null
         }
         val description = runCatching { node.contentDescription }.getOrElse {
-            state.inaccessible++
+            state.inaccessibleCount++
             errors.put("contentDescription inaccessible node[$index]: ${it.javaClass.simpleName}")
             null
         }
@@ -98,5 +96,4 @@ class AccessibilityCollector(
         }
     }
 
-    private var inaccessibleCount = 0
 }
