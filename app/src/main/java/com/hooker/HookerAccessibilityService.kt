@@ -70,8 +70,8 @@ class HookerAccessibilityService : AccessibilityService() {
     }
     appendLine("HOOKER_MULTI_WINDOW_END")
    }
-   dumpArmed=false
-   latestCaptureStatus=if(result.status==CoverageStatus.COMPLETE) CaptureStatus.CAPTURED else CaptureStatus.PARTIAL_COVERAGE
+   session.finish(latestDump,result.status==CoverageStatus.COMPLETE)
+   if(result.status==CoverageStatus.FAILED){session.fail();latestDump=null;latestCaptureStatus=CaptureStatus.FAILED_CAPTURE} else {latestCaptureStatus=if(result.status==CoverageStatus.COMPLETE) CaptureStatus.CAPTURED else CaptureStatus.PARTIAL_COVERAGE}
   } catch(error:Exception) {
    session.fail();latestDump=null;latestCaptureStatus=CaptureStatus.FAILED_CAPTURE
    Log.e(TAG,"Multi-window diagnostic capture failed",error)
