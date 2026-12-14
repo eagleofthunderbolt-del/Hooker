@@ -7,6 +7,7 @@ class TraversalLimitTracker(private val maxNodes: Int, private val maxDepth: Int
         private set
     var depthTruncated: Boolean = false
         private set
+    var inaccessibleCount: Int = 0
 
     fun enter(depth: Int): Boolean {
         if (depth > maxDepth) { depthTruncated = true; return false }
