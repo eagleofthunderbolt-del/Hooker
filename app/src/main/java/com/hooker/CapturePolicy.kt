@@ -65,7 +65,7 @@ internal object MultiWindowCaptureOrchestrator {
  fun <R:Any> capture(
   windows:List<WindowDescriptor>?,
   targets:Set<String>,
-  minimumTargetWindowsForCompleteCoverage:Int=2,
+  minimumTargetWindowsForUnverifiedCapture:Int=2,
   acquireRoot:(WindowDescriptor)->R?,
   packageName:(R)->String?,
   dump:(String,R)->TreeDumpResult,
@@ -75,7 +75,7 @@ internal object MultiWindowCaptureOrchestrator {
   triggerWindowId:Int?=null,
   enumerationFailure:Boolean=false
  ):MultiWindowCaptureResult {
-  require(minimumTargetWindowsForCompleteCoverage>0)
+  require(minimumTargetWindowsForUnverifiedCapture>0)
   val state=when {
    enumerationFailure -> EnumerationState.FAILED
    windows==null -> EnumerationState.UNAVAILABLE
@@ -129,7 +129,7 @@ internal object MultiWindowCaptureOrchestrator {
   val retryRequired=unknownIdentity || target==0
   val status=when {
    retryRequired -> CoverageStatus.UNAVAILABLE
-   captured==target && target>=minimumTargetWindowsForCompleteCoverage -> CoverageStatus.WINDOWS_CAPTURED_PANE_UNVERIFIED
+   captured==target && target>=minimumTargetWindowsForUnverifiedCapture -> CoverageStatus.WINDOWS_CAPTURED_PANE_UNVERIFIED
    captured>0 -> CoverageStatus.PARTIAL
    else -> CoverageStatus.FAILED
   }
@@ -143,7 +143,7 @@ internal class CaptureSessionState {
  var status=CaptureStatus.IDLE; private set
  fun arm(){armed=true;retainedOutput=null;status=CaptureStatus.ARMED}
  fun beginAttempt()=armed
- fun finish(output:String?,complete:Boolean){if(armed){armed=false;retainedOutput=output;status=if(complete)CaptureStatus.CAPTURED_PANE_UNVERIFIED else CaptureStatus.PARTIAL_COVERAGE}}
+ fun finish(output:String?,targetWindowsCaptured:Boolean){if(armed){armed=false;retainedOutput=output;status=if(targetWindowsCaptured)CaptureStatus.CAPTURED_PANE_UNVERIFIED else CaptureStatus.PARTIAL_COVERAGE}}
  fun fail(){armed=false;retainedOutput=null;status=CaptureStatus.FAILED_CAPTURE}
  fun rootFailure(terminal:Boolean){status=if(terminal)CaptureStatus.FAILED_ROOT_VALIDATION else CaptureStatus.WAITING_FOR_ROOT;if(terminal)armed=false}
  fun interrupt(){if(armed){armed=false;retainedOutput=null;status=CaptureStatus.FAILED_SERVICE_INTERRUPTED}}
