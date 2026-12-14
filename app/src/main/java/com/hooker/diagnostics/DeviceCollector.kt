@@ -13,7 +13,13 @@ object DeviceCollector {
         val wm = context.getSystemService(Context.WINDOW_SERVICE) as WindowManager
         wm.defaultDisplay.getRealMetrics(metrics)
         val rotation = wm.defaultDisplay.rotation
-        val orientation = when (rotation) {
+        val orientation = when (context.resources.configuration.orientation) {
+            android.content.res.Configuration.ORIENTATION_PORTRAIT -> "PORTRAIT"
+            android.content.res.Configuration.ORIENTATION_LANDSCAPE -> "LANDSCAPE"
+            android.content.res.Configuration.ORIENTATION_SQUARE -> "SQUARE"
+            else -> "UNKNOWN"
+        }
+        val rotationName = when (rotation) {
             0 -> "ROTATION_0"
             1 -> "ROTATION_90"
             2 -> "ROTATION_180"
@@ -32,7 +38,7 @@ object DeviceCollector {
             .put("displayHeightPx", metrics.heightPixels)
             .put("densityDpi", metrics.densityDpi)
             .put("density", metrics.density.toDouble())
-            .put("rotation", rotation)
+            .put("rotation", rotation).put("rotationName", rotationName)
             .put("orientation", orientation)
     }
 }
