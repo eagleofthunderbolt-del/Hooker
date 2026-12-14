@@ -26,8 +26,6 @@ class CaptureController(context: Context) {
             writeJson(File(dir, "device.json"), DeviceCollector.collect(app))
             writeJson(File(dir, "windows.json"), JSONObject().put("classification", "UNKNOWN")
                 .put("reason", "No accessibility window observation has been collected yet."))
-            writeJson(File(dir, "events.jsonl"), JSONObject().put("classification", "UNKNOWN")
-                .put("reason", "No accessibility events have been captured yet."))
             File(dir, "events.jsonl").writeText("", Charsets.UTF_8)
             writeJson(File(dir, "evidence-analysis.json"), JSONObject().put("observations", org.json.JSONArray()))
             writeJson(File(dir, "reliability-report.json"), JSONObject().put("captureIncomplete", false))
