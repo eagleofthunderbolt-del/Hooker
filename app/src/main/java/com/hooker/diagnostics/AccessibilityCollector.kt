@@ -43,39 +43,42 @@ class AccessibilityCollector(
     ) {
         if (!state.enter(depth)) return
         val index = output.length()
+        val unavailable = JSONArray()
+        fun <T> read(field: String, fallback: T, getter: () -> T): T = try { getter() } catch (error: Exception) {
+            state.inaccessibleCount++
+            unavailable.put(field)
+            errors.put("$field inaccessible at node[$index]: ${error.javaClass.simpleName}: ${error.message.orEmpty()}")
+            fallback
+        }
         val bounds = Rect()
         try { node.getBoundsInScreen(bounds) } catch (error: Exception) {
-            errors.put("bounds node[$index]: ${error.javaClass.simpleName}")
-        }
-        val text = runCatching { node.text }.getOrElse {
             state.inaccessibleCount++
-            errors.put("text inaccessible node[$index]: ${it.javaClass.simpleName}")
-            null
+            unavailable.put("bounds")
+            errors.put("bounds inaccessible at node[$index]: ${error.javaClass.simpleName}")
         }
-        val description = runCatching { node.contentDescription }.getOrElse {
-            state.inaccessibleCount++
-            errors.put("contentDescription inaccessible node[$index]: ${it.javaClass.simpleName}")
-            null
-        }
-        val children = runCatching { node.childCount }.getOrElse {
-            state.inaccessibleCount++
-            errors.put("childCount inaccessible node[$index]: ${it.javaClass.simpleName}")
-            0
-        }
+        val text = read("text", null as CharSequence?) { node.text }
+        val description = read("contentDescription", null as CharSequence?) { node.contentDescription }
+        val children = read("childCount", 0) { node.childCount }
+        val className = read("className", null as String?) { node.className?.toString() }
+        val viewId = read("viewIdResourceName", null as String?) { node.viewIdResourceName }
+        val visible = read("visibleToUser", false) { node.isVisibleToUser }
+        val enabled = read("enabled", false) { node.isEnabled }
+        val clickable = read("clickable", false) { node.isClickable }
+        val focusable = read("focusable", false) { node.isFocusable }
+        val focused = read("focused", false) { node.isFocused }
+        val editable = read("editable", false) { node.isEditable }
+        val scrollable = read("scrollable", false) { node.isScrollable }
         output.put(JSONObject()
             .put("captureId", java.util.UUID.randomUUID().toString())
+            .put("classification", if (unavailable.length() == 0) "OBSERVED" else "ERROR")
+            .put("unavailableFields", unavailable)
             .put("index", index).put("parentIndex", parent).put("depth", depth)
-            .put("className", runCatching { node.className?.toString() }.getOrNull())
-            .put("viewIdResourceName", runCatching { node.viewIdResourceName }.getOrNull())
+            .put("className", className).put("viewIdResourceName", viewId)
             .put("bounds", JSONObject().put("left", bounds.left).put("top", bounds.top)
                 .put("right", bounds.right).put("bottom", bounds.bottom))
-            .put("visibleToUser", runCatching { node.isVisibleToUser }.getOrDefault(false))
-            .put("enabled", runCatching { node.isEnabled }.getOrDefault(false))
-            .put("clickable", runCatching { node.isClickable }.getOrDefault(false))
-            .put("focusable", runCatching { node.isFocusable }.getOrDefault(false))
-            .put("focused", runCatching { node.isFocused }.getOrDefault(false))
-            .put("editable", runCatching { node.isEditable }.getOrDefault(false))
-            .put("scrollable", runCatching { node.isScrollable }.getOrDefault(false))
+            .put("visibleToUser", visible).put("enabled", enabled)
+            .put("clickable", clickable).put("focusable", focusable)
+            .put("focused", focused).put("editable", editable).put("scrollable", scrollable)
             .put("childCount", children)
             .put("textEvidence", PrivacyRedactor.describe(text, unredacted))
             .put("contentDescriptionEvidence", PrivacyRedactor.describe(description, unredacted)))
