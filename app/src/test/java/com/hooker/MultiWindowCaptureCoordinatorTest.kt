@@ -168,6 +168,41 @@ class MultiWindowCaptureCoordinatorTest {
   assertEquals(1,r.truncatedTreeCount)
   assertEquals(0,r.failedTreeCount)
  }
+ @Test fun chatGptTriggerWithDeepSeekOnlySnapshotRequiresRetry(){
+  val r=MultiWindowCaptureOrchestrator.capture(
+   listOf(w(1),w(2)),targets,2,
+   acquireRoot={FakeRoot(it.id,"com.deepseek.chat")},packageName={it.pkg},
+   dump={_,root->td("deepseek-${root.id}")},recycle={},
+   triggerPackage="com.openai.chatgpt",triggerEventType=32,triggerWindowId=1
+  )
+  assertTrue(r.triggerSnapshotMismatch)
+  assertTrue(r.retryRequired)
+  assertEquals(CoverageStatus.UNAVAILABLE,r.status)
+  assertEquals(ChatGptPresence.NOT_OBSERVED_IN_RETURNED_DEFAULT_DISPLAY_SNAPSHOT,r.chatgptPresence)
+ }
+ @Test fun deepSeekTriggerWithChatGptOnlySnapshotRequiresRetry(){
+  val r=MultiWindowCaptureOrchestrator.capture(
+   listOf(w(1),w(2)),targets,2,
+   acquireRoot={FakeRoot(it.id,"com.openai.chatgpt")},packageName={it.pkg},
+   dump={_,root->td("chatgpt-${root.id}")},recycle={},
+   triggerPackage="com.deepseek.chat",triggerEventType=32,triggerWindowId=2
+  )
+  assertTrue(r.triggerSnapshotMismatch)
+  assertTrue(r.retryRequired)
+  assertEquals(CoverageStatus.UNAVAILABLE,r.status)
+  assertEquals(ChatGptPresence.OBSERVED,r.chatgptPresence)
+ }
+ @Test fun matchingTriggerAndSnapshotDoesNotRequireMismatchRetry(){
+  val r=MultiWindowCaptureOrchestrator.capture(
+   listOf(w(1),w(2)),targets,2,
+   acquireRoot={FakeRoot(it.id,"com.openai.chatgpt")},packageName={it.pkg},
+   dump={_,root->td("chatgpt-${root.id}")},recycle={},
+   triggerPackage="com.openai.chatgpt",triggerEventType=32,triggerWindowId=1
+  )
+  assertFalse(r.triggerSnapshotMismatch)
+  assertFalse(r.retryRequired)
+  assertEquals(CoverageStatus.WINDOWS_CAPTURED_PANE_UNVERIFIED,r.status)
+ }
  @Test fun duplicateIdsAreCapturedOnce(){
   val r=capture(listOf(w(1),w(1),w(2)),mapOf(1 to FakeRoot(1,targets.first()),2 to FakeRoot(2,targets.first())))
   assertEquals(2,r.capturedWindows);assertEquals(1,r.records.count{it.status==WindowCaptureStatus.DUPLICATE})
