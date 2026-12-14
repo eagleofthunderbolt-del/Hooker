@@ -21,6 +21,8 @@ object DeviceCollector {
             else -> "UNKNOWN"
         }
         return JSONObject()
+            .put("classification", "OBSERVED")
+            .put("capturedAtEpochMs", System.currentTimeMillis())
             .put("manufacturer", Build.MANUFACTURER)
             .put("model", Build.MODEL)
             .put("device", Build.DEVICE)
