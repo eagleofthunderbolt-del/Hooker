@@ -62,6 +62,8 @@ class DiagnosticAccessibilityService : AccessibilityService() {
                         val inaccessible = snapshot.optInt("inaccessibleNodeCount")
                         val truncated = snapshot.optBoolean("nodesTruncated") || snapshot.optBoolean("depthTruncated")
                         snapshot.put("captureId", captureId)
+                            .put("capturedAtEpochMs", System.currentTimeMillis())
+                            .put("capturedAtElapsedRealtimeMs", SystemClock.elapsedRealtime())
                         val snapshotBytes = snapshot.toString(2).toByteArray(Charsets.UTF_8)
                         if (!controller.canStoreSnapshot(snapshotBytes.size.toLong())) {
                             snapshotStatus = "SKIPPED_STORAGE_LIMIT"
