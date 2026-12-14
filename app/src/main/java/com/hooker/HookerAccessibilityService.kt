@@ -70,7 +70,7 @@ class HookerAccessibilityService : AccessibilityService() {
     }
 
     private fun navigateAndCopy(state: WorkflowSnapshot, nodes: List<AccessibilityNodeInfo>, slot: String) {
-        if (hasLabel(nodes, STOP_LABELS)) return
+        if (hasLabel(nodes, Labels.STOP_LABELS)) return
         val scrollables = nodes.filter { it.isVisibleToUser && it.isEnabled && it.isScrollable }
         if (scrollables.isNotEmpty()) {
             val ranked = scrollables.map { node ->
@@ -80,7 +80,7 @@ class HookerAccessibilityService : AccessibilityService() {
             if (ranked.size > 1 && ranked[0].second == ranked[1].second) {
                 markUnknown("Conversation scroll container is ambiguous."); return
             }
-            if (state.scrollSteps >= MAX_SCROLL_STEPS) {
+            if (state.scrollSteps >= Labels.MAX_SCROLL_STEPS) {
                 markUnknown("Latest response was not reached within the scroll limit."); return
             }
             val fingerprint = viewportFingerprint(nodes)
@@ -93,7 +93,7 @@ class HookerAccessibilityService : AccessibilityService() {
             }
         }
 
-        val copies = nodes.filter { it.isVisibleToUser && it.isEnabled && hasExactLabel(it, COPY_LABELS) &&
+        val copies = nodes.filter { it.isVisibleToUser && it.isEnabled && hasExactLabel(it, Labels.COPY_LABELS) &&
             (it.isClickable || it.actionList.any { action -> action.id == AccessibilityNodeInfo.ACTION_CLICK }) }
         if (copies.isEmpty()) { markUnknown("No accessible Copy control at the latest scroll boundary."); return }
         val rankedCopies = copies.map { node ->
@@ -152,7 +152,7 @@ class HookerAccessibilityService : AccessibilityService() {
             ?: return markUnknown("Source response disappeared before submission.")
         val matching = nodes.filter { it.isVisibleToUser && it.isEditable && it.text?.toString() == response.exactText }
         if (matching.size != 1) { markUnknown("Exact composer read-back is not uniquely verified."); return }
-        val sends = nodes.filter { it.isVisibleToUser && it.isEnabled && hasExactLabel(it, SEND_LABELS) &&
+        val sends = nodes.filter { it.isVisibleToUser && it.isEnabled && hasExactLabel(it, Labels.SEND_LABELS) &&
             (it.isClickable || it.actionList.any { action -> action.id == AccessibilityNodeInfo.ACTION_CLICK }) }
         if (sends.isEmpty()) { markUnknown("No enabled Send control was recognized."); return }
         val ranked = sends.map { node ->
@@ -177,7 +177,7 @@ class HookerAccessibilityService : AccessibilityService() {
         val messageVisible = nodes.any { !it.isEditable && it.isVisibleToUser && it.text?.toString() == response.exactText }
         if (empty && messageVisible) {
             saveState(state.copy(phase = WorkflowPhase.FINDING_DESTINATION_REPLY, scrollSteps = 0, previousViewport = ""))
-        } else if (state.scrollSteps >= SUBMISSION_VERIFY_EVENTS) {
+        } else if (state.scrollSteps >= Labels.SUBMISSION_VERIFY_EVENTS) {
             markUnknown("Send was dispatched once, but the UI did not prove the exact message was submitted.")
         } else saveState(state.copy(scrollSteps = state.scrollSteps + 1))
     }
@@ -231,10 +231,10 @@ class HookerAccessibilityService : AccessibilityService() {
     private fun Rect.flatten() = "${left},${top},${right},${bottom}"
 
     private object Labels {
-        const val MAX_SCROLL_STEPS = 60
-        const val SUBMISSION_VERIFY_EVENTS = 20
-        val COPY_LABELS = setOf("copy", "copy response")
-        val SEND_LABELS = setOf("send", "send message", "send prompt", "send message to chatgpt")
-        val STOP_LABELS = setOf("stop", "stop generating", "stop response")
+        const val Labels.MAX_SCROLL_STEPS = 60
+        const val Labels.SUBMISSION_VERIFY_EVENTS = 20
+        val Labels.COPY_LABELS = setOf("copy", "copy response")
+        val Labels.SEND_LABELS = setOf("send", "send message", "send prompt", "send message to chatgpt")
+        val Labels.STOP_LABELS = setOf("stop", "stop generating", "stop response")
     }
 }
