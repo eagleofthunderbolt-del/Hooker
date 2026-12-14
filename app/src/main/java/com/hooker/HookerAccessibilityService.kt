@@ -13,6 +13,7 @@ class HookerAccessibilityService : AccessibilityService() {
   @Volatile private var targetPackages:Set<String> = emptySet()
   @Volatile var latestDump:String?=null; private set
   @Volatile internal var latestCaptureStatus:CaptureStatus=CaptureStatus.IDLE; private set
+  @Volatile internal var latestTreeCoverage:String="UNKNOWN"; private set
   fun configureTargetPackages(packages:Set<String>){targetPackages=packages.toSet()}
   fun armTreeDump():Boolean=activeService?.armDump()?:false
   fun isConnected()=activeService!=null
@@ -51,7 +52,7 @@ class HookerAccessibilityService : AccessibilityService() {
   }
   if(windows.isEmpty()) {
    val empty=MultiWindowCaptureOrchestrator.capture<android.view.accessibility.AccessibilityNodeInfo>(
-    emptyList(),targets,acquireRoot={null},packageName={null},dump={_,_->""},recycle={}
+    emptyList(),targets,acquireRoot={null},packageName={null},dump={_,_->TreeDumpResult("",TreeTraversalSummary(TraversalStatus.FAILED,0,0,emptySet(),"EmptySnapshot"))},recycle={}
    )
    applyAttemptResult(empty.copy(triggerPackage=eventPackage,triggerEventType=eventType,triggerWindowId=eventWindowId))
    return
@@ -69,7 +70,7 @@ class HookerAccessibilityService : AccessibilityService() {
     minimumTargetWindowsForCompleteCoverage=2,
     acquireRoot={ descriptor -> owned.firstOrNull { it.id==descriptor.id }?.root },
     packageName={ root -> root.packageName?.toString() },
-    dump={ pkg,root -> AccessibilityTreeDumper.dump(pkg,root) },
+    dump={ pkg,root -> AccessibilityTreeDumper.dumpResult(pkg,root) },
     recycle={ root -> root.recycle() },
     triggerPackage=eventPackage,
     triggerEventType=eventType,
@@ -89,6 +90,9 @@ class HookerAccessibilityService : AccessibilityService() {
   appendLine("enumerationState=${result.enumerationState}")
   appendLine("chatgptPresence=${result.chatgptPresence}")
   appendLine("qualifiedPaneCount=${result.qualifiedPaneCount}")
+  appendLine("treeCompleteCount=${result.completeTreeCount}")
+  appendLine("treeTruncatedCount=${result.truncatedTreeCount}")
+  appendLine("treeFailedCount=${result.failedTreeCount}")
   appendLine("triggerPackage=${result.triggerPackage}")
   appendLine("triggerEventType=${result.triggerEventType}")
   appendLine("triggerWindowId=${result.triggerWindowId}")
@@ -97,7 +101,7 @@ class HookerAccessibilityService : AccessibilityService() {
   appendLine("targetWindows=${result.targetWindows}")
   appendLine("capturedWindows=${result.capturedWindows}")
   result.records.forEach { record ->
-   appendLine("WINDOW id=${record.windowId} type=${record.windowType} bounds=${record.bounds} package=${record.packageName} identity=${record.identityCategory} status=${record.status}")
+   appendLine("WINDOW id=${record.windowId} type=${record.windowType} bounds=${record.bounds} package=${record.packageName} identity=${record.identityCategory} status=${record.status} treeStatus=${record.treeSummary?.status ?: "UNKNOWN"} truncationReasons=${record.treeSummary?.truncationReasons?.joinToString(",") ?: "none"}")
    record.dump?.let(::append)
   }
   appendLine("HOOKER_MULTI_WINDOW_END")
@@ -105,6 +109,12 @@ class HookerAccessibilityService : AccessibilityService() {
  private fun applyAttemptResult(result:MultiWindowCaptureResult) {
   latestCaptureStatus=attempts.record(result,::renderResult)
   latestDump=attempts.session.retainedOutput
+  latestTreeCoverage=when {
+   result.failedTreeCount>0 -> if(result.truncatedTreeCount>0) "MIXED_TRUNCATED_AND_FAILED" else "FAILED"
+   result.truncatedTreeCount>0 -> "TRUNCATED"
+   result.completeTreeCount>0 -> "COMPLETE"
+   else -> "UNKNOWN"
+  }
  }
  private fun recordUnavailable(state:EnumerationState,eventPackage:String,eventType:Int,eventWindowId:Int) {
   val result=MultiWindowCaptureOrchestrator.capture<android.view.accessibility.AccessibilityNodeInfo>(
