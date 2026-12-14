@@ -37,14 +37,24 @@ class HookerAccessibilityService : AccessibilityService() {
   if(event.eventType!=AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED &&
      event.eventType!=AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED &&
      event.eventType!=AccessibilityEvent.TYPE_WINDOWS_CHANGED)return
-  captureInteractiveWindows(targets)
+  captureInteractiveWindows(targets,eventPkg,event.eventType,event.windowId)
  }
- private fun captureInteractiveWindows(targets:Set<String>) {
+ private fun captureInteractiveWindows(targets:Set<String>,eventPackage:String,eventType:Int,eventWindowId:Int) {
   val windows=try { getWindows() } catch(error:Exception) {
-   recordUnavailable("window_enumeration_exception");return
+   recordUnavailable(EnumerationState.FAILED,eventPackage,eventType,eventWindowId)
+   Log.w(TAG,"Window enumeration failed",error)
+   return
   }
-  if(windows.isNullOrEmpty()) {
-   recordUnavailable("interactive_window_list_empty_or_unavailable");return
+  if(windows==null) {
+   recordUnavailable(EnumerationState.UNAVAILABLE,eventPackage,eventType,eventWindowId)
+   return
+  }
+  if(windows.isEmpty()) {
+   val empty=MultiWindowCaptureOrchestrator.capture<android.view.accessibility.AccessibilityNodeInfo>(
+    emptyList(),targets,acquireRoot={null},packageName={null},dump={_,_->""},recycle={}
+   )
+   applyAttemptResult(empty.copy(triggerPackage=eventPackage,triggerEventType=eventType,triggerWindowId=eventWindowId))
+   return
   }
   val owned=windows.toList()
   try {
@@ -60,7 +70,10 @@ class HookerAccessibilityService : AccessibilityService() {
     acquireRoot={ descriptor -> owned.firstOrNull { it.id==descriptor.id }?.root },
     packageName={ root -> root.packageName?.toString() },
     dump={ pkg,root -> AccessibilityTreeDumper.dump(pkg,root) },
-    recycle={ root -> root.recycle() }
+    recycle={ root -> root.recycle() },
+    triggerPackage=eventPackage,
+    triggerEventType=eventType,
+    triggerWindowId=eventWindowId
    )
    applyAttemptResult(result)
   } catch(error:Exception) {
@@ -73,12 +86,18 @@ class HookerAccessibilityService : AccessibilityService() {
  private fun renderResult(result:MultiWindowCaptureResult)=buildString {
   appendLine("HOOKER_MULTI_WINDOW_BEGIN")
   appendLine("coverage=${result.status}")
+  appendLine("enumerationState=${result.enumerationState}")
+  appendLine("chatgptPresence=${result.chatgptPresence}")
+  appendLine("qualifiedPaneCount=${result.qualifiedPaneCount}")
+  appendLine("triggerPackage=${result.triggerPackage}")
+  appendLine("triggerEventType=${result.triggerEventType}")
+  appendLine("triggerWindowId=${result.triggerWindowId}")
   appendLine("discoveredWindows=${result.discoveredWindows}")
   appendLine("uniqueWindows=${result.uniqueWindows}")
   appendLine("targetWindows=${result.targetWindows}")
   appendLine("capturedWindows=${result.capturedWindows}")
   result.records.forEach { record ->
-   appendLine("WINDOW id=${record.windowId} type=${record.windowType} bounds=${record.bounds} package=${record.packageName} status=${record.status}")
+   appendLine("WINDOW id=${record.windowId} type=${record.windowType} bounds=${record.bounds} package=${record.packageName} identity=${record.identityCategory} status=${record.status}")
    record.dump?.let(::append)
   }
   appendLine("HOOKER_MULTI_WINDOW_END")
@@ -87,10 +106,14 @@ class HookerAccessibilityService : AccessibilityService() {
   latestCaptureStatus=attempts.record(result,::renderResult)
   latestDump=attempts.session.retainedOutput
  }
- private fun recordUnavailable(reason:String) {
-  val unavailable=MultiWindowCaptureResult(CoverageStatus.UNAVAILABLE,0,0,0,0,emptyList(),true)
-  applyAttemptResult(unavailable)
-  Log.w(TAG,"Multi-window capture unavailable: $reason attempt=${attempts.attemptCount}/5")
+ private fun recordUnavailable(state:EnumerationState,eventPackage:String,eventType:Int,eventWindowId:Int) {
+  val result=MultiWindowCaptureOrchestrator.capture<android.view.accessibility.AccessibilityNodeInfo>(
+   windows=null,targets=targetPackages,acquireRoot={null},packageName={null},dump={_,_->""},recycle={},
+   triggerPackage=eventPackage,triggerEventType=eventType,triggerWindowId=eventWindowId,
+   enumerationFailure=state==EnumerationState.FAILED
+  )
+  applyAttemptResult(result.copy(enumerationState=state))
+  Log.w(TAG,"Multi-window capture unavailable: $state attempt=${attempts.attemptCount}/5")
  }
  override fun onInterrupt(){
   if(attempts.session.armed){attempts.interrupt();latestDump=null;latestCaptureStatus=CaptureStatus.FAILED_SERVICE_INTERRUPTED}
