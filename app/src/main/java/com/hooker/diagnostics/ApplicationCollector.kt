@@ -11,7 +11,7 @@ object ApplicationCollector {
             .put("classification", "UNKNOWN").put("reason", "Accessibility event did not identify a package.")
         return try {
             val info = context.packageManager.getPackageInfo(packageName, 0)
-            val label = try { context.packageManager.getApplicationLabel(info.applicationInfo).toString() }
+            val label = try { info.applicationInfo?.let { context.packageManager.getApplicationLabel(it).toString() } }
                 catch (_: Exception) { null }
             JSONObject().put("classification", "OBSERVED")
                 .put("packageName", packageName).put("applicationLabel", label ?: JSONObject.NULL)
