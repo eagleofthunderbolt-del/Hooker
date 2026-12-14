@@ -7,6 +7,7 @@ import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.provider.Settings
+import android.provider.DocumentsContract
 import android.widget.ArrayAdapter
 import android.widget.Button
 import android.widget.CheckBox
@@ -177,7 +178,10 @@ class MainActivity : Activity() {
             }
             startActivity(Intent.createChooser(share, "Share validated Hooker evidence ZIP"))
             toast(if (result.complete) "Export validated." else "Export validated but marked INCOMPLETE. Inspect manifest warnings.")
-        }.onFailure { toast("Export failed: ${it.message}") }
+        }.onFailure {
+            val partialRemoved = runCatching { DocumentsContract.deleteDocument(contentResolver, uri) }.getOrDefault(false)
+            toast("Export failed: ${it.message}. ${if (partialRemoved) "The partial document was removed." else "The incomplete destination was not shared; remove any partial file manually."}")
+        }
         refresh()
     }
     override fun onResume() {
