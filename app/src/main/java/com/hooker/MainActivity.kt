@@ -57,6 +57,10 @@ class MainActivity : Activity() {
             text = "Refresh installed-app check"
             setOnClickListener { refreshTargets() }
         }
+        val diagnosticCenter = Button(this).apply {
+            text = "Open Diagnostic Center"
+            setOnClickListener { startActivity(Intent(this@MainActivity, DiagnosticCenterActivity::class.java)) }
+        }
 
         val layout = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -71,6 +75,7 @@ class MainActivity : Activity() {
             addView(copy)
             addView(save)
             addView(refresh)
+            addView(diagnosticCenter)
             addView(status)
         }
         setContentView(layout)
