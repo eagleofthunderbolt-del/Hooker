@@ -8,7 +8,7 @@ import android.view.accessibility.AccessibilityEvent
 /** Diagnostic-only service: no clicks, typing, launching, or submissions. */
 class HookerAccessibilityService : AccessibilityService() {
  companion object {
-  private const val TAG="Hooker"; private const val MAX_ROOT_ATTEMPTS=5
+  private const val TAG="Hooker"
   @Volatile private var activeService:HookerAccessibilityService?=null
   @Volatile private var targetPackages:Set<String> = emptySet()
   @Volatile var latestDump:String?=null; private set
@@ -17,8 +17,7 @@ class HookerAccessibilityService : AccessibilityService() {
   fun armTreeDump():Boolean=activeService?.armDump()?:false
   fun isConnected()=activeService!=null
  }
- private val session=CaptureSessionState()
- private val retry=RootRetryPolicy(MAX_ROOT_ATTEMPTS)
+ private val attempts=CaptureAttemptController(maxAttempts=5)
  override fun onServiceConnected(){
   super.onServiceConnected()
   activeService=this
@@ -27,10 +26,11 @@ class HookerAccessibilityService : AccessibilityService() {
  }
  private fun armDump():Boolean {
   if(targetPackages.isEmpty())return false
-  latestDump=null;latestCaptureStatus=CaptureStatus.ARMED;retry.reset();session.arm();return true
+  attempts.arm();latestDump=null;latestCaptureStatus=CaptureStatus.ARMED
+  return true
  }
  override fun onAccessibilityEvent(event:AccessibilityEvent?) {
-  if(event==null || !session.beginAttempt())return
+  if(event==null || !attempts.session.beginAttempt())return
   val targets=targetPackages
   val eventPkg=event.packageName?.toString()?:return
   if(eventPkg !in targets)return
@@ -57,28 +57,14 @@ class HookerAccessibilityService : AccessibilityService() {
     windows=descriptors,
     targets=targets,
     minimumTargetWindowsForCompleteCoverage=2,
-    acquireRoot={ descriptor ->
-     owned.firstOrNull { it.id==descriptor.id }?.root
-    },
+    acquireRoot={ descriptor -> owned.firstOrNull { it.id==descriptor.id }?.root },
     packageName={ root -> root.packageName?.toString() },
     dump={ pkg,root -> AccessibilityTreeDumper.dump(pkg,root) },
     recycle={ root -> root.recycle() }
    )
-   if(result.retryRequired) {
-    recordUnavailable("snapshot_has_unknown_or_no_validated_target_identity",result)
-    return
-   }
-   latestDump=renderResult(result)
-   session.finish(latestDump,result.status==CoverageStatus.COMPLETE)
-   latestCaptureStatus=when(result.status) {
-    CoverageStatus.COMPLETE -> CaptureStatus.CAPTURED
-    CoverageStatus.PARTIAL -> CaptureStatus.PARTIAL_COVERAGE
-    CoverageStatus.UNAVAILABLE -> CaptureStatus.WAITING_FOR_ROOT
-    CoverageStatus.FAILED -> CaptureStatus.FAILED_CAPTURE
-   }
-   if(result.status==CoverageStatus.FAILED) { session.fail();latestDump=null }
+   applyAttemptResult(result)
   } catch(error:Exception) {
-   session.fail();latestDump=null;latestCaptureStatus=CaptureStatus.FAILED_CAPTURE
+   attempts.session.fail();latestDump=null;latestCaptureStatus=CaptureStatus.FAILED_CAPTURE
    Log.e(TAG,"Multi-window diagnostic capture failed",error)
   } finally {
    CaptureResourceCleanup.recycleAll(owned) { it.recycle() }
@@ -97,30 +83,25 @@ class HookerAccessibilityService : AccessibilityService() {
   }
   appendLine("HOOKER_MULTI_WINDOW_END")
  }
- private fun recordUnavailable(reason:String,result:MultiWindowCaptureResult?=null) {
-  val terminal=retry.recordFailure()
-  if(terminal && result!=null && result.capturedWindows>0) {
-   // After bounded retries, retain only the final attempt's validated target trees as PARTIAL.
-   latestDump=renderResult(result.copy(status=CoverageStatus.PARTIAL,retryRequired=false))
-   session.finish(latestDump,false)
-   latestCaptureStatus=CaptureStatus.PARTIAL_COVERAGE
-  } else {
-   session.rootFailure(terminal)
-   if(terminal) { latestDump=null;latestCaptureStatus=CaptureStatus.FAILED_ROOT_VALIDATION }
-   else latestCaptureStatus=CaptureStatus.WAITING_FOR_ROOT
-  }
-  Log.w(TAG,"Multi-window capture unavailable: $reason attempt=${retry.attemptCount}/$MAX_ROOT_ATTEMPTS")
+ private fun applyAttemptResult(result:MultiWindowCaptureResult) {
+  latestCaptureStatus=attempts.record(result,::renderResult)
+  latestDump=attempts.session.retainedOutput
+ }
+ private fun recordUnavailable(reason:String) {
+  val unavailable=MultiWindowCaptureResult(CoverageStatus.UNAVAILABLE,0,0,0,0,emptyList(),true)
+  applyAttemptResult(unavailable)
+  Log.w(TAG,"Multi-window capture unavailable: $reason attempt=${attempts.attemptCount}/5")
  }
  override fun onInterrupt(){
-  if(session.armed){session.interrupt();retry.reset();latestDump=null;latestCaptureStatus=CaptureStatus.FAILED_SERVICE_INTERRUPTED}
+  if(attempts.session.armed){attempts.interrupt();latestDump=null;latestCaptureStatus=CaptureStatus.FAILED_SERVICE_INTERRUPTED}
   Log.w(TAG,"Accessibility service interrupted")
  }
  override fun onDestroy(){
   if(activeService===this){
-   if(session.armed){session.destroy();latestDump=null;latestCaptureStatus=CaptureStatus.FAILED_SERVICE_STOPPED}
+   if(attempts.session.armed){attempts.destroy();latestDump=null;latestCaptureStatus=CaptureStatus.FAILED_SERVICE_STOPPED}
    activeService=null
   }
-  session.destroy()
+  attempts.destroy()
   super.onDestroy()
  }
 }
