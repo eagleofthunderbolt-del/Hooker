@@ -135,8 +135,7 @@ class MainActivity : Activity() {
         for (info in launchables) {
             val activityInfo = info.activityInfo ?: continue
             val label = info.loadLabel(packageManager)?.toString() ?: continue
-            if (label.contains("ChatGPT", ignoreCase = true) ||
-                label.contains("DeepSeek", ignoreCase = true)) {
+            if (TargetApplications.isSupportedPackage(activityInfo.packageName)) {
                 found[activityInfo.packageName] = label
             }
         }
