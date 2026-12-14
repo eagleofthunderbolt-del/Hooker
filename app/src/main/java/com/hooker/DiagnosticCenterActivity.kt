@@ -44,6 +44,7 @@ class DiagnosticCenterActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        DiagnosticModeGuard.setActive(this, true)
         status = TextView(this).apply { textSize = 14f }
         panel = TextView(this).apply { textSize = 14f }
         consent = CheckBox(this).apply {
@@ -54,6 +55,7 @@ class DiagnosticCenterActivity : Activity() {
         root.addView(TextView(this).apply { text = "Hooker Diagnostic Center"; textSize = 25f })
         root.addView(TextView(this).apply { text = "Passive, application-independent observation. This subsystem never clicks, types, submits, or modifies target applications." })
         root.addView(button("Accessibility Settings") { startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) })
+        root.addView(button("Exit Diagnostic Center") { DiagnosticModeGuard.setActive(this, false); finish() })
         root.addView(consent)
         root.addView(button("Start Capture") {
             runCatching { CaptureController(this).start(consent.isChecked); consent.isChecked = false; refresh() }
@@ -184,6 +186,12 @@ class DiagnosticCenterActivity : Activity() {
         }
         refresh()
     }
+    @Deprecated("Use the Exit Diagnostic Center control to leave diagnostic mode explicitly")
+    override fun onBackPressed() {
+        DiagnosticModeGuard.setActive(this, false)
+        super.onBackPressed()
+    }
+
     override fun onResume() {
         super.onResume()
         refresh()
