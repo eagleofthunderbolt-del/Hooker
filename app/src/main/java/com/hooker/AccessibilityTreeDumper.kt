@@ -17,111 +17,113 @@ object AccessibilityTreeDumper {
         "close", "cancel", "retry", "read aloud"
     )
 
-    private data class TraversalState(
-        var visited: Int = 0,
-        var emitted: Int = 0,
-        var truncated: Boolean = false
-    )
+    fun dump(packageName: String, root: AccessibilityNodeInfo?): String =
+        dumpResult(packageName, root).text
 
-    private data class NodeResult(val text: String, val included: Boolean)
-
-    fun dump(packageName: String, root: AccessibilityNodeInfo?): String {
+    internal fun dumpResult(packageName: String, root: AccessibilityNodeInfo?): TreeDumpResult {
         if (root == null) {
-            return "HOOKER_DUMP_BEGIN\npackage=$packageName\nroot=null\nHOOKER_DUMP_END"
+            val summary = TreeTraversalSummary(TraversalStatus.FAILED, 0, 0, emptySet(), "RootUnavailable")
+            return TreeDumpResult(
+                "HOOKER_DUMP_BEGIN\npackage=$packageName\ntraversalStatus=FAILED\ntraversalFailure=RootUnavailable\nHOOKER_DUMP_END",
+                summary
+            )
         }
 
-        val state = TraversalState()
         val snapshot = AccessibilityNodeInfo.obtain(root)
-        val treeText: String
+        val traversal: TreeTraversalOutput
         try {
-            treeText = visit(snapshot, 0, 0, state).text
+            traversal = TreeTraversal.walk(
+                root = snapshot,
+                maxNodes = MAX_NODES,
+                maxDepth = MAX_DEPTH,
+                childCount = { it.childCount },
+                childAt = { node, index -> node.getChild(index) },
+                matches = { node ->
+                    val description = node.contentDescription?.toString()
+                    node.isEditable || node.isClickable || node.isScrollable ||
+                        !node.viewIdResourceName.isNullOrBlank() || !description.isNullOrBlank()
+                },
+                render = { node, depth, index, ancestorOnly ->
+                    val rawDescription = node.contentDescription?.toString()
+                    val bounds = Rect()
+                    node.getBoundsInScreen(bounds)
+                    renderNodeDiagnostic(
+                        depth = depth,
+                        index = index,
+                        className = node.className?.toString(),
+                        viewId = node.viewIdResourceName,
+                        rawDescription = rawDescription,
+                        editable = node.isEditable,
+                        clickable = node.isClickable,
+                        scrollable = node.isScrollable,
+                        visible = node.isVisibleToUser,
+                        enabled = node.isEnabled,
+                        boundsLeft = bounds.left,
+                        boundsTop = bounds.top,
+                        boundsRight = bounds.right,
+                        boundsBottom = bounds.bottom,
+                        childCount = node.childCount,
+                        ancestorOnly = ancestorOnly
+                    )
+                },
+                release = { it.recycle() }
+            )
         } finally {
             snapshot.recycle()
         }
 
-        return buildString {
+        val summary = traversal.summary
+        val text = buildString {
             appendLine("HOOKER_DUMP_BEGIN")
             appendLine("package=$packageName")
-            appendLine("visitedNodes=${state.visited}")
-            appendLine("emittedNodes=${state.emitted}")
-            appendLine("truncated=${state.truncated}")
+            appendLine("visitedNodes=${summary.visitedNodes}")
+            appendLine("emittedNodes=${summary.emittedNodes}")
+            appendLine("traversalStatus=${summary.status}")
+            appendLine("truncationReasons=${summary.truncationReasons.joinToString(",")}")
+            appendLine("traversalFailure=${summary.failure ?: "none"}")
             appendLine("FILTER: editable, clickable, scrollable, resource-ID, or described nodes; required ancestors retained")
-            if (treeText.isNotEmpty()) append(treeText)
+            if (traversal.text.isNotEmpty()) append(traversal.text)
             appendLine()
             appendLine("HOOKER_DUMP_END")
             appendLine("characters=${length}")
         }
+        return TreeDumpResult(text, summary)
     }
 
-    private fun visit(
-        node: AccessibilityNodeInfo,
+    internal fun renderNodeDiagnostic(
         depth: Int,
         index: Int,
-        state: TraversalState
-    ): NodeResult {
-        if (depth > MAX_DEPTH || state.visited >= MAX_NODES) {
-            state.truncated = true
-            return NodeResult("", false)
-        }
-
-        state.visited++
-        val rawDescription = node.contentDescription?.toString()
-        val hasDescription = !rawDescription.isNullOrBlank()
-        val ownMatch = node.isEditable || node.isClickable || node.isScrollable ||
-            !node.viewIdResourceName.isNullOrBlank() || hasDescription
-
-        val childText = StringBuilder()
-        var hasIncludedDescendant = false
-        val childCount = node.childCount
-        for (childIndex in 0 until childCount) {
-            if (state.visited >= MAX_NODES) {
-                state.truncated = true
-                break
-            }
-            val child = node.getChild(childIndex) ?: continue
-            try {
-                val childResult = visit(child, depth + 1, childIndex, state)
-                if (childResult.included) {
-                    hasIncludedDescendant = true
-                    childText.append(childResult.text)
-                }
-            } finally {
-                child.recycle()
-            }
-        }
-
-        val include = ownMatch || hasIncludedDescendant
-        if (!include) return NodeResult("", false)
-
-        val bounds = Rect()
-        node.getBoundsInScreen(bounds)
-        val description = safeDescription(rawDescription)
-        val indent = "  ".repeat(depth.coerceAtMost(20))
-        val line = buildString {
-            append(indent)
-            append("node depth=").append(depth)
-            append(" index=").append(index)
-            append(" class=").append(node.className ?: "null")
-            append(" viewId=").append(node.viewIdResourceName ?: "null")
-            append(" contentDescription=").append(description)
-            append(" contentDescriptionLength=").append(rawDescription?.length ?: 0)
-            append(" editable=").append(node.isEditable)
-            append(" clickable=").append(node.isClickable)
-            append(" scrollable=").append(node.isScrollable)
-            append(" visible=").append(node.isVisibleToUser)
-            append(" enabled=").append(node.isEnabled)
-            append(" bounds=[").append(bounds.left).append(",").append(bounds.top)
-                .append(",").append(bounds.right).append(",").append(bounds.bottom).append("]")
-            append(" childCount=").append(childCount)
-            if (!ownMatch) append(" ancestorOnly=true")
-            appendLine()
-        }
-
-        state.emitted++
-        return NodeResult(buildString {
-            append(line)
-            append(childText)
-        }, true)
+        className: String?,
+        viewId: String?,
+        rawDescription: String?,
+        editable: Boolean,
+        clickable: Boolean,
+        scrollable: Boolean,
+        visible: Boolean,
+        enabled: Boolean,
+        boundsLeft: Int,
+        boundsTop: Int,
+        boundsRight: Int,
+        boundsBottom: Int,
+        childCount: Int,
+        ancestorOnly: Boolean
+    ): String = buildString {
+        append("  ".repeat(depth.coerceAtMost(20)))
+        append("node depth=").append(depth)
+        append(" index=").append(index)
+        append(" class=").append(className ?: "null")
+        append(" viewId=").append(viewId ?: "null")
+        append(" contentDescription=").append(safeDescription(rawDescription))
+        append(" editable=").append(editable)
+        append(" clickable=").append(clickable)
+        append(" scrollable=").append(scrollable)
+        append(" visible=").append(visible)
+        append(" enabled=").append(enabled)
+        append(" bounds=[").append(boundsLeft).append(",").append(boundsTop)
+            .append(",").append(boundsRight).append(",").append(boundsBottom).append("]")
+        append(" childCount=").append(childCount)
+        if (ancestorOnly) append(" ancestorOnly=true")
+        appendLine()
     }
 
     private fun safeDescription(value: String?): String {

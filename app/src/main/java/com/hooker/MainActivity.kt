@@ -25,12 +25,9 @@ class MainActivity : Activity() {
             text = "Read-only diagnostic mode. Raw chat text is not accessed or stored."
         }
         packages = TextView(this)
-
         val settings = Button(this).apply {
             text = "Open accessibility settings"
-            setOnClickListener {
-                startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
-            }
+            setOnClickListener { startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) }
         }
         val dump = Button(this).apply {
             text = "Arm Dump Tree"
@@ -45,26 +42,13 @@ class MainActivity : Activity() {
                 }
             }
         }
-        val copy = Button(this).apply {
-            text = "Copy Dump"
-            setOnClickListener { copyDump() }
-        }
-        val save = Button(this).apply {
-            text = "Save Dump to File"
-            setOnClickListener { saveDump() }
-        }
-        val refresh = Button(this).apply {
-            text = "Refresh installed-app check"
-            setOnClickListener { refreshTargets() }
-        }
-
+        val copy = Button(this).apply { text = "Copy Dump"; setOnClickListener { copyDump() } }
+        val save = Button(this).apply { text = "Save Dump to File"; setOnClickListener { saveDump() } }
+        val refresh = Button(this).apply { text = "Refresh installed-app check"; setOnClickListener { refreshTargets() } }
         val layout = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(32, 48, 32, 32)
-            addView(TextView(this@MainActivity).apply {
-                text = "Hooker diagnostics"
-                textSize = 24f
-            })
+            addView(TextView(this@MainActivity).apply { text = "Hooker diagnostics"; textSize = 24f })
             addView(packages)
             addView(settings)
             addView(dump)
@@ -82,7 +66,23 @@ class MainActivity : Activity() {
         val currentDump = HookerAccessibilityService.latestDump
         if (currentDump != null && currentDump !== displayedDump) {
             displayedDump = currentDump
-            status.text = "Diagnostic dump captured in memory (${currentDump.length} characters). Copy or save it from this screen."
+            status.text = "Target-window capture: ${HookerAccessibilityService.latestCaptureStatus}. Tree traversal: ${HookerAccessibilityService.latestTreeCoverage}. Pane identity: UNKNOWN (0 qualified panes). Output: ${currentDump.length} characters. Copy or save the diagnostic output."
+            return
+        }
+        when (HookerAccessibilityService.latestCaptureStatus) {
+            CaptureStatus.FAILED_ROOT_VALIDATION ->
+                status.text = "Capture stopped: no matching target-app accessibility root became available after 5 qualifying updates. Arm a new capture and retry."
+            CaptureStatus.FAILED_CAPTURE ->
+                status.text = "Capture failed while reading the target accessibility tree. No dump was retained. Arm a new capture to retry."
+            CaptureStatus.FAILED_SERVICE_INTERRUPTED ->
+                status.text = "Capture was cancelled because Android interrupted the Accessibility Service. Arm a new capture after the service resumes."
+            CaptureStatus.CAPTURED_PANE_UNVERIFIED ->
+                status.text = "Target windows captured; pane identity is UNKNOWN. Tree traversal: ${HookerAccessibilityService.latestTreeCoverage}. Do not treat this as proof of two distinct panes."
+            CaptureStatus.PARTIAL_COVERAGE ->
+                status.text = "Partial target-window capture. Pane identity is UNKNOWN; do not treat this as a complete split-screen dump."
+            CaptureStatus.FAILED_SERVICE_STOPPED ->
+                status.text = "Capture was interrupted because the Accessibility Service stopped. Re-enable the service if needed, then arm a new capture."
+            else -> Unit
         }
     }
 
@@ -119,15 +119,12 @@ class MainActivity : Activity() {
     private fun refreshTargets() {
         val launcherIntent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
         @Suppress("DEPRECATION")
-        val launchables: List<ResolveInfo> =
-            packageManager.queryIntentActivities(launcherIntent, 0)
-
+        val launchables: List<ResolveInfo> = packageManager.queryIntentActivities(launcherIntent, 0)
         val found = linkedMapOf<String, String>()
         for (info in launchables) {
             val activityInfo = info.activityInfo ?: continue
             val label = info.loadLabel(packageManager)?.toString() ?: continue
-            if (label.contains("ChatGPT", ignoreCase = true) ||
-                label.contains("DeepSeek", ignoreCase = true)) {
+            if (TargetApplications.isSupportedPackage(activityInfo.packageName)) {
                 found[activityInfo.packageName] = label
             }
         }
@@ -135,8 +132,7 @@ class MainActivity : Activity() {
         packages.text = if (found.isEmpty()) {
             "No launchable apps named ChatGPT or DeepSeek were detected."
         } else {
-            "Detected target applications:\n" +
-                found.entries.joinToString("\n") { (pkg, label) -> "$label ($pkg)" }
+            "Detected target applications:\n" + found.entries.joinToString("\n") { (pkg, label) -> "$label ($pkg)" }
         }
         HookerAccessibilityService.configureTargetPackages(detectedTargets)
     }
