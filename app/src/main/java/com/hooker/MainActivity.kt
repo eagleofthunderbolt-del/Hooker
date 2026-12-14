@@ -1,143 +1,353 @@
 package com.hooker
 
 import android.app.Activity
-import android.content.ClipData
 import android.content.ClipboardManager
+import android.content.ClipData
 import android.content.Intent
-import android.content.pm.ResolveInfo
 import android.os.Bundle
-import android.provider.Settings
+import android.widget.ArrayAdapter
 import android.widget.Button
 import android.widget.LinearLayout
+import android.widget.Spinner
 import android.widget.TextView
 import android.widget.Toast
 import java.io.File
+import java.security.MessageDigest
+import java.util.UUID
 
 class MainActivity : Activity() {
+    private lateinit var sourceSpinner: Spinner
+    private lateinit var destinationSpinner: Spinner
     private lateinit var status: TextView
-    private lateinit var packages: TextView
-    private var detectedTargets: Set<String> = emptySet()
-    private var displayedDump: String? = null
+    private var pendingCaptureAction: String? = null
+    private var captureHandled = false
+    private data class Endpoint(val packageName: String, val label: String)
+    private val endpoints by lazy {
+        listOf(Endpoint("agogo.browser", "Agogo"), Endpoint("com.openai.chatgpt", "ChatGPT"))
+            .filter { packageManager.getLaunchIntentForPackage(it.packageName) != null }
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        status = TextView(this).apply {
-            text = "Read-only diagnostic mode. Raw chat text is not accessed or stored."
+        sourceSpinner = Spinner(this)
+        destinationSpinner = Spinner(this)
+        status = TextView(this).apply { textSize = 15f }
+        val adapter = ArrayAdapter(this, android.R.layout.simple_spinner_item, endpoints.map { it.label }).also {
+            it.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item)
         }
-        packages = TextView(this)
-
-        val settings = Button(this).apply {
-            text = "Open accessibility settings"
+        sourceSpinner.adapter = adapter
+        destinationSpinner.adapter = adapter
+        sourceSpinner.setSelection(endpoints.indexOfFirst { it.packageName == "agogo.browser" }.coerceAtLeast(0))
+        destinationSpinner.setSelection(endpoints.indexOfFirst { it.packageName == "com.openai.chatgpt" }.coerceAtLeast(0))
+        val enable = Button(this).apply {
+            text = "Enable Accessibility Service"
+            setOnClickListener { startActivity(Intent(android.provider.Settings.ACTION_ACCESSIBILITY_SETTINGS)) }
+        }
+        val start = Button(this).apply { text = "Start transfer"; setOnClickListener { startWorkflow() } }
+        val openSource = Button(this).apply {
+            text = "Open source AI"
             setOnClickListener {
-                startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+                endpoints.getOrNull(sourceSpinner.selectedItemPosition)?.let { openSelected(it.packageName, it.label) }
+                    ?: run { status.text = "No source AI is available to launch." }
             }
         }
-        val dump = Button(this).apply {
-            text = "Arm Dump Tree"
+        val openDestination = Button(this).apply {
+            text = "Open destination AI"
             setOnClickListener {
-                refreshTargets()
-                HookerAccessibilityService.configureTargetPackages(detectedTargets)
-                if (HookerAccessibilityService.armTreeDump()) {
-                    displayedDump = null
-                    status.text = "Dump armed. Switch to ChatGPT or DeepSeek. The next accessibility update from a detected app will be captured once."
-                } else {
-                    status.text = "No detected target app or Accessibility Service disconnected. Refresh and enable Hooker in Accessibility settings."
-                }
+                endpoints.getOrNull(destinationSpinner.selectedItemPosition)?.let { openSelected(it.packageName, it.label) }
+                    ?: run { status.text = "No destination AI is available to launch." }
             }
         }
-        val copy = Button(this).apply {
-            text = "Copy Dump"
-            setOnClickListener { copyDump() }
+        val copyDiagnostics = Button(this).apply {
+            text = "Copy Diagnostics"
+            setOnClickListener { copyDiagnostics() }
         }
-        val save = Button(this).apply {
-            text = "Save Dump to File"
-            setOnClickListener { saveDump() }
+        val refresh = Button(this).apply { text = "Refresh status"; setOnClickListener { renderStatus() } }
+        val exportDiagnostics = Button(this).apply {
+            text = "Export diagnostics"
+            setOnClickListener { exportDiagnostics() }
         }
-        val refresh = Button(this).apply {
-            text = "Refresh installed-app check"
-            setOnClickListener { refreshTargets() }
+        val clearDiagnostics = Button(this).apply {
+            text = "Clear diagnostics"
+            setOnClickListener {
+                runCatching { AccessibilityDiagnostics(this@MainActivity).clear() }
+                    .onSuccess { Toast.makeText(this@MainActivity, "Diagnostics cleared.", Toast.LENGTH_SHORT).show() }
+                    .onFailure { showUiFailure("Clear diagnostics", it) }
+            }
         }
-
-        val layout = LinearLayout(this).apply {
+        val reset = Button(this).apply {
+            text = "Reset workflow"
+            setOnClickListener {
+                runCatching { WorkflowStore(this@MainActivity).clear() }
+                    .onSuccess { status.text = "Workflow journal reset. Stored responses are retained." }
+                    .onFailure { showUiFailure("Reset workflow", it) }
+            }
+        }
+        setContentView(LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(32, 48, 32, 32)
-            addView(TextView(this@MainActivity).apply {
-                text = "Hooker diagnostics"
-                textSize = 24f
-            })
-            addView(packages)
-            addView(settings)
-            addView(dump)
-            addView(copy)
-            addView(save)
-            addView(refresh)
-            addView(status)
-        }
-        setContentView(layout)
-        refreshTargets()
+            setPadding(36, 48, 36, 32)
+            addView(TextView(this@MainActivity).apply { text = "Hooker"; textSize = 28f })
+            addView(TextView(this@MainActivity).apply { text = "Source AI application" })
+            addView(sourceSpinner)
+            addView(TextView(this@MainActivity).apply { text = "Destination AI application" })
+            addView(destinationSpinner)
+            addView(enable); addView(start); addView(openSource); addView(openDestination); addView(refresh)
+            addView(copyDiagnostics); addView(exportDiagnostics); addView(clearDiagnostics); addView(reset); addView(status)
+        })
+        handleIntent(intent)
+        renderStatus()
+        if (endpoints.size < 2) status.text = "Agogo and ChatGPT must both be installed."
     }
 
-    override fun onResume() {
-        super.onResume()
-        val currentDump = HookerAccessibilityService.latestDump
-        if (currentDump != null && currentDump !== displayedDump) {
-            displayedDump = currentDump
-            status.text = "Diagnostic dump captured in memory (${currentDump.length} characters). Copy or save it from this screen."
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        captureHandled = false
+        handleIntent(intent)
+        renderStatus()
+    }
+
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (hasFocus) handlePendingCapture()
+    }
+
+    private fun handleIntent(intent: Intent?) {
+        pendingCaptureAction = intent?.action?.takeIf {
+            it == ACTION_CAPTURE_SOURCE || it == ACTION_CAPTURE_DESTINATION
+        }
+        if (pendingCaptureAction != null) handlePendingCapture()
+    }
+
+    private fun handlePendingCapture() {
+        val action = pendingCaptureAction ?: return
+        if (captureHandled || !hasWindowFocus()) return
+        captureHandled = true
+        pendingCaptureAction = null
+        captureClipboard(action)
+    }
+
+    private fun copyDiagnostics() {
+        try {
+            val workflow = WorkflowStore(this).load()
+            val report = buildString {
+                appendLine("Hooker diagnostic bundle")
+                appendLine("Crash report:")
+                appendLine(CrashDiagnostics(this@MainActivity).report())
+                appendLine()
+                appendLine("Accessibility diagnostics:")
+                appendLine(AccessibilityDiagnostics(this@MainActivity).export())
+                appendLine()
+                appendLine("Workflow phase: ${workflow?.phase ?: "NONE"}")
+                if (workflow != null) appendLine("Workflow failure: ${workflow.failureReason.ifBlank { "NONE" }}")
+            }
+            val clipboard = getSystemService(CLIPBOARD_SERVICE) as ClipboardManager
+            clipboard.setPrimaryClip(ClipData.newPlainText("Hooker diagnostics", report))
+            Toast.makeText(this, "Diagnostics copied. Review before sharing; diagnostic data can still be sensitive.", Toast.LENGTH_LONG).show()
+        } catch (error: Exception) {
+            Toast.makeText(this, "Could not copy diagnostics (${error.javaClass.simpleName}).", Toast.LENGTH_LONG).show()
         }
     }
 
-    private fun copyDump() {
-        val dump = HookerAccessibilityService.latestDump
-        if (dump.isNullOrEmpty()) {
-            status.text = "No dump available. Arm a capture and switch to ChatGPT or DeepSeek first."
+    private fun openSelected(packageName: String, label: String) {
+        try {
+            val launch = packageManager.getLaunchIntentForPackage(packageName)
+                ?: throw IllegalStateException("No launchable activity found. Check that the app is installed and enabled.")
+            startActivity(launch)
+            status.text = "Opened $label."
+        } catch (error: Exception) {
+            status.text = "Could not open $label (${error.javaClass.simpleName}): ${error.message ?: "unknown error"}"
+            Toast.makeText(this, status.text, Toast.LENGTH_LONG).show()
+        }
+    }
+
+    private fun exportDiagnostics() {
+        try {
+            exportDiagnosticsSafely()
+        } catch (error: Exception) {
+            showUiFailure("Export diagnostics", error)
+        }
+    }
+
+    private fun exportDiagnosticsSafely() {
+        val report = AccessibilityDiagnostics(this).export()
+        if (report.isBlank()) {
+            Toast.makeText(this, "No Agogo or ChatGPT diagnostics captured yet. Open either app first.", Toast.LENGTH_LONG).show()
             return
+        }
+        val share = Intent(Intent.ACTION_SEND).apply {
+            type = "text/plain"
+            putExtra(Intent.EXTRA_SUBJECT, "Hooker accessibility diagnostics")
+            putExtra(Intent.EXTRA_TEXT, report)
+        }
+        startActivity(Intent.createChooser(share, "Export Hooker diagnostics"))
+    }
+
+    private fun startWorkflow() {
+        try {
+            startWorkflowSafely()
+        } catch (error: Exception) {
+            fail("Start transfer failed (${error.javaClass.simpleName}): ${error.message ?: "unknown error"}")
+        }
+    }
+
+    private fun startWorkflowSafely() {
+        if (endpoints.size < 2) { status.text = "Agogo and ChatGPT are required."; return }
+        val source = endpoints[sourceSpinner.selectedItemPosition]
+        val destination = endpoints[destinationSpinner.selectedItemPosition]
+        if (source.packageName == destination.packageName) {
+            status.text = "Choose two different applications."; return
+        }
+        if (!HookerAccessibilityService.isConnected()) {
+            status.text = "Enable Hooker's Accessibility Service first."; return
         }
         val clipboard = getSystemService(CLIPBOARD_SERVICE) as ClipboardManager
-        clipboard.setPrimaryClip(ClipData.newPlainText("HookerDump", dump))
-        status.text = "Diagnostic dump copied to clipboard (${dump.length} characters)."
-        displayedDump = dump
+        val oldText = clipboard.primaryClip?.takeIf { it.itemCount > 0 }
+            ?.getItemAt(0)?.coerceToText(this)?.toString().orEmpty()
+        WorkflowStore(this).save(WorkflowSnapshot(
+            WorkflowPhase.FINDING_SOURCE_LATEST, source.packageName, destination.packageName,
+            clipboardBeforeCopyHash = sha256(oldText),
+            workflowId = UUID.randomUUID().toString(),
+            executionId = UUID.randomUUID().toString()
+        ))
+        launchEndpoint(source.packageName)
     }
 
-    private fun saveDump() {
-        val dump = HookerAccessibilityService.latestDump
-        if (dump.isNullOrEmpty()) {
-            status.text = "No dump available. Arm a capture and switch to ChatGPT or DeepSeek first."
-            return
-        }
+    private fun captureClipboard(action: String) {
         try {
-            val directory = getExternalFilesDir(null) ?: filesDir
-            val output = File(directory, "dump.txt")
-            output.writeText(dump, Charsets.UTF_8)
-            status.text = "Diagnostic dump saved to: ${output.absolutePath}"
-            Toast.makeText(this, "Saved: ${output.absolutePath}", Toast.LENGTH_LONG).show()
-            displayedDump = dump
+            captureClipboardSafely(action)
         } catch (error: Exception) {
-            status.text = "Could not save diagnostic dump: ${error.message ?: "unknown error"}"
+            fail("Clipboard capture failed (${error.javaClass.simpleName}): ${error.message ?: "unknown error"}")
         }
     }
 
-    private fun refreshTargets() {
-        val launcherIntent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
-        @Suppress("DEPRECATION")
-        val launchables: List<ResolveInfo> =
-            packageManager.queryIntentActivities(launcherIntent, 0)
-
-        val found = linkedMapOf<String, String>()
-        for (info in launchables) {
-            val activityInfo = info.activityInfo ?: continue
-            val label = info.loadLabel(packageManager)?.toString() ?: continue
-            if (label.contains("ChatGPT", ignoreCase = true) ||
-                label.contains("DeepSeek", ignoreCase = true)) {
-                found[activityInfo.packageName] = label
+    private fun captureClipboardSafely(action: String) {
+        val store = WorkflowStore(this)
+        val state = store.load() ?: return
+        val clipboard = getSystemService(CLIPBOARD_SERVICE) as ClipboardManager
+        val clip = clipboard.primaryClip
+        val text = if (clip != null && clip.itemCount > 0) clip.getItemAt(0).coerceToText(this)?.toString() else null
+        if (text.isNullOrEmpty()) { fail("Clipboard did not contain a text response."); return }
+        val hash = sha256(text)
+        if (hash == state.clipboardBeforeCopyHash) {
+            fail("Copy action did not produce new clipboard content; refusing stale data."); return
+        }
+        val memory = ResponseMemoryStore(File(filesDir, "response-memory"))
+        if (action == ACTION_CAPTURE_DESTINATION) {
+            val sourceRecord = state.sourceResponseId.takeIf { it.isNotBlank() }?.let(memory::get)
+            if (sourceRecord?.transferStatus != TransferStatus.SENT) {
+                store.save(state.copy(
+                    phase = WorkflowPhase.UNKNOWN,
+                    failureReason = "Destination response cannot complete the workflow until source delivery is verified."
+                ))
+                status.text = "Stopped safely: source delivery is not verified; destination response was not accepted."
+                return
             }
         }
-        detectedTargets = found.keys
-        packages.text = if (found.isEmpty()) {
-            "No launchable apps named ChatGPT or DeepSeek were detected."
-        } else {
-            "Detected target applications:\n" +
-                found.entries.joinToString("\n") { (pkg, label) -> "$label ($pkg)" }
+        try {
+            val saved = memory.save(
+                workflowId = state.workflowId,
+                executionId = state.executionId,
+                sourceApp = if (action == ACTION_CAPTURE_SOURCE) state.sourcePackage else state.destinationPackage,
+                exactText = text
+            )
+            val persisted = memory.get(saved.id)
+                ?: throw IllegalStateException("Saved response could not be read back")
+            if (!ResponseMemoryIntegrity.verify(persisted, text) ||
+                persisted.workflowId != state.workflowId ||
+                persisted.executionId != state.executionId) {
+                throw IllegalStateException("Persisted response failed exact-text or metadata verification")
+            }
+            if (action == ACTION_CAPTURE_SOURCE) {
+                store.save(state.copy(
+                    phase = WorkflowPhase.WAITING_DESTINATION_COMPOSER,
+                    clipboardBeforeCopyHash = hash,
+                    scrollSteps = 0,
+                    previousViewport = "",
+                    failureReason = "",
+                    sourceResponseId = saved.id
+                ))
+                status.text = "Source response persisted and integrity-verified. Launching destination…"
+                launchEndpoint(state.destinationPackage)
+            } else {
+                store.save(state.copy(
+                    phase = WorkflowPhase.COMPLETED,
+                    failureReason = "",
+                    destinationResponseId = saved.id
+                ))
+                status.text = "Destination response persisted and integrity-verified."
+            }
+        } catch (error: Exception) {
+            fail("Response Memory write/read-back failed: ${error.message ?: "unknown error"}")
         }
-        HookerAccessibilityService.configureTargetPackages(detectedTargets)
+    }
+
+    private fun launchEndpoint(packageName: String) {
+        try {
+            val launch = packageManager.getLaunchIntentForPackage(packageName)
+                ?: throw IllegalStateException("No launch activity found for $packageName.")
+            startActivity(launch)
+            renderStatus()
+        } catch (error: Exception) {
+            fail("Could not launch $packageName (${error.javaClass.simpleName}): ${error.message ?: "unknown error"}")
+        }
+    }
+
+    private fun sha256(text: String): String =
+        MessageDigest.getInstance("SHA-256").digest(text.toByteArray(Charsets.UTF_8))
+            .joinToString("") { "%02x".format(it) }
+
+    private fun fail(message: String) {
+        val persistence = runCatching {
+            val store = WorkflowStore(this)
+            store.load()?.let { state ->
+                val uncertain = state.phase == WorkflowPhase.SUBMITTING_DESTINATION ||
+                    state.phase == WorkflowPhase.VERIFYING_SUBMISSION
+                if (state.sourceResponseId.isNotBlank()) {
+                    runCatching {
+                        val memory = ResponseMemoryStore(File(filesDir, "response-memory"))
+                        val current = memory.get(state.sourceResponseId)
+                        if (current?.transferStatus == TransferStatus.PENDING) {
+                            memory.updateTransferStatus(
+                                state.sourceResponseId,
+                                if (uncertain) TransferStatus.UNKNOWN else TransferStatus.FAILED
+                            )
+                        }
+                    }
+                }
+                store.save(state.copy(
+                    phase = if (uncertain) WorkflowPhase.UNKNOWN else WorkflowPhase.FAILED,
+                    failureReason = message
+                ))
+            }
+        }
+        status.text = if (persistence.isFailure) {
+            "Stopped safely: $message (workflow state could not be persisted)"
+        } else "Stopped safely: $message"
+        Toast.makeText(this, status.text, Toast.LENGTH_LONG).show()
+    }
+
+    private fun showUiFailure(operation: String, error: Throwable) {
+        val message = "$operation failed (${error.javaClass.simpleName}): ${error.message ?: "unknown error"}"
+        status.text = message
+        Toast.makeText(this, message, Toast.LENGTH_LONG).show()
+    }
+
+    private fun renderStatus() {
+        val state = WorkflowStore(this).load()
+        status.text = when {
+            state == null -> "Ready. Select source and destination, then start."
+            state.phase == WorkflowPhase.COMPLETED -> "Workflow complete. Both responses are in Response Memory."
+            state.phase == WorkflowPhase.FAILED || state.phase == WorkflowPhase.UNKNOWN ->
+                "Workflow ${state.phase}: ${state.failureReason}"
+            state.phase == WorkflowPhase.SUBMITTING_DESTINATION || state.phase == WorkflowPhase.VERIFYING_SUBMISSION ->
+                "Submission is being verified. Hooker will not submit again automatically."
+            else -> "Workflow: ${state.phase}"
+        }
+    }
+
+    companion object {
+        const val ACTION_CAPTURE_SOURCE = "com.hooker.action.CAPTURE_SOURCE"
+        const val ACTION_CAPTURE_DESTINATION = "com.hooker.action.CAPTURE_DESTINATION"
     }
 }
