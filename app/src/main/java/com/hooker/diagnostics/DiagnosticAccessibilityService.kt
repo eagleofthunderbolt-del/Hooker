@@ -32,6 +32,7 @@ class DiagnosticAccessibilityService : AccessibilityService() {
                 }
                 val dir = CaptureController.sessionDirectory(this, session.id)
                 val seq = session.nextSequence
+                val captureId = java.util.UUID.randomUUID().toString()
                 var snapshotPath: String? = null
                 var inaccessible = 0
                 var truncated = false
@@ -39,10 +40,11 @@ class DiagnosticAccessibilityService : AccessibilityService() {
                     val snapshot = AccessibilityCollector().snapshot(root, session)
                     inaccessible = snapshot.optInt("inaccessibleNodeCount")
                     truncated = snapshot.optBoolean("nodesTruncated") || snapshot.optBoolean("depthTruncated")
+                    snapshot.put("captureId", captureId)
                     val snapshotBytes = snapshot.toString(2).toByteArray(Charsets.UTF_8)
                     if (!controller.canStoreSnapshot(snapshotBytes.size.toLong())) return
                     val folder = File(dir, "accessibility-snapshots").apply { mkdirs() }
-                    val name = "snapshot-$seq.json"
+                    val name = "snapshot-$seq-$captureId.json"
                     val temp = File(folder, "$name.tmp")
                     FileOutputStream(temp).use { it.write(snapshotBytes); it.fd.sync() }
                     check(temp.renameTo(File(folder, name))) { "Snapshot atomic rename failed" }
@@ -60,7 +62,7 @@ class DiagnosticAccessibilityService : AccessibilityService() {
                 writeAtomic(File(dir, "evidence-analysis.json"), JSONObject().put("observations", observations).toString(2))
                 val reliability = ReliabilityAnalyzer.analyze(controller.currentSession() ?: session, inaccessible, truncated)
                 writeAtomic(File(dir, "reliability-report.json"), reliability.toString(2))
-                EventRecorder(this).record(event, snapshotPath, windows)
+                EventRecorder(this).record(event, captureId, snapshotPath, windows)
             } catch (error: Exception) {
                 controller.noteError("Accessibility callback failed: ${error.javaClass.simpleName}: ${error.message.orEmpty()}")
                 Log.e("HookerDiagnosticCenter", "Passive capture failed", error)
