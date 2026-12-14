@@ -4,6 +4,8 @@ import android.app.Activity
 import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.provider.Settings
 import android.widget.ArrayAdapter
 import android.widget.Button
@@ -27,6 +29,16 @@ class MainActivity : Activity() {
     private lateinit var sessionPicker: Spinner
     private var sessions: List<CaptureSession> = emptyList()
     private var exportSessionId: String? = null
+    private var monitorVisible = false
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private val liveTicker = object : Runnable {
+        override fun run() {
+            if (monitorVisible) {
+                renderLive()
+                mainHandler.postDelayed(this, 1000L)
+            }
+        }
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -76,19 +88,29 @@ class MainActivity : Activity() {
     }
     private fun selectedSession(): CaptureSession? = sessions.getOrNull(sessionPicker.selectedItemPosition)
     private fun showCapture() {
+        monitorVisible = false
+        mainHandler.removeCallbacks(liveTicker)
         panel.text = "CAPTURE\nStart creates an isolated session. Pause retains the session and event sequence. Resume continues it. Stop freezes it. Starting a new session never overwrites an earlier one.\n\nPrivacy: redacted by default. Unredacted capture requires explicit per-session authorization."
         refresh()
     }
     private fun showLive() {
+        monitorVisible = true
+        mainHandler.removeCallbacks(liveTicker)
+        refresh()
+        renderLive()
+        mainHandler.postDelayed(liveTicker, 1000L)
+    }
+    private fun renderLive() {
         val session = selectedSession()
         if (session == null) { panel.text = "No session selected."; return }
         val dir = CaptureController.sessionDirectory(this, session.id)
         val eventFile = File(dir, "events.jsonl")
         val tail = if (eventFile.exists()) eventFile.readLines().takeLast(25).joinToString("\n") else "No events recorded."
         panel.text = "LIVE MONITOR\nSession: ${session.id}\nState: ${session.state}\nNext sequence: ${session.nextSequence}\nDropped events: ${session.droppedEvents}\n\nLatest event records:\n$tail"
-        refresh()
     }
     private fun showEvidence() {
+        monitorVisible = false
+        mainHandler.removeCallbacks(liveTicker)
         val session = selectedSession()
         if (session == null) { panel.text = "No session selected."; return }
         val dir = CaptureController.sessionDirectory(this, session.id)
@@ -98,6 +120,8 @@ class MainActivity : Activity() {
         refresh()
     }
     private fun beginExport() {
+        monitorVisible = false
+        mainHandler.removeCallbacks(liveTicker)
         val session = selectedSession()
         if (session == null) { toast("No session to export."); return }
         exportSessionId = session.id
@@ -105,7 +129,8 @@ class MainActivity : Activity() {
             addCategory(Intent.CATEGORY_OPENABLE); type = "application/zip"
             putExtra(Intent.EXTRA_TITLE, "hooker-diagnostic-${session.id}.zip")
         }
-        @Suppress("DEPRECATION") startActivityForResult(intent, REQUEST_EXPORT)
+        @Suppress("DEPRECATION")
+        startActivityForResult(intent, REQUEST_EXPORT)
     }
     @Deprecated("Uses the platform document picker for broad Android compatibility")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
@@ -126,6 +151,20 @@ class MainActivity : Activity() {
         }.onFailure { toast("Export failed: ${it.message}") }
         refresh()
     }
+    override fun onResume() {
+        super.onResume()
+        refresh()
+        if (monitorVisible) {
+            mainHandler.removeCallbacks(liveTicker)
+            mainHandler.post(liveTicker)
+        }
+    }
+
+    override fun onPause() {
+        mainHandler.removeCallbacks(liveTicker)
+        super.onPause()
+    }
+
     private fun refresh() {
         val controller = CaptureController(this)
         val current = controller.currentSession()
