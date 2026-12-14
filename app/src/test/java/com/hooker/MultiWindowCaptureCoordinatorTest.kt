@@ -242,6 +242,49 @@ class CaptureAttemptControllerTest {
   assertFalse(controller.session.retainedOutput!!.contains("stale-pane"))
   assertEquals(2,controller.attemptCount)
  }
+ private fun triggerMismatch():MultiWindowCaptureResult =
+  MultiWindowCaptureOrchestrator.capture(
+   listOf(WindowDescriptor(1,1,"deepseek-a"),WindowDescriptor(2,1,"deepseek-b")),
+   targets,2,
+   acquireRoot={Root(it.id,"com.deepseek.chat")},
+   packageName={it.pkg},dump={_,root->td("stale-deepseek-${root.id}")},recycle={},
+   triggerPackage="com.openai.chatgpt",triggerEventType=32,triggerWindowId=9
+  )
+
+ @Test fun triggerMismatchRemainsArmedWithoutPublishingIntermediateOutput(){
+  val controller=CaptureAttemptController(maxAttempts=2);controller.arm()
+  val status=controller.record(triggerMismatch(),::render)
+  assertEquals(CaptureStatus.WAITING_FOR_ROOT,status)
+  assertTrue(controller.session.armed)
+  assertNull(controller.session.retainedOutput)
+  assertEquals(1,controller.attemptCount)
+ }
+
+ @Test fun exhaustionRetainsOnlyFinalTriggerValidatedPartialAttempt(){
+  val controller=CaptureAttemptController(maxAttempts=2);controller.arm()
+  controller.record(triggerMismatch(),::render)
+  val finalAttempt=MultiWindowCaptureOrchestrator.capture(
+   listOf(WindowDescriptor(1,1,"chatgpt"),WindowDescriptor(2,1,"unavailable")),
+   targets,2,
+   acquireRoot={if(it.id==1)Root(1,"com.openai.chatgpt") else null},
+   packageName={it.pkg},dump={_,_->td("final-chatgpt")},recycle={},
+   triggerPackage="com.openai.chatgpt",triggerEventType=32,triggerWindowId=10
+  )
+  assertFalse(finalAttempt.triggerSnapshotMismatch)
+  assertTrue(finalAttempt.retryRequired)
+  assertEquals(CaptureStatus.PARTIAL_COVERAGE,controller.record(finalAttempt,::render))
+  assertFalse(controller.session.armed)
+  assertEquals("final-chatgpt",controller.session.retainedOutput)
+  assertFalse(controller.session.retainedOutput!!.contains("stale-deepseek"))
+ }
+
+ @Test fun exhaustedTriggerMismatchIsNeverRetainedAsPartial(){
+  val controller=CaptureAttemptController(maxAttempts=2);controller.arm()
+  controller.record(triggerMismatch(),::render)
+  assertEquals(CaptureStatus.FAILED_ROOT_VALIDATION,controller.record(triggerMismatch(),::render))
+  assertFalse(controller.session.armed)
+  assertNull(controller.session.retainedOutput)
+ }
  @Test fun exhaustedNoTargetSnapshotFailsAndClearsOutput(){
   val controller=CaptureAttemptController(maxAttempts=2);controller.arm()
   val noTarget=MultiWindowCaptureOrchestrator.capture(
