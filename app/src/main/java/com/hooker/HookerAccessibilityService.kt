@@ -96,6 +96,7 @@ class HookerAccessibilityService : AccessibilityService() {
   appendLine("triggerPackage=${result.triggerPackage}")
   appendLine("triggerEventType=${result.triggerEventType}")
   appendLine("triggerWindowId=${result.triggerWindowId}")
+  appendLine("triggerSnapshotMismatch=${result.triggerSnapshotMismatch}")
   appendLine("discoveredWindows=${result.discoveredWindows}")
   appendLine("uniqueWindows=${result.uniqueWindows}")
   appendLine("targetWindows=${result.targetWindows}")
