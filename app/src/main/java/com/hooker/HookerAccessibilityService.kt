@@ -27,7 +27,7 @@ class HookerAccessibilityService : AccessibilityService() {
  }
  private fun armDump():Boolean {
   if(targetPackages.isEmpty())return false
-  attempts.arm();latestDump=null;latestCaptureStatus=CaptureStatus.ARMED
+  attempts.arm();latestDump=null;latestTreeCoverage="UNKNOWN";latestCaptureStatus=CaptureStatus.ARMED
   return true
  }
  override fun onAccessibilityEvent(event:AccessibilityEvent?) {
@@ -67,7 +67,7 @@ class HookerAccessibilityService : AccessibilityService() {
    val result=MultiWindowCaptureOrchestrator.capture(
     windows=descriptors,
     targets=targets,
-    minimumTargetWindowsForCompleteCoverage=2,
+    minimumTargetWindowsForUnverifiedCapture=2,
     acquireRoot={ descriptor -> owned.firstOrNull { it.id==descriptor.id }?.root },
     packageName={ root -> root.packageName?.toString() },
     dump={ pkg,root -> AccessibilityTreeDumper.dumpResult(pkg,root) },
