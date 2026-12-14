@@ -154,6 +154,20 @@ class MultiWindowCaptureCoordinatorTest {
   assertEquals(1,r.failedTreeCount)
   assertEquals(0,r.completeTreeCount)
  }
+ @Test fun oneCompleteAndOneTruncatedTreeRemainDistinctInAggregate(){
+  val r=MultiWindowCaptureOrchestrator.capture(
+   listOf(w(1),w(2)),targets,2,
+   acquireRoot={FakeRoot(it.id,targets.first())},packageName={it.pkg},
+   dump={_,root->if(root.id==1)
+    TreeDumpResult("complete",TreeTraversalSummary(TraversalStatus.COMPLETE,12,4,emptySet()))
+   else TreeDumpResult("truncated",TreeTraversalSummary(TraversalStatus.TRUNCATED,3000,40,setOf(TruncationReason.DEPTH_LIMIT)))},
+   recycle={}
+  )
+  assertEquals(CoverageStatus.WINDOWS_CAPTURED_PANE_UNVERIFIED,r.status)
+  assertEquals(1,r.completeTreeCount)
+  assertEquals(1,r.truncatedTreeCount)
+  assertEquals(0,r.failedTreeCount)
+ }
  @Test fun duplicateIdsAreCapturedOnce(){
   val r=capture(listOf(w(1),w(1),w(2)),mapOf(1 to FakeRoot(1,targets.first()),2 to FakeRoot(2,targets.first())))
   assertEquals(2,r.capturedWindows);assertEquals(1,r.records.count{it.status==WindowCaptureStatus.DUPLICATE})
