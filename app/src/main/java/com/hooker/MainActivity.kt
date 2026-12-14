@@ -101,6 +101,7 @@ class MainActivity : Activity() {
         mainHandler.postDelayed(liveTicker, 1000L)
     }
     private fun renderLive() {
+        refresh()
         val session = selectedSession()
         if (session == null) { panel.text = "No session selected."; return }
         val dir = CaptureController.sessionDirectory(this, session.id)
