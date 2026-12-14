@@ -113,6 +113,10 @@ class DiagnosticCenterCoreTest {
         damaged["events.jsonl"] = "tampered".toByteArray()
         assertTrue(ArchiveIntegrityVerifier.verify(damaged, manifest, manifestHash,
             listOf(ManifestFile("events.jsonl", payload.size.toLong(), Integrity.sha256(payload)))).isNotEmpty())
+        val damagedSidecar = extracted.toMutableMap()
+        damagedSidecar["manifest.sha256"] = "wrong  manifest.json".toByteArray()
+        assertTrue(ArchiveIntegrityVerifier.verify(damagedSidecar, manifest, manifestHash,
+            listOf(ManifestFile("events.jsonl", payload.size.toLong(), Integrity.sha256(payload)))).isNotEmpty())
     }
 
     @Test fun interruptedOrMissingArchiveEntryIsRejected() {
