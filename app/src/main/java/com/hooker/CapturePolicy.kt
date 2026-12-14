@@ -16,6 +16,7 @@ internal class RootRetryPolicy(private val maxAttempts:Int=5) {
  fun reset(){attemptCount=0}
 }
 internal data class WindowDescriptor(val id:Int,val type:Int,val bounds:String)
+internal enum class PaneRole { UNKNOWN }
 internal enum class WindowCaptureStatus { CAPTURED, EXCLUDED_NON_TARGET, ROOT_UNAVAILABLE, FAILED, DUPLICATE }
 internal enum class TargetIdentityCategory { CHATGPT, DEEPSEEK, KNOWN_NON_TARGET, UNKNOWN }
 internal enum class ChatGptPresence { OBSERVED, NOT_OBSERVED_IN_RETURNED_DEFAULT_DISPLAY_SNAPSHOT, UNKNOWN }
@@ -34,7 +35,7 @@ internal fun assessChatGptPresence(state:EnumerationState,categories:List<Target
  else ChatGptPresence.NOT_OBSERVED_IN_RETURNED_DEFAULT_DISPLAY_SNAPSHOT
 }
 
-internal data class WindowCaptureRecord(val windowId:Int,val windowType:Int,val bounds:String,val packageName:String?,val status:WindowCaptureStatus,val dump:String?=null,val treeSummary:TreeTraversalSummary?=null) {
+internal data class WindowCaptureRecord(val windowId:Int,val windowType:Int,val bounds:String,val packageName:String?,val status:WindowCaptureStatus,val dump:String?=null,val treeSummary:TreeTraversalSummary?=null,val paneRole:PaneRole=PaneRole.UNKNOWN) {
  val identityCategory:TargetIdentityCategory get()=identityCategory(packageName)
 }
 internal enum class CoverageStatus { WINDOWS_CAPTURED_PANE_UNVERIFIED, PARTIAL, UNAVAILABLE, FAILED }
@@ -53,6 +54,7 @@ internal data class MultiWindowCaptureResult(
  val triggerEventType:Int?=null,
  val triggerWindowId:Int?=null
 ) {
+ val capturedTargetWindowCount:Int get()=capturedWindows
  val completeTreeCount:Int get()=records.count{it.treeSummary?.status==TraversalStatus.COMPLETE}
  val truncatedTreeCount:Int get()=records.count{it.treeSummary?.status==TraversalStatus.TRUNCATED}
  val failedTreeCount:Int get()=records.count{it.treeSummary?.status==TraversalStatus.FAILED || (it.status==WindowCaptureStatus.FAILED && it.packageName!=null)}
