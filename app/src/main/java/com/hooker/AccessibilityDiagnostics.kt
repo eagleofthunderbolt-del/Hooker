@@ -11,7 +11,6 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 import java.io.FileOutputStream
-import java.security.MessageDigest
 
 /**
  * Local-only diagnostic recorder. Text is redacted by default: only lengths and
@@ -33,14 +32,20 @@ class AccessibilityDiagnostics(context: Context) {
 
         val traversal = TraversalStatus()
         val nodes = JSONArray()
-        root?.let { appendNodeTree(it, -1, 0, nodes, traversal) }
+        root?.let {
+            runCatching { appendNodeTree(it, -1, 0, nodes, traversal) }
+                .onFailure { error ->
+                    traversal.incomplete = true
+                    traversal.errors += "ROOT_TRAVERSAL_ERROR(${error.javaClass.simpleName})"
+                }
+        }
         val eventTexts = JSONArray().apply {
             event.text?.forEach { item ->
-                val value = item?.toString().orEmpty()
+                val evidence = DiagnosticRecordPolicy.textEvidence(item?.toString().orEmpty())
                 put(JSONObject()
-                    .put("characterCount", value.length)
-                    .put("utf8ByteCount", value.toByteArray(Charsets.UTF_8).size)
-                    .put("sha256", fingerprint(value)))
+                    .put("characterCount", evidence.characterCount)
+                    .put("utf8ByteCount", evidence.utf8ByteCount)
+                    .put("sha256", evidence.sha256))
             }
         }
         val record = JSONObject()
@@ -63,7 +68,11 @@ class AccessibilityDiagnostics(context: Context) {
             .put("textItemCount", event.text?.size ?: 0)
             .put("eventTextEvidence", eventTexts)
             .put("rootAvailable", root != null)
-            .put("device", deviceMetadata())
+            .put("device", runCatching { deviceMetadata() }.getOrElse { error ->
+                JSONObject()
+                    .put("status", "ERROR")
+                    .put("errorType", error.javaClass.simpleName)
+            })
             .put("nodes", nodes)
             .put("configuredMaxNodes", MAX_NODES)
             .put("configuredMaxDepth", MAX_DEPTH)
@@ -137,7 +146,7 @@ class AccessibilityDiagnostics(context: Context) {
         output: JSONArray,
         status: TraversalStatus
     ) {
-        if (output.length() >= MAX_NODES) {
+        if (DiagnosticRecordPolicy.nodesLimitReached(output.length(), MAX_NODES)) {
             status.nodesTruncated = true
             status.incomplete = true
             return
@@ -151,6 +160,8 @@ class AccessibilityDiagnostics(context: Context) {
         val bounds = Rect().also(node::getBoundsInScreen)
         val text = node.text?.toString().orEmpty()
         val description = node.contentDescription?.toString().orEmpty()
+        val textEvidence = DiagnosticRecordPolicy.textEvidence(text)
+        val descriptionEvidence = DiagnosticRecordPolicy.textEvidence(description)
         val actions = JSONArray().apply { node.actionList.forEach { put(it.id) } }
         output.put(JSONObject()
             .put("index", index)
@@ -173,16 +184,16 @@ class AccessibilityDiagnostics(context: Context) {
             .put("selected", node.isSelected)
             .put("checkable", node.isCheckable)
             .put("checked", node.isChecked)
-            .put("textCharacterCount", text.length)
-            .put("textUtf8ByteCount", text.toByteArray(Charsets.UTF_8).size)
-            .put("textSha256", fingerprint(text))
-            .put("contentDescriptionCharacterCount", description.length)
-            .put("contentDescriptionUtf8ByteCount", description.toByteArray(Charsets.UTF_8).size)
-            .put("contentDescriptionSha256", fingerprint(description))
+            .put("textCharacterCount", textEvidence.characterCount)
+            .put("textUtf8ByteCount", textEvidence.utf8ByteCount)
+            .put("textSha256", textEvidence.sha256)
+            .put("contentDescriptionCharacterCount", descriptionEvidence.characterCount)
+            .put("contentDescriptionUtf8ByteCount", descriptionEvidence.utf8ByteCount)
+            .put("contentDescriptionSha256", descriptionEvidence.sha256)
             .put("actions", actions))
 
         for (childIndex in 0 until node.childCount) {
-            if (output.length() >= MAX_NODES) {
+            if (DiagnosticRecordPolicy.nodesLimitReached(output.length(), MAX_NODES)) {
                 status.nodesTruncated = true
                 status.incomplete = true
                 break
@@ -195,7 +206,7 @@ class AccessibilityDiagnostics(context: Context) {
                 continue
             }
             try {
-                if (depth >= MAX_DEPTH) {
+                if (DiagnosticRecordPolicy.depthLimitReached(depth, MAX_DEPTH)) {
                     status.depthTruncated = true
                     status.incomplete = true
                 } else {
@@ -213,10 +224,11 @@ class AccessibilityDiagnostics(context: Context) {
     private fun appendBounded(line: String) {
         val bytes = line.toByteArray(Charsets.UTF_8).size + 1L
         val currentBytes = if (file.exists()) file.length() else 0L
-        if (currentBytes + bytes > MAX_FILE_BYTES) {
+        val retention = DiagnosticRecordPolicy.retentionDecision(currentBytes, bytes, MAX_FILE_BYTES)
+        if (!retention.shouldAppend) {
             val state = readRetentionState()
             writeRetentionState(state.copy(
-                droppedRecords = state.droppedRecords + 1,
+                droppedRecords = state.droppedRecords + retention.droppedRecordIncrement,
                 reason = "MAX_FILE_BYTES_REACHED; existing records preserved; subsequent records dropped"
             ))
             return
@@ -250,10 +262,6 @@ class AccessibilityDiagnostics(context: Context) {
             temp.delete()
         }
     }
-
-    private fun fingerprint(value: String): String =
-        MessageDigest.getInstance("SHA-256").digest(value.toByteArray(Charsets.UTF_8))
-            .joinToString("") { "%02x".format(it) }
 
     private fun eventTypeName(type: Int): String = when (type) {
         AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED -> "WINDOW_STATE_CHANGED"
