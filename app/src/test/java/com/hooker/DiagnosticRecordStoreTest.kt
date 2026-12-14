@@ -123,6 +123,9 @@ class DiagnosticRecordStoreTest {
         assertTrue(executor.awaitTermination(10, TimeUnit.SECONDS))
         assertTrue("concurrent operation failed: $failures", failures.isEmpty())
 
+        // The racing clear worker is not guaranteed to be the final operation.
+        // Reset only after every worker has joined, then assert deterministic state.
+        stores[2].clear()
         assertTrue(stores[0].append("""{"final":true}""") is DiagnosticRecordStore.AppendResult.Appended)
         assertEquals("""{"final":true}""" + "\n", stores[1].snapshot().records)
         assertEquals(1, stores[2].recordCount())
