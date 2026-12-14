@@ -21,6 +21,7 @@ internal class DiagnosticRecordStore(
         val records: String,
         val recordCount: Int,
         val retention: RetentionState,
+        val retentionStatus: String,
         val retentionMetadataStatus: String
     )
     internal sealed class AppendResult {
@@ -61,6 +62,7 @@ internal class DiagnosticRecordStore(
             records = if (recordsFile.exists()) runCatching { recordsFile.readText(StandardCharsets.UTF_8) }.getOrDefault("") else "",
             recordCount = if (recordsFile.exists()) runCatching { recordsFile.useLines { it.count() } }.getOrDefault(0) else 0,
             retention = state,
+            retentionStatus = if (state.droppedRecords == 0L) "COMPLETE_WITHIN_CONFIGURED_LIMIT" else "INCOMPLETE_RECORDS_DROPPED",
             retentionMetadataStatus = status
         )
     }
