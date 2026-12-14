@@ -111,8 +111,14 @@ class HookerAccessibilityService : AccessibilityService() {
     }
 
     override fun onDestroy() {
+        if (activeService === this) {
+            if (dumpArmed) {
+                latestCaptureStatus = CaptureStatus.FAILED_SERVICE_STOPPED
+                Log.w(TAG, "Accessibility service stopped while a diagnostic capture was armed")
+            }
+            activeService = null
+        }
         dumpArmed = false
-        if (activeService === this) activeService = null
         super.onDestroy()
     }
 }
