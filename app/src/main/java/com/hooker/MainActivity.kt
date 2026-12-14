@@ -44,6 +44,17 @@ class MainActivity : Activity() {
         }
         val start = Button(this).apply { text = "Start transfer"; setOnClickListener { startWorkflow() } }
         val refresh = Button(this).apply { text = "Refresh status"; setOnClickListener { renderStatus() } }
+        val exportDiagnostics = Button(this).apply {
+            text = "Export diagnostics"
+            setOnClickListener { exportDiagnostics() }
+        }
+        val clearDiagnostics = Button(this).apply {
+            text = "Clear diagnostics"
+            setOnClickListener {
+                AccessibilityDiagnostics(this@MainActivity).clear()
+                Toast.makeText(this@MainActivity, "Diagnostics cleared.", Toast.LENGTH_SHORT).show()
+            }
+        }
         val reset = Button(this).apply {
             text = "Reset workflow"
             setOnClickListener {
@@ -59,7 +70,8 @@ class MainActivity : Activity() {
             addView(sourceSpinner)
             addView(TextView(this@MainActivity).apply { text = "Destination AI application" })
             addView(destinationSpinner)
-            addView(enable); addView(start); addView(refresh); addView(reset); addView(status)
+            addView(enable); addView(start); addView(refresh)
+            addView(exportDiagnostics); addView(clearDiagnostics); addView(reset); addView(status)
         })
         handleIntent(intent)
         renderStatus()
@@ -92,6 +104,20 @@ class MainActivity : Activity() {
         captureHandled = true
         pendingCaptureAction = null
         captureClipboard(action)
+    }
+
+    private fun exportDiagnostics() {
+        val report = AccessibilityDiagnostics(this).export()
+        if (report.isBlank()) {
+            Toast.makeText(this, "No Agogo or ChatGPT diagnostics captured yet. Open either app first.", Toast.LENGTH_LONG).show()
+            return
+        }
+        val share = Intent(Intent.ACTION_SEND).apply {
+            type = "text/plain"
+            putExtra(Intent.EXTRA_SUBJECT, "Hooker accessibility diagnostics")
+            putExtra(Intent.EXTRA_TEXT, report)
+        }
+        startActivity(Intent.createChooser(share, "Export Hooker diagnostics"))
     }
 
     private fun startWorkflow() {
