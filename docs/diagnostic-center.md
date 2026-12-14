@@ -61,7 +61,7 @@ Generic accessibility activity is not proof of assistant response identity, comp
 
 ## Safety boundary
 
-The service only reads accessibility events, windows, and node properties. It does not invoke performAction, click, type, copy, use the clipboard, launch apps, submit messages, or modify conversations. Collection starts only after the user starts a session and stops recording when paused or stopped.
+The Diagnostic Center service only reads accessibility events, windows, and node properties. It does not invoke performAction, click, type, copy, use the clipboard, launch apps, submit messages, or modify conversations. Collection starts only after the user starts a session and stops recording when paused or stopped. While Diagnostic Center mode is open, a persistent guard makes the legacy Hooker workflow service inert, preventing an unrelated pending workflow from acting on target apps. The guard is cleared only by the explicit Exit Diagnostic Center control or Back action.
 
 ## Device validation checklist
 
