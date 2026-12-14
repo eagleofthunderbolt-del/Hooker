@@ -257,10 +257,14 @@ class MainActivity : Activity() {
     }
 
     private fun launchEndpoint(packageName: String) {
-        val launch = packageManager.getLaunchIntentForPackage(packageName)
-        if (launch == null) { fail("No launch activity found for $packageName."); return }
-        try { startActivity(launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)); renderStatus() }
-        catch (error: Exception) { fail("Could not launch $packageName: ${error.message ?: "unknown error"}") }
+        try {
+            val launch = packageManager.getLaunchIntentForPackage(packageName)
+                ?: throw IllegalStateException("No launch activity found for $packageName.")
+            startActivity(launch)
+            renderStatus()
+        } catch (error: Exception) {
+            fail("Could not launch $packageName (${error.javaClass.simpleName}): ${error.message ?: "unknown error"}")
+        }
     }
 
     private fun sha256(text: String): String =
