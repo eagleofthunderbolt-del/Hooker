@@ -4,6 +4,7 @@
         <package android:name="com.openai.chatgpt" />
     </queries>
     <application
+        android:name=".HookerApplication"
         android:allowBackup="false"
         android:label="Hooker"
         android:supportsRtl="true"
