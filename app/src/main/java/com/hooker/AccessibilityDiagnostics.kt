@@ -96,7 +96,7 @@ class AccessibilityDiagnostics(context: Context) {
             appendLine("Android SDK: ${Build.VERSION.SDK_INT}")
             appendLine("Captured records: ${snapshot.recordCount}")
             appendLine("Dropped records due to storage limit: ${snapshot.retention.droppedRecords}")
-            appendLine("Retention status: ${if (snapshot.retention.droppedRecords == 0L) "COMPLETE_WITHIN_CONFIGURED_LIMIT" else "INCOMPLETE_RECORDS_DROPPED"}")
+            appendLine("Retention status: ${snapshot.retentionStatus}")
             appendLine("Retention reason: ${snapshot.retention.reason}")
             appendLine("Retention metadata status: ${snapshot.retentionMetadataStatus}")
             appendLine("Last storage failure: ${lastStorageFailure ?: "NONE"}")
