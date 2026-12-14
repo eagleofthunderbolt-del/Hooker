@@ -89,7 +89,7 @@ internal class DiagnosticRecordStore(
     private fun writeRetentionState(state: RetentionState): Boolean = runCatching {
         retentionFile.parentFile?.mkdirs()
         val temp = File(retentionFile.parentFile, retentionFile.name + ".tmp")
-        val json = "{\\\"droppedRecords\\\":${state.droppedRecords},\\\"reason\\\":\\\"${state.reason}\\\",\\\"updatedAtEpochMs\\\":${System.currentTimeMillis()}}"
+        val json = "{\"droppedRecords\":${state.droppedRecords},\"reason\":\"${state.reason}\",\"updatedAtEpochMs\":${System.currentTimeMillis()}}"
         temp.writeText(json, StandardCharsets.UTF_8)
         if (!temp.renameTo(retentionFile)) {
             retentionFile.writeText(temp.readText(StandardCharsets.UTF_8), StandardCharsets.UTF_8)
