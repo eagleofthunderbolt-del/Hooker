@@ -21,6 +21,8 @@ class EvidenceExporter(private val context: Context) {
         dir.walkTopDown().filter { it.isFile && !it.name.endsWith(".tmp") }.forEach { file ->
             payload[file.relativeTo(dir).invariantSeparatorsPath] = file.readBytes()
         }
+        // Session metadata may lag the append-only journal after a process interruption.
+        payload["session.json"] = session.json().toString(2).toByteArray(Charsets.UTF_8)
         val analysis = payload["evidence-analysis.json"]?.toString(Charsets.UTF_8)
             ?.let { JSONObject(it).optJSONArray("observations") } ?: JSONArray()
         val responseEvidence = JSONArray()
