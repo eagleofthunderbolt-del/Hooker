@@ -21,13 +21,20 @@ class CaptureController(context: Context) {
         val dir = sessionDirectory(app, session.id)
         check(dir.mkdirs() || dir.isDirectory) { "Could not create session storage." }
         writeJson(File(dir, "session.json"), session.json())
-        writeJson(File(dir, "device.json"), DeviceCollector.collect(app))
-        writeJson(File(dir, "windows.json"), JSONObject().put("classification", "UNKNOWN")
-            .put("reason", "No accessibility window observation has been collected yet."))
-        writeJson(File(dir, "evidence-analysis.json"), JSONObject().put("observations", org.json.JSONArray()))
-        writeJson(File(dir, "reliability-report.json"), JSONObject().put("captureIncomplete", false))
         app.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putString(ACTIVE_ID, session.id).apply()
-        session
+        try {
+            writeJson(File(dir, "device.json"), DeviceCollector.collect(app))
+            writeJson(File(dir, "windows.json"), JSONObject().put("classification", "UNKNOWN")
+                .put("reason", "No accessibility window observation has been collected yet."))
+            writeJson(File(dir, "events.jsonl"), JSONObject().put("classification", "UNKNOWN")
+                .put("reason", "No accessibility events have been captured yet."))
+            File(dir, "events.jsonl").writeText("", Charsets.UTF_8)
+            writeJson(File(dir, "evidence-analysis.json"), JSONObject().put("observations", org.json.JSONArray()))
+            writeJson(File(dir, "reliability-report.json"), JSONObject().put("captureIncomplete", false))
+        } catch (error: Exception) {
+            noteError("Session initialization failed: ${error.javaClass.simpleName}: ${error.message.orEmpty()}")
+        }
+        currentSession() ?: session
     }
 
     fun pause() = changeState(SessionState.PAUSED)
@@ -104,6 +111,7 @@ class CaptureController(context: Context) {
 
     private fun update(transform: (CaptureSession) -> CaptureSession) = synchronized(DiagnosticStorage.LOCK) {
         val current = currentSession() ?: return@synchronized
+        if (current.state == SessionState.STOPPED) return@synchronized
         val changed = transform(current)
         writeJson(File(sessionDirectory(app, current.id), "session.json"), changed.json())
     }
@@ -130,7 +138,8 @@ class CaptureController(context: Context) {
         val recovered = stored.copy(
             nextSequence = maxOf(stored.nextSequence, recoveredNext),
             incomplete = stored.incomplete || corruptLines > 0,
-            errors = if (corruptLines > 0) stored.errors + "Event log contains $corruptLines malformed or out-of-order record(s)." else stored.errors
+            errors = if (corruptLines > 0 && !stored.errors.contains("Event log contains $corruptLines malformed or out-of-order record(s)."))
+                stored.errors + "Event log contains $corruptLines malformed or out-of-order record(s)." else stored.errors
         )
         if (recovered != stored) writeJson(File(sessionDirectory(app, id), "session.json"), recovered.json())
         recovered
