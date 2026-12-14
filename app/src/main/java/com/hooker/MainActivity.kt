@@ -19,7 +19,8 @@ import com.hooker.diagnostics.CaptureController
 import com.hooker.diagnostics.CaptureSession
 import com.hooker.diagnostics.DiagnosticAccessibilityService
 import com.hooker.diagnostics.EvidenceExporter
-import com.hooker.diagnostics.SessionState
+import org.json.JSONObject
+import org.json.JSONArray
 import java.io.File
 
 class MainActivity : Activity() {
@@ -106,8 +107,19 @@ class MainActivity : Activity() {
         if (session == null) { panel.text = "No session selected."; return }
         val dir = CaptureController.sessionDirectory(this, session.id)
         val eventFile = File(dir, "events.jsonl")
-        val tail = if (eventFile.exists()) eventFile.readLines().takeLast(25).joinToString("\n") else "No events recorded."
-        panel.text = "LIVE MONITOR\nSession: ${session.id}\nState: ${session.state}\nNext sequence: ${session.nextSequence}\nDropped events: ${session.droppedEvents}\n\nLatest event records:\n$tail"
+        val tail = if (eventFile.exists()) eventFile.readLines().takeLast(20).joinToString("\n") else "No events recorded."
+        val device = File(dir, "device.json").takeIf { it.exists() }?.readText() ?: "Device metadata unavailable."
+        val windows = File(dir, "windows.json").takeIf { it.exists() }?.readText() ?: "Window metadata unavailable."
+        val snapshotDir = File(dir, "accessibility-snapshots")
+        val latestSnapshot = snapshotDir.listFiles()?.filter { it.isFile && it.extension == "json" }
+            ?.maxByOrNull { it.lastModified() }
+        val hierarchy = latestSnapshot?.let {
+            runCatching {
+                val json = JSONObject(it.readText())
+                "File: ${it.name} | nodes: ${json.optInt("nodesEmitted")} | incomplete: ${json.optBoolean("captureIncomplete")} | nodeLimit: ${json.optBoolean("nodesTruncated")} | depthLimit: ${json.optBoolean("depthTruncated")}\nErrors: ${json.optJSONArray("errors")?.toString() ?: "none"}"
+            }.getOrDefault("Latest hierarchy snapshot could not be parsed.")
+        } ?: "No hierarchy snapshot captured yet."
+        panel.text = "LIVE MONITOR\nSession: ${session.id}\nState: ${session.state}\nNext sequence: ${session.nextSequence}\nDropped events: ${session.droppedEvents}\nIncomplete: ${session.incomplete}\n\nDEVICE STATE\n$device\n\nWINDOWS\n$windows\n\nACCESSIBILITY HIERARCHY\n$hierarchy\n\nCOLLECTION LIMITATIONS\n${session.truncationReasons.joinToString("\n").ifBlank { "None recorded." }}\n\nLATEST EVENTS\n$tail"
     }
     private fun showEvidence() {
         monitorVisible = false
@@ -117,7 +129,22 @@ class MainActivity : Activity() {
         val dir = CaptureController.sessionDirectory(this, session.id)
         val analysis = File(dir, "evidence-analysis.json").takeIf { it.exists() }?.readText() ?: "{}"
         val reliability = File(dir, "reliability-report.json").takeIf { it.exists() }?.readText() ?: "{}"
-        panel.text = "EVIDENCE REVIEW\nSession metadata:\n${session.json().toString(2)}\n\nObservations:\n$analysis\n\nReliability:\n$reliability\n\nMissing evidence remains UNKNOWN. Generic accessibility activity does not establish response completion or message submission."
+        val snapshotIssues = mutableListOf<String>()
+        File(dir, "accessibility-snapshots").listFiles()?.filter { it.isFile && it.extension == "json" }?.forEach { file ->
+            runCatching {
+                val snapshot = JSONObject(file.readText())
+                val missing = mutableListOf<String>()
+                val nodes = snapshot.optJSONArray("nodes") ?: JSONArray()
+                for (i in 0 until nodes.length()) {
+                    val unavailable = nodes.optJSONObject(i)?.optJSONArray("unavailableFields") ?: continue
+                    for (j in 0 until unavailable.length()) missing += unavailable.optString(j)
+                }
+                if (snapshot.optBoolean("captureIncomplete") || missing.isNotEmpty()) {
+                    snapshotIssues += "${file.name}: incomplete=${snapshot.optBoolean("captureIncomplete")}, nodesTruncated=${snapshot.optBoolean("nodesTruncated")}, depthTruncated=${snapshot.optBoolean("depthTruncated")}, missingFields=${missing.distinct().joinToString()}"
+                }
+            }.onFailure { snapshotIssues += "${file.name}: ERROR parsing snapshot: ${it.javaClass.simpleName}" }
+        }
+        panel.text = "EVIDENCE REVIEW\nSession metadata:\n${session.json().toString(2)}\n\nOBSERVATIONS (OBSERVED / DERIVED / UNKNOWN / ERROR)\n$analysis\n\nCOLLECTION ERRORS\n${session.errors.joinToString("\n").ifBlank { "None recorded." }}\n\nMISSING FIELDS AND SNAPSHOT LIMITATIONS\n${snapshotIssues.joinToString("\n").ifBlank { "None recorded." }}\n\nTRUNCATION / RETENTION\n${session.truncationReasons.joinToString("\n").ifBlank { "None recorded." }}\n\nRELIABILITY\n$reliability\n\nMissing evidence remains UNKNOWN. Generic accessibility activity does not establish response completion or message submission."
         refresh()
     }
     private fun beginExport() {
@@ -126,6 +153,7 @@ class MainActivity : Activity() {
         val session = selectedSession()
         if (session == null) { toast("No session to export."); return }
         exportSessionId = session.id
+        panel.text = "EXPORT\nSelected session: ${session.id}\nThe ZIP will be generated, hashed, validated, and then written to your chosen document location. Incomplete sessions remain explicitly marked INCOMPLETE in the manifest.\n\nPrivacy mode: ${if (session.unredactedAuthorized) "UNREDACTED AUTHORIZED (password fields still redacted)" else "REDACTED BY DEFAULT"}."
         val intent = Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
             addCategory(Intent.CATEGORY_OPENABLE); type = "application/zip"
             putExtra(Intent.EXTRA_TITLE, "hooker-diagnostic-${session.id}.zip")
