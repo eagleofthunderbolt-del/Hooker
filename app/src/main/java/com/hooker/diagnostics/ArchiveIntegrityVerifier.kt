@@ -7,6 +7,8 @@ object ArchiveIntegrityVerifier {
                files: List<ManifestFile>): List<String> {
         val errors = mutableListOf<String>()
         if (Integrity.sha256(manifestBytes) != manifestHash) errors += "Manifest SHA-256 mismatch"
+        val sidecar = entries["manifest.sha256"]?.toString(Charsets.UTF_8)?.trim()?.substringBefore(" ")
+        if (sidecar != manifestHash) errors += "Manifest sidecar does not match manifest bytes"
         val expected = files.map { it.path }.toSet() + setOf("manifest.json", "manifest.sha256")
         if (entries.keys != expected) errors += "ZIP entries do not match manifest inventory"
         files.forEach { file ->
