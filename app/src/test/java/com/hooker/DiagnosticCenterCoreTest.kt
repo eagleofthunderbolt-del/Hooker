@@ -49,6 +49,7 @@ class DiagnosticCenterCoreTest {
     @Test fun redactionPolicyRequiresExplicitAuthorization() {
         assertNull(PrivacyPolicy.storedValue("private text", false))
         assertEquals("private text", PrivacyPolicy.storedValue("private text", true))
+        assertNull(PrivacyPolicy.storedValue("password123", true, forceRedact = true))
     }
 
     @Test fun incompleteResponseAndSubmissionNeverBecomePositive() {
