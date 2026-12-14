@@ -118,7 +118,7 @@ class HookerAccessibilityService : AccessibilityService() {
  }
  private fun recordUnavailable(state:EnumerationState,eventPackage:String,eventType:Int,eventWindowId:Int) {
   val result=MultiWindowCaptureOrchestrator.capture<android.view.accessibility.AccessibilityNodeInfo>(
-   windows=null,targets=targetPackages,acquireRoot={null},packageName={null},dump={_,_->""},recycle={},
+   windows=null,targets=targetPackages,acquireRoot={null},packageName={null},dump={_,_->TreeDumpResult("",TreeTraversalSummary(TraversalStatus.FAILED,0,0,emptySet(),"EnumerationUnavailable"))},recycle={},
    triggerPackage=eventPackage,triggerEventType=eventType,triggerWindowId=eventWindowId,
    enumerationFailure=state==EnumerationState.FAILED
   )
