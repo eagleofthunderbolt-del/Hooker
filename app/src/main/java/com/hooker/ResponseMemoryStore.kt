@@ -1,0 +1,182 @@
+package com.hooker
+
+import java.io.BufferedInputStream
+import java.io.BufferedOutputStream
+import java.io.DataInputStream
+import java.io.DataOutputStream
+import java.io.File
+import java.io.FileInputStream
+import java.io.FileOutputStream
+import java.io.IOException
+import java.security.MessageDigest
+import java.util.UUID
+
+enum class TransferStatus { PENDING, SENT, FAILED, UNKNOWN }
+
+data class StoredResponse(
+    val id: String,
+    val workflowId: String,
+    val executionId: String,
+    val sourceApp: String,
+    val capturedAtEpochMillis: Long,
+    val exactText: String,
+    val utf8ByteLength: Int,
+    val sha256: String,
+    val transferStatus: TransferStatus
+)
+
+/**
+ * Small, app-private, crash-tolerant response journal.
+ *
+ * Each response is written to a temporary file, fsynced, then renamed into place.
+ * Updating delivery state rewrites the same record atomically. No response text is
+ * written to logs. The caller must pass the exact acquired text without normalization.
+ */
+class ResponseMemoryStore(private val directory: File) {
+    companion object {
+        private const val MAGIC = 0x484B5253 // HKRS
+        private const val VERSION = 1
+        private const val MAX_FIELD_BYTES = 64 * 1024 * 1024
+        private const val EXTENSION = ".hkr"
+    }
+
+    fun save(
+        workflowId: String,
+        executionId: String,
+        sourceApp: String,
+        exactText: String,
+        capturedAtEpochMillis: Long = System.currentTimeMillis()
+    ): StoredResponse {
+        require(workflowId.isNotBlank()) { "workflowId must not be blank" }
+        require(executionId.isNotBlank()) { "executionId must not be blank" }
+        require(sourceApp.isNotBlank()) { "sourceApp must not be blank" }
+        val bytes = exactText.toByteArray(Charsets.UTF_8)
+        require(bytes.size <= MAX_FIELD_BYTES) { "Response exceeds storage limit" }
+        val record = StoredResponse(
+            id = UUID.randomUUID().toString(),
+            workflowId = workflowId,
+            executionId = executionId,
+            sourceApp = sourceApp,
+            capturedAtEpochMillis = capturedAtEpochMillis,
+            exactText = exactText,
+            utf8ByteLength = bytes.size,
+            sha256 = sha256(bytes),
+            transferStatus = TransferStatus.PENDING
+        )
+        writeAtomically(record)
+        return record
+    }
+
+    /** Returns null only when the requested record does not exist. */
+    fun get(id: String): StoredResponse? {
+        requireValidId(id)
+        val file = recordFile(id)
+        if (!file.exists()) return null
+        return readRecord(file)
+    }
+
+    fun updateTransferStatus(id: String, status: TransferStatus): StoredResponse {
+        val current = get(id) ?: throw IOException("Response record not found")
+        val updated = current.copy(transferStatus = status)
+        writeAtomically(updated)
+        return updated
+    }
+
+    /** Oldest first, so a caller can recover pending transfers after process death. */
+    fun list(): List<StoredResponse> {
+        if (!directory.exists()) return emptyList()
+        return directory.listFiles()
+            ?.filter { it.isFile && it.name.endsWith(EXTENSION) }
+            ?.map { readRecord(it) }
+            ?.sortedWith(compareBy<StoredResponse> { it.capturedAtEpochMillis }.thenBy { it.id })
+            ?: emptyList()
+    }
+
+    private fun writeAtomically(record: StoredResponse) {
+        if (!directory.exists() && !directory.mkdirs()) {
+            throw IOException("Could not create response memory directory")
+        }
+        val target = recordFile(record.id)
+        val temp = File(directory, ".${record.id}.${UUID.randomUUID()}.tmp")
+        try {
+            FileOutputStream(temp).use { fileOutput ->
+                DataOutputStream(BufferedOutputStream(fileOutput)).use { output ->
+                    output.writeInt(MAGIC)
+                    output.writeInt(VERSION)
+                    output.writeString(record.id)
+                    output.writeString(record.workflowId)
+                    output.writeString(record.executionId)
+                    output.writeString(record.sourceApp)
+                    output.writeLong(record.capturedAtEpochMillis)
+                    output.writeInt(record.utf8ByteLength)
+                    output.writeString(record.sha256)
+                    output.writeInt(record.transferStatus.ordinal)
+                    output.writeString(record.exactText)
+                    output.flush()
+                    fileOutput.fd.sync()
+                }
+            }
+            if (!temp.renameTo(target)) {
+                throw IOException("Could not atomically publish response record")
+            }
+        } finally {
+            if (temp.exists()) temp.delete()
+        }
+    }
+
+    private fun readRecord(file: File): StoredResponse {
+        DataInputStream(BufferedInputStream(FileInputStream(file))).use { input ->
+            if (input.readInt() != MAGIC) throw IOException("Invalid response record")
+            if (input.readInt() != VERSION) throw IOException("Unsupported response record version")
+            val id = input.readString()
+            val workflowId = input.readString()
+            val executionId = input.readString()
+            val sourceApp = input.readString()
+            val capturedAt = input.readLong()
+            val byteLength = input.readInt()
+            val digest = input.readString()
+            val statusOrdinal = input.readInt()
+            val text = input.readString()
+            if (statusOrdinal !in TransferStatus.values().indices) {
+                throw IOException("Invalid transfer status")
+            }
+            val bytes = text.toByteArray(Charsets.UTF_8)
+            if (byteLength != bytes.size || digest != sha256(bytes)) {
+                throw IOException("Response integrity check failed")
+            }
+            if (id != file.name.removeSuffix(EXTENSION)) {
+                throw IOException("Response record identity mismatch")
+            }
+            return StoredResponse(
+                id, workflowId, executionId, sourceApp, capturedAt,
+                text, byteLength, digest, TransferStatus.values()[statusOrdinal]
+            )
+        }
+    }
+
+    private fun DataOutputStream.writeString(value: String) {
+        val bytes = value.toByteArray(Charsets.UTF_8)
+        if (bytes.size > MAX_FIELD_BYTES) throw IOException("Stored field exceeds size limit")
+        writeInt(bytes.size)
+        write(bytes)
+    }
+
+    private fun DataInputStream.readString(): String {
+        val length = readInt()
+        if (length < 0 || length > MAX_FIELD_BYTES) throw IOException("Invalid stored field length")
+        val bytes = ByteArray(length)
+        readFully(bytes)
+        return String(bytes, Charsets.UTF_8)
+    }
+
+    private fun recordFile(id: String): File = File(directory, "$id$EXTENSION")
+
+    private fun requireValidId(id: String) {
+        require(runCatching { UUID.fromString(id).toString() == id }.getOrDefault(false)) {
+            "Invalid response id"
+        }
+    }
+
+    private fun sha256(bytes: ByteArray): String =
+        MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }
+}
