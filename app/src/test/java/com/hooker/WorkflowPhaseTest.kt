@@ -53,6 +53,31 @@ class WorkflowPhaseTest {
         assertTrue(result.snapshot.failureReason.contains("unresolved"))
     }
 
+    @Test fun resetPreservesEveryPostDispatchDestinationPhaseAsUnknown() {
+        val postDispatchPhases = listOf(
+            WorkflowPhase.SUBMITTING_DESTINATION,
+            WorkflowPhase.VERIFYING_SUBMISSION,
+            WorkflowPhase.FINDING_DESTINATION_REPLY,
+            WorkflowPhase.DESTINATION_COPY_REQUESTED,
+            WorkflowPhase.CAPTURING_DESTINATION,
+            WorkflowPhase.UNKNOWN
+        )
+        postDispatchPhases.forEachIndexed { index, phase ->
+            val original = WorkflowSnapshot(
+                phase = phase,
+                sourcePackage = "source.app",
+                destinationPackage = "destination.app",
+                workflowId = "workflow-post-$index",
+                executionId = "execution-post-$index",
+                sourceResponseId = "response-post-$index"
+            )
+            val result = WorkflowResetPolicy.apply(original, 3000L + index)
+            assertEquals("phase=$phase", WorkflowResetDisposition.PRESERVED_UNRESOLVED, result.disposition)
+            assertEquals("phase=$phase", WorkflowPhase.UNKNOWN, result.snapshot.phase)
+            assertEquals("phase=$phase", original.executionId, result.snapshot.executionId)
+        }
+    }
+
     @Test fun resetPreservesVerifyingSubmissionAsUnknown() {
         val original = WorkflowSnapshot(
             phase = WorkflowPhase.VERIFYING_SUBMISSION,
