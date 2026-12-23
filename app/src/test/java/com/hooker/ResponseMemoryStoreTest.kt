@@ -154,6 +154,38 @@ class ResponseMemoryStoreTest {
         }
     }
 
+    @Test fun concurrentFailedAndUnknownUpdatesConvergeToUnknown() {
+        val directory = Files.createTempDirectory("hooker-memory").toFile()
+        try {
+            val store = ResponseMemoryStore(directory)
+            val saved = store.save("w", "e", "source.app", "payload")
+            val start = java.util.concurrent.CountDownLatch(1)
+            val pool = java.util.concurrent.Executors.newFixedThreadPool(2)
+            try {
+                val failed = pool.submit {
+                    start.await()
+                    runCatching {
+                        ResponseMemoryStore(directory).updateTransferStatus(saved.id, TransferStatus.FAILED)
+                    }
+                }
+                val unknown = pool.submit {
+                    start.await()
+                    runCatching {
+                        ResponseMemoryStore(directory).updateTransferStatus(saved.id, TransferStatus.UNKNOWN)
+                    }
+                }
+                start.countDown()
+                failed.get()
+                unknown.get()
+                assertEquals(TransferStatus.UNKNOWN, store.get(saved.id)!!.transferStatus)
+            } finally {
+                pool.shutdownNow()
+            }
+        } finally {
+            directory.deleteRecursively()
+        }
+    }
+
     @Test fun unknownStatusCannotBeOverwrittenByDelayedCallbackOrImplicitResolution() {
         val directory = Files.createTempDirectory("hooker-memory").toFile()
         try {
