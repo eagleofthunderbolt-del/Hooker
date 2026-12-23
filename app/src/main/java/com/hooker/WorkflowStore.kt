@@ -42,8 +42,13 @@ object WorkflowResetPolicy {
     fun apply(snapshot: WorkflowSnapshot, nowEpochMs: Long): WorkflowResetResult {
         val nextEpoch = snapshot.resetEpoch + 1L
         return when (snapshot.phase) {
+            // Every phase after dispatch intent remains unresolved until terminal evidence.
+            // Destination navigation/capture phases are post-send, not safe pre-dispatch abandonment.
             WorkflowPhase.SUBMITTING_DESTINATION,
             WorkflowPhase.VERIFYING_SUBMISSION,
+            WorkflowPhase.FINDING_DESTINATION_REPLY,
+            WorkflowPhase.DESTINATION_COPY_REQUESTED,
+            WorkflowPhase.CAPTURING_DESTINATION,
             WorkflowPhase.UNKNOWN -> {
                 val retained = snapshot.copy(
                     phase = WorkflowPhase.UNKNOWN,
