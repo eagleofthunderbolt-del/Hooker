@@ -354,8 +354,7 @@ class MainActivity : Activity() {
                 if (state.sourceResponseId.isNotBlank()) {
                     runCatching {
                         val memory = ResponseMemoryStore(File(filesDir, "response-memory"))
-                        val current = memory.get(state.sourceResponseId)
-                        if (current?.transferStatus == TransferStatus.PENDING) {
+                        if (memory.get(state.sourceResponseId) != null) {
                             memory.updateTransferStatus(
                                 state.sourceResponseId,
                                 if (uncertain) TransferStatus.UNKNOWN else TransferStatus.FAILED
