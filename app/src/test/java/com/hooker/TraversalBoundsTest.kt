@@ -96,7 +96,8 @@ class TraversalBoundsTest {
         assertEquals(1, childRecycles)
         assertEquals(1, rootRecycles)
     }
-\n    @Test fun serializedDescriptionIsRedactedWithoutLengthSideChannel() {
+
+    @Test fun serializedDescriptionIsRedactedWithoutLengthSideChannel() {
         val dump = AccessibilityTreeDumper.dumpNodes(
             "synthetic", FakeNode(contentDescription = "private conversation detail")
         )
