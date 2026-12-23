@@ -12,10 +12,6 @@ import org.json.JSONObject
 import java.io.File
 
 /**
- * Local-only diagnostic recorder. Text is redacted by default: only lengths and
- * SHA-256 fingerprints are persisted. Fingerprints are not anonymization.
- */
-/**
  * Releases a diagnostics-owned child without replacing an in-flight fatal traversal failure.
  * Ordinary recycle Exceptions remain best-effort; fatal cleanup failures propagate after
  * being attached to an existing primary failure when one is already in flight.
@@ -52,6 +48,10 @@ internal object DiagnosticsNodeCleanup {
     }
 }
 
+/**
+ * Local-only diagnostic recorder. Text is redacted by default: only lengths and
+ * SHA-256 fingerprints are persisted. Fingerprints are not anonymization.
+ */
 class AccessibilityDiagnostics(context: Context) {
     private val appContext = context.applicationContext
     private val file = File(appContext.filesDir, FILE_NAME)
