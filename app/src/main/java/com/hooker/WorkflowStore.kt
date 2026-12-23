@@ -110,6 +110,11 @@ object WorkflowSavePolicy {
         // Workflow identity changes are accepted only by WorkflowStore.startNewWorkflow().
         // Ordinary callbacks can never replace the journal's current execution.
         if (incoming.resetEpoch < current.resetEpoch) return false
+        // All ordinary transitions must preserve the exact workflow, execution and endpoint binding.
+        if (incoming.workflowId != current.workflowId ||
+            incoming.executionId != current.executionId ||
+            incoming.sourcePackage != current.sourcePackage ||
+            incoming.destinationPackage != current.destinationPackage) return false
         // UNKNOWN is a quarantine state even when it was reached without an explicit Reset.
         // No same-execution callback may silently revive it into an actionable phase.
         if (current.phase == WorkflowPhase.UNKNOWN) {
