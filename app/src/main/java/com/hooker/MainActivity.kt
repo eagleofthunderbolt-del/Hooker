@@ -226,9 +226,11 @@ class MainActivity : Activity() {
             workflowId = UUID.randomUUID().toString(),
             executionId = UUID.randomUUID().toString()
         )
-        store.save(candidate)
-        // save() can legitimately refuse a stale/new execution during a concurrent Reset.
-        // Never launch the source app unless the exact new identity is durably observable.
+        // New workflow identity is installed only through the store's atomic start boundary.
+        if (!store.startNewWorkflow(candidate)) {
+            status.text = "Start refused: an existing workflow is active or state changed. Refresh status before retrying."
+            return
+        }
         val persisted = store.load()
         if (persisted?.workflowId != candidate.workflowId ||
             persisted.executionId != candidate.executionId ||
