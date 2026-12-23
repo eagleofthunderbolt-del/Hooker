@@ -78,8 +78,18 @@ class MainActivity : Activity() {
         val reset = Button(this).apply {
             text = "Reset workflow"
             setOnClickListener {
-                runCatching { WorkflowStore(this@MainActivity).clear() }
-                    .onSuccess { status.text = "Workflow journal reset. Stored responses are retained." }
+                runCatching { WorkflowStore(this@MainActivity).reset() }
+                    .onSuccess { result ->
+                        status.text = when (result.disposition) {
+                            WorkflowResetDisposition.PRESERVED_UNRESOLVED ->
+                                "Reset recorded. An unresolved send was preserved as UNKNOWN; execution identity retained and automatic retry remains disabled."
+                            WorkflowResetDisposition.ABANDONED_BEFORE_DISPATCH ->
+                                "Reset recorded. Pre-dispatch workflow abandoned; execution history retained."
+                            WorkflowResetDisposition.TERMINAL_STATE_RETAINED ->
+                                "Reset recorded. Terminal workflow history retained."
+                            WorkflowResetDisposition.NONE -> "Reset did not produce a disposition."
+                        }
+                    }
                     .onFailure { showUiFailure("Reset workflow", it) }
             }
         }
@@ -200,6 +210,12 @@ class MainActivity : Activity() {
         }
         if (!HookerAccessibilityService.isConnected()) {
             status.text = "Enable Hooker's Accessibility Service first."; return
+        }
+        val existing = WorkflowStore(this).load()
+        if (existing?.resetDisposition == WorkflowResetDisposition.PRESERVED_UNRESOLVED ||
+            existing?.phase == WorkflowPhase.UNKNOWN) {
+            status.text = "Start blocked: an unresolved execution is retained. Resolve it before starting another transfer."
+            return
         }
         val clipboard = getSystemService(CLIPBOARD_SERVICE) as ClipboardManager
         val oldText = clipboard.primaryClip?.takeIf { it.itemCount > 0 }
