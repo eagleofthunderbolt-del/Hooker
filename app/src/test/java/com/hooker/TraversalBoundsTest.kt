@@ -129,6 +129,32 @@ class TraversalBoundsTest {
         }
     }
 
+    @Test fun callbackCleanupAttemptsRemainingNodesAfterOrdinaryRecycleException() {
+        val attempted = mutableListOf<String>()
+        val nodes = listOf("first", "throws", "last")
+        AccessibilityNodeCleanup.recycleAll(nodes) { node ->
+            attempted += node
+            if (node == "throws") throw IllegalStateException("recycle failed")
+        }
+        assertEquals(listOf("last", "throws", "first"), attempted)
+    }
+
+    @Test fun callbackCleanupRethrowsFatalFailureAfterAttemptingRemainingNodes() {
+        val attempted = mutableListOf<String>()
+        val fatal = AssertionError("fatal recycle failure")
+        var observed: Throwable? = null
+        try {
+            AccessibilityNodeCleanup.recycleAll(listOf("first", "fatal", "last")) { node ->
+                attempted += node
+                if (node == "fatal") throw fatal
+            }
+        } catch (error: Throwable) {
+            observed = error
+        }
+        assertTrue(observed === fatal)
+        assertEquals(listOf("last", "fatal", "first"), attempted)
+    }
+
     @Test fun activeWorkflowCollectorReportsUnavailableChildAndLeavesAdmittedNodesToCaller() {
         val sibling = WorkflowFakeNode()
         val root = WorkflowFakeNode(children = listOf(sibling), reportedCount = 2)
