@@ -10,6 +10,14 @@ import android.view.accessibility.AccessibilityNodeInfo
 import java.io.File
 import java.security.MessageDigest
 
+object AccessibilityTreeTraversalPolicy {
+    const val MAX_DEPTH = 80
+    const val MAX_NODES = 3000
+
+    fun mayVisit(depth: Int, visitedNodes: Int): Boolean =
+        depth >= 0 && depth <= MAX_DEPTH && visitedNodes >= 0 && visitedNodes < MAX_NODES
+}
+
 class HookerAccessibilityService : AccessibilityService() {
     companion object {
         private const val TAG = "HookerMvp"
@@ -51,7 +59,13 @@ class HookerAccessibilityService : AccessibilityService() {
                 else -> return
             }
             if (packageName != expected || root == null) return
-            collect(root, nodes, 0)
+            if (!collect(root, nodes, 0)) {
+                markUnknown(
+                    "Accessibility tree was incomplete (depth limit ${AccessibilityTreeTraversalPolicy.MAX_DEPTH} " +
+                        "or node limit ${AccessibilityTreeTraversalPolicy.MAX_NODES}); refusing workflow actions."
+                )
+                return
+            }
             when (state.phase) {
                 WorkflowPhase.FINDING_SOURCE_LATEST -> navigateAndCopy(state, nodes, "source")
                 WorkflowPhase.WAITING_DESTINATION_COMPOSER -> insertSourceResponse(state, nodes)
@@ -73,13 +87,21 @@ class HookerAccessibilityService : AccessibilityService() {
         }
     }
 
-    private fun collect(node: AccessibilityNodeInfo, out: MutableList<AccessibilityNodeInfo>, depth: Int) {
-        if (depth > 80 || out.size >= 3000) return
+    /**
+     * Returns false if any subtree was omitted. A rejected child is recycled here;
+     * admitted nodes remain in [out] and are recycled by the event callback's finally block.
+     */
+    private fun collect(node: AccessibilityNodeInfo, out: MutableList<AccessibilityNodeInfo>, depth: Int): Boolean {
+        if (!AccessibilityTreeTraversalPolicy.mayVisit(depth, out.size)) {
+            node.recycle()
+            return false
+        }
         out += node
         for (i in 0 until node.childCount) {
             val child = node.getChild(i) ?: continue
-            collect(child, out, depth + 1)
+            if (!collect(child, out, depth + 1)) return false
         }
+        return true
     }
 
     private fun navigateAndCopy(state: WorkflowSnapshot, nodes: List<AccessibilityNodeInfo>, slot: String) {
