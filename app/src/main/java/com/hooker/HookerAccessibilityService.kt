@@ -39,8 +39,14 @@ internal object AccessibilityNodeCleanup {
         }
         fatalFailure?.let { cleanupFailure ->
             val primary = primaryFailure
-            if (primary == null) throw cleanupFailure
-            if (primary !== cleanupFailure) primary.addSuppressed(cleanupFailure)
+            when {
+                primary == null -> throw cleanupFailure
+                primary is Exception -> {
+                    if (primary !== cleanupFailure) cleanupFailure.addSuppressed(primary)
+                    throw cleanupFailure
+                }
+                primary !== cleanupFailure -> primary.addSuppressed(cleanupFailure)
+            }
         }
     }
 }
