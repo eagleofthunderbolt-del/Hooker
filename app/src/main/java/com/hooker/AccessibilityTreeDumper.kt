@@ -60,7 +60,11 @@ object AccessibilityTreeDumper {
         val childCount = node.childCount
         for (childIndex in 0 until childCount) {
             if (!state.canVisitAnotherChild()) break
-            val child = node.childAt(childIndex) ?: continue
+            val child = node.childAt(childIndex)
+            if (child == null) {
+                state.markChildUnavailable()
+                continue
+            }
             try {
                 val result = visit(child, depth + 1, childIndex, state)
                 if (result.included) {
@@ -172,6 +176,8 @@ internal class TraversalState {
     }
 
     fun recordEmitted() { emitted++ }
+
+    fun markChildUnavailable() { markTruncated("CHILD_UNAVAILABLE") }
 
     private fun markTruncated(reason: String) {
         if (truncationReason == null) truncationReason = reason
