@@ -8,6 +8,7 @@ import org.junit.Test
 class TraversalBoundsTest {
     private data class FakeNode(
         val children: List<FakeNode> = emptyList(),
+        private val reportedChildCount: Int? = null,
         override val className: String? = "FakeNode",
         override val viewId: String? = null,
         override val contentDescription: String? = null,
@@ -18,7 +19,7 @@ class TraversalBoundsTest {
         override val enabled: Boolean = true,
         override val bounds: String = "[0,0,1,1]"
     ) : DiagnosticNode {
-        override val childCount: Int get() = children.size
+        override val childCount: Int get() = reportedChildCount ?: children.size
         override fun childAt(index: Int): DiagnosticNode? = children.getOrNull(index)
         override fun recycle() = Unit
     }
@@ -66,6 +67,15 @@ class TraversalBoundsTest {
         assertEquals("3000", metadata(dump, "emittedNodes"))
         assertEquals("true", metadata(dump, "truncated"))
         assertEquals("MAX_NODES", metadata(dump, "truncationReason"))
+    }
+
+
+    @Test fun productionSerializerReportsUnavailableChildAsIncomplete() {
+        val root = FakeNode(children = emptyList(), reportedChildCount = 1)
+        val dump = AccessibilityTreeDumper.dumpNodes("synthetic", root)
+        assertEquals("1", metadata(dump, "visitedNodes"))
+        assertEquals("true", metadata(dump, "truncated"))
+        assertEquals("CHILD_UNAVAILABLE", metadata(dump, "truncationReason"))
     }
 
     @Test fun serializedDescriptionIsRedactedWithoutLengthSideChannel() {
