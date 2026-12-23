@@ -18,6 +18,29 @@ object AccessibilityTreeTraversalPolicy {
         depth >= 0 && depth <= MAX_DEPTH && visitedNodes >= 0 && visitedNodes < MAX_NODES
 }
 
+/**
+ * Releases every callback-owned handle even if one recycle operation fails.
+ * Ordinary cleanup exceptions are best-effort; fatal Throwables are rethrown
+ * only after all remaining handles have had a cleanup attempt.
+ */
+internal object AccessibilityNodeCleanup {
+    fun <T> recycleAll(nodes: List<T>, recycle: (T) -> Unit) {
+        var fatalFailure: Throwable? = null
+        for (node in nodes.asReversed()) {
+            try {
+                recycle(node)
+            } catch (error: Throwable) {
+                if (error !is Exception) {
+                    val first = fatalFailure
+                    if (first == null) fatalFailure = error
+                    else if (first !== error) first.addSuppressed(error)
+                }
+            }
+        }
+        fatalFailure?.let { throw it }
+    }
+}
+
 /** Fail-closed collector shared with JVM tests; admitted nodes are caller-owned. */
 internal object AccessibilityWorkflowTraversal {
     fun <T> collect(
@@ -114,20 +137,10 @@ class HookerAccessibilityService : AccessibilityService() {
             markUnknown("Accessibility workflow error: ${error.message ?: error.javaClass.simpleName}")
         } finally {
             if (nodes.isNotEmpty()) {
-                nodes.asReversed().forEach {
-                    try {
-                        it.recycle()
-                    } catch (_: Exception) {
-                        // Continue releasing remaining callback-owned nodes.
-                    }
-                }
+                AccessibilityNodeCleanup.recycleAll(nodes) { it.recycle() }
             } else {
                 // Early exits before tree traversal still own the active-window root.
-                try {
-                    root?.recycle()
-                } catch (_: Exception) {
-                    // Early-exit cleanup is best-effort; fatal VM errors propagate.
-                }
+                root?.let { AccessibilityNodeCleanup.recycleAll(listOf(it)) { node -> node.recycle() } }
             }
         }
     }
