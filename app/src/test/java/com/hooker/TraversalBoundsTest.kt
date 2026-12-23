@@ -168,8 +168,6 @@ class TraversalBoundsTest {
         }
         assertEquals(1, root.recycleCount)
     }
-}
-
 
     @Test fun activeWorkflowCollectorAcceptsDepth80AndRecyclesRejectedDepth81Node() {
         val admitted = mutableListOf<WorkflowFakeNode>()
@@ -210,3 +208,4 @@ class TraversalBoundsTest {
         admitted.asReversed().forEach { it.recycle() }
         assertTrue(admitted.all { it.recycleCount == 1 })
     }
+}
