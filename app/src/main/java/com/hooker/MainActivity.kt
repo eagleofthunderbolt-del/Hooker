@@ -219,12 +219,23 @@ class MainActivity : Activity() {
         val clipboard = getSystemService(CLIPBOARD_SERVICE) as ClipboardManager
         val oldText = clipboard.primaryClip?.takeIf { it.itemCount > 0 }
             ?.getItemAt(0)?.coerceToText(this)?.toString().orEmpty()
-        WorkflowStore(this).save(WorkflowSnapshot(
+        val store = WorkflowStore(this)
+        val candidate = WorkflowSnapshot(
             WorkflowPhase.FINDING_SOURCE_LATEST, source.packageName, destination.packageName,
             clipboardBeforeCopyHash = sha256(oldText),
             workflowId = UUID.randomUUID().toString(),
             executionId = UUID.randomUUID().toString()
-        ))
+        )
+        store.save(candidate)
+        // save() can legitimately refuse a stale/new execution during a concurrent Reset.
+        // Never launch the source app unless the exact new identity is durably observable.
+        val persisted = store.load()
+        if (persisted?.workflowId != candidate.workflowId ||
+            persisted.executionId != candidate.executionId ||
+            persisted.phase != WorkflowPhase.FINDING_SOURCE_LATEST) {
+            status.text = "Start refused: workflow state changed or could not be persisted. Refresh status before retrying."
+            return
+        }
         launchEndpoint(source.packageName)
     }
 
