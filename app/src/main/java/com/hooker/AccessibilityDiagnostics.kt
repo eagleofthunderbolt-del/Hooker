@@ -34,11 +34,12 @@ class AccessibilityDiagnostics(context: Context) {
         val traversal = TraversalStatus()
         val nodes = JSONArray()
         root?.let {
-            runCatching { appendNodeTree(it, -1, 0, nodes, traversal) }
-                .onFailure { error ->
-                    traversal.incomplete = true
-                    traversal.errors += "ROOT_TRAVERSAL_ERROR(${error.javaClass.simpleName})"
-                }
+            try {
+                appendNodeTree(it, -1, 0, nodes, traversal)
+            } catch (error: Exception) {
+                traversal.incomplete = true
+                traversal.errors += "ROOT_TRAVERSAL_ERROR(${error.javaClass.simpleName})"
+            }
         }
         val eventTexts = JSONArray().apply {
             event.text?.forEach { item ->
@@ -53,9 +54,11 @@ class AccessibilityDiagnostics(context: Context) {
             .put("capturedAtEpochMs", System.currentTimeMillis())
             .put("capturedAtElapsedRealtimeMs", now)
             .put("androidSdk", Build.VERSION.SDK_INT)
-            .put("targetAppVersion", runCatching {
+            .put("targetAppVersion", try {
                 appContext.packageManager.getPackageInfo(packageName, 0).versionName.orEmpty()
-            }.getOrDefault("unknown"))
+            } catch (_: Exception) {
+                "unknown"
+            })
             .put("packageName", packageName)
             .put("windowId", event.windowId)
             .put("eventType", event.eventType)
@@ -69,7 +72,9 @@ class AccessibilityDiagnostics(context: Context) {
             .put("textItemCount", event.text?.size ?: 0)
             .put("eventTextEvidence", eventTexts)
             .put("rootAvailable", root != null)
-            .put("device", runCatching { deviceMetadata() }.getOrElse { error ->
+            .put("device", try {
+                deviceMetadata()
+            } catch (error: Exception) {
                 JSONObject()
                     .put("status", "ERROR")
                     .put("errorType", error.javaClass.simpleName)
@@ -197,7 +202,11 @@ class AccessibilityDiagnostics(context: Context) {
                 status.incomplete = true
                 break
             }
-            val child = runCatching { node.getChild(childIndex) }.getOrNull()
+            val child = try {
+                node.getChild(childIndex)
+            } catch (_: Exception) {
+                null
+            }
             if (child == null) {
                 status.inaccessibleChildCount++
                 status.incomplete = true
@@ -215,7 +224,11 @@ class AccessibilityDiagnostics(context: Context) {
                 status.incomplete = true
                 status.errors += "NODE_TRAVERSAL_ERROR(${error.javaClass.simpleName})"
             } finally {
-                runCatching { child.recycle() }
+                try {
+                    child.recycle()
+                } catch (_: Exception) {
+                    // Cleanup failure is best-effort; fatal VM errors still propagate.
+                }
             }
         }
     }
