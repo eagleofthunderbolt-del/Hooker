@@ -271,6 +271,35 @@ class WorkflowPhaseTest {
         assertTrue(WorkflowSavePolicy.maySave(terminal, next))
     }
 
+    @Test fun newExecutionCannotReplaceAnyPostDispatchPhase() {
+        val postDispatchPhases = listOf(
+            WorkflowPhase.SUBMITTING_DESTINATION,
+            WorkflowPhase.VERIFYING_SUBMISSION,
+            WorkflowPhase.FINDING_DESTINATION_REPLY,
+            WorkflowPhase.DESTINATION_COPY_REQUESTED,
+            WorkflowPhase.CAPTURING_DESTINATION,
+            WorkflowPhase.UNKNOWN
+        )
+        postDispatchPhases.forEach { phase ->
+            val current = WorkflowSnapshot(
+                phase = phase,
+                sourcePackage = "source.app",
+                destinationPackage = "destination.app",
+                workflowId = "workflow-existing",
+                executionId = "execution-existing",
+                sourceResponseId = "response-existing"
+            )
+            val next = WorkflowSnapshot(
+                phase = WorkflowPhase.FINDING_SOURCE_LATEST,
+                sourcePackage = "source.app",
+                destinationPackage = "destination.app",
+                workflowId = "workflow-next",
+                executionId = "execution-next"
+            )
+            assertFalse("phase=$phase", WorkflowSavePolicy.maySave(current, next))
+        }
+    }
+
     @Test fun responseMemoryStorePreservesExactUnicodeAndWhitespace() {
         val directory = Files.createTempDirectory("hooker-workflow-memory").toFile()
         try {
