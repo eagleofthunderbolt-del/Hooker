@@ -206,12 +206,7 @@ class WorkflowStore(context: Context) {
     }
 
     fun save(snapshot: WorkflowSnapshot) = synchronized(LOCK) {
-        val current = load()
-        if (current == null) {
-            persist(snapshot)
-            return@synchronized
-        }
-
+        val current = load() ?: return@synchronized
         if (!WorkflowSavePolicy.maySave(current, snapshot)) return@synchronized
         if (snapshot.workflowId != current.workflowId) return@synchronized
         persist(snapshot)
