@@ -288,6 +288,11 @@ class MainActivity : Activity() {
                 persisted.executionId != state.executionId) {
                 throw IllegalStateException("Persisted response failed exact-text or metadata verification")
             }
+            if (!persisted.transferStatus.permitsWorkflowUse) {
+                throw IllegalStateException(
+                    "Persisted response is quarantined (${persisted.transferStatus}); workflow continuation is refused"
+                )
+            }
             if (action == ACTION_CAPTURE_SOURCE) {
                 store.save(state.copy(
                     phase = WorkflowPhase.WAITING_DESTINATION_COMPOSER,
