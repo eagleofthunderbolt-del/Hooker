@@ -173,7 +173,8 @@ class HookerAccessibilityService : AccessibilityService() {
         val record = ResponseMemoryStore(File(filesDir, "response-memory")).get(state.sourceResponseId)
             ?: return null
         if (record.workflowId != state.workflowId || record.executionId != state.executionId ||
-            record.sourceApp != state.sourcePackage || !record.transferStatus.permitsWorkflowUse ||
+            record.sourceApp != state.sourcePackage ||
+            !record.transferStatus.permitsSourceUseIn(state.phase) ||
             !ResponseMemoryIntegrity.verify(record, record.exactText)) return null
         return record
     }
