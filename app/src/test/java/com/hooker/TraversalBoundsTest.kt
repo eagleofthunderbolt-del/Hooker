@@ -286,4 +286,40 @@ class TraversalBoundsTest {
         assertTrue(fatal.suppressed.isEmpty())
         assertEquals(listOf("last", "fatal-two", "fatal-one", "first"), attempted)
     }
+
+    @Test fun diagnosticsChildCleanupPreservesFatalTraversalFailure() {
+        val primary = AssertionError("fatal child traversal")
+        val cleanupFatal = LinkageError("fatal child recycle")
+        var observed: Throwable? = null
+        try {
+            DiagnosticsNodeCleanup.withRecycled("child", {
+                throw primary
+            }) {
+                throw cleanupFatal
+            }
+        } catch (error: Throwable) {
+            observed = error
+        }
+        assertTrue(observed === primary)
+        assertEquals(listOf(cleanupFatal), primary.suppressed.toList())
+    }
+
+    @Test fun diagnosticsChildCleanupPropagatesFatalRecycleFailureWithoutPrimary() {
+        val cleanupFatal = LinkageError("fatal child recycle")
+        var observed: Throwable? = null
+        try {
+            DiagnosticsNodeCleanup.withRecycled("child", { "completed" }) {
+                throw cleanupFatal
+            }
+        } catch (error: Throwable) {
+            observed = error
+        }
+        assertTrue(observed === cleanupFatal)
+    }
+
+    @Test fun diagnosticsChildCleanupIgnoresOrdinaryRecycleException() {
+        DiagnosticsNodeCleanup.withRecycled("child", { "completed" }) {
+            throw IllegalStateException("ordinary recycle exception")
+        }
+    }
 }
