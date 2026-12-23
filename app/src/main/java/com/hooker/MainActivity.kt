@@ -19,8 +19,6 @@ class MainActivity : Activity() {
     private lateinit var sourceSpinner: Spinner
     private lateinit var destinationSpinner: Spinner
     private lateinit var status: TextView
-    private var pendingCaptureAction: String? = null
-    private var captureHandled = false
     private data class Endpoint(val packageName: String, val label: String)
     private val endpoints by lazy {
         listOf(Endpoint("agogo.browser", "Agogo"), Endpoint("com.openai.chatgpt", "ChatGPT"))
@@ -104,37 +102,8 @@ class MainActivity : Activity() {
             addView(enable); addView(start); addView(openSource); addView(openDestination); addView(refresh)
             addView(copyDiagnostics); addView(exportDiagnostics); addView(clearDiagnostics); addView(reset); addView(status)
         })
-        handleIntent(intent)
         renderStatus()
         if (endpoints.size < 2) status.text = "Agogo and ChatGPT must both be installed."
-    }
-
-    override fun onNewIntent(intent: Intent) {
-        super.onNewIntent(intent)
-        setIntent(intent)
-        captureHandled = false
-        handleIntent(intent)
-        renderStatus()
-    }
-
-    override fun onWindowFocusChanged(hasFocus: Boolean) {
-        super.onWindowFocusChanged(hasFocus)
-        if (hasFocus) handlePendingCapture()
-    }
-
-    private fun handleIntent(intent: Intent?) {
-        pendingCaptureAction = intent?.action?.takeIf {
-            it == ACTION_CAPTURE_SOURCE || it == ACTION_CAPTURE_DESTINATION
-        }
-        if (pendingCaptureAction != null) handlePendingCapture()
-    }
-
-    private fun handlePendingCapture() {
-        val action = pendingCaptureAction ?: return
-        if (captureHandled || !hasWindowFocus()) return
-        captureHandled = true
-        pendingCaptureAction = null
-        captureClipboard(action)
     }
 
     private fun copyDiagnostics() {
@@ -243,99 +212,6 @@ class MainActivity : Activity() {
         }
     }
 
-    private fun captureClipboard(action: String) {
-        try {
-            captureClipboardSafely(action)
-        } catch (error: Exception) {
-            fail("Clipboard capture failed (${error.javaClass.simpleName}): ${error.message ?: "unknown error"}")
-        }
-    }
-
-    private fun captureClipboardSafely(action: String) {
-        val store = WorkflowStore(this)
-        val state = store.load() ?: return
-        val clipboard = getSystemService(CLIPBOARD_SERVICE) as ClipboardManager
-        val clip = clipboard.primaryClip
-        val text = if (clip != null && clip.itemCount > 0) clip.getItemAt(0).coerceToText(this)?.toString() else null
-        if (text.isNullOrEmpty()) { fail("Clipboard did not contain a text response."); return }
-        val hash = sha256(text)
-        if (hash == state.clipboardBeforeCopyHash) {
-            fail("Copy action did not produce new clipboard content; refusing stale data."); return
-        }
-        val memory = ResponseMemoryStore(File(filesDir, "response-memory"))
-        if (action == ACTION_CAPTURE_DESTINATION) {
-            val sourceRecord = state.sourceResponseId.takeIf { it.isNotBlank() }?.let(memory::get)
-            if (sourceRecord?.transferStatus != TransferStatus.SENT) {
-                store.save(state.copy(
-                    phase = WorkflowPhase.UNKNOWN,
-                    failureReason = "Destination response cannot complete the workflow until source delivery is verified."
-                ))
-                status.text = "Stopped safely: source delivery is not verified; destination response was not accepted."
-                return
-            }
-        }
-        try {
-            val saved = memory.saveOrGet(
-                workflowId = state.workflowId,
-                executionId = state.executionId,
-                sourceApp = if (action == ACTION_CAPTURE_SOURCE) state.sourcePackage else state.destinationPackage,
-                exactText = text
-            )
-            val persisted = memory.get(saved.id)
-                ?: throw IllegalStateException("Saved response could not be read back")
-            if (!ResponseMemoryIntegrity.verify(persisted, text) ||
-                persisted.workflowId != state.workflowId ||
-                persisted.executionId != state.executionId) {
-                throw IllegalStateException("Persisted response failed exact-text or metadata verification")
-            }
-            if (!persisted.transferStatus.permitsWorkflowUse) {
-                throw IllegalStateException(
-                    "Persisted response is quarantined (${persisted.transferStatus}); workflow continuation is refused"
-                )
-            }
-            if (action == ACTION_CAPTURE_SOURCE) {
-                store.save(state.copy(
-                    phase = WorkflowPhase.WAITING_DESTINATION_COMPOSER,
-                    clipboardBeforeCopyHash = hash,
-                    scrollSteps = 0,
-                    previousViewport = "",
-                    failureReason = "",
-                    sourceResponseId = saved.id
-                ))
-                val committed = store.load()
-                if (committed == null ||
-                    committed.workflowId != state.workflowId ||
-                    committed.executionId != state.executionId ||
-                    committed.phase != WorkflowPhase.WAITING_DESTINATION_COMPOSER ||
-                    committed.sourceResponseId != saved.id) {
-                    status.text = "Source response was saved, but workflow state changed before destination launch. Transfer remains stopped."
-                    return
-                }
-                status.text = "Source response persisted and integrity-verified. Launching destination…"
-                if (!store.runIfCurrent(committed) { launchEndpoint(state.destinationPackage) }) {
-                    status.text = "Destination launch cancelled: workflow state changed after source capture."
-                }
-            } else {
-                store.save(state.copy(
-                    phase = WorkflowPhase.COMPLETED,
-                    failureReason = "",
-                    destinationResponseId = saved.id
-                ))
-                val committed = store.load()
-                if (committed?.workflowId != state.workflowId ||
-                    committed.executionId != state.executionId ||
-                    committed.phase != WorkflowPhase.COMPLETED ||
-                    committed.destinationResponseId != saved.id) {
-                    status.text = "Destination response was saved, but completion could not be committed. Workflow remains unresolved."
-                    return
-                }
-                status.text = "Destination response persisted and integrity-verified."
-            }
-        } catch (error: Exception) {
-            fail("Response Memory write/read-back failed: ${error.message ?: "unknown error"}")
-        }
-    }
-
     private fun launchEndpoint(packageName: String) {
         try {
             val launch = packageManager.getLaunchIntentForPackage(packageName)
@@ -398,8 +274,4 @@ class MainActivity : Activity() {
         }
     }
 
-    companion object {
-        const val ACTION_CAPTURE_SOURCE = "com.hooker.action.CAPTURE_SOURCE"
-        const val ACTION_CAPTURE_DESTINATION = "com.hooker.action.CAPTURE_DESTINATION"
-    }
 }
