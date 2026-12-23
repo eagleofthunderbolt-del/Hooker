@@ -264,9 +264,9 @@ class TraversalBoundsTest {
     @Test fun callbackCleanupAttachesFatalCleanupFailureToExistingPrimaryFailure() {
         val primary = AssertionError("original callback failure")
         val cleanupFatal = LinkageError("fatal recycle failure")
-        AccessibilityNodeCleanup.recycleAll(listOf("first", "fatal", "last"), { node ->
+        AccessibilityNodeCleanup.recycleAll(listOf("first", "fatal", "last"), primary) { node ->
             if (node == "fatal") throw cleanupFatal
-        }, primary)
+        }
         assertEquals(listOf(cleanupFatal), primary.suppressed.toList())
     }
 
