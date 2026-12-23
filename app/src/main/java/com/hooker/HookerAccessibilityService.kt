@@ -149,31 +149,15 @@ class HookerAccessibilityService : AccessibilityService() {
             ?: return markUnknown("Source response disappeared before submission.")
         val matching = nodes.filter { it.isVisibleToUser && it.isEditable && it.text?.toString() == response.exactText }
         if (matching.size != 1) { markUnknown("Exact composer read-back is not uniquely verified."); return }
-        val sends = nodes.filter { it.isVisibleToUser && it.isEnabled && hasExactLabel(it, Labels.SEND_LABELS) &&
-            (it.isClickable || it.actionList.any { action -> action.id == AccessibilityNodeInfo.ACTION_CLICK }) }
-        if (sends.isEmpty()) { markUnknown("No enabled Send control was recognized."); return }
-        val ranked = sends.map { node ->
-            val rect = Rect().also(node::getBoundsInScreen)
-            node to rect.bottom
-        }.sortedByDescending { it.second }
-        if (ranked.size > 1 && ranked[0].second == ranked[1].second) {
-            markUnknown("Send control is ambiguous."); return
-        }
-        when (WorkflowStore(this).dispatchIfCurrent(state) {
-            ranked.first().first.performAction(AccessibilityNodeInfo.ACTION_CLICK)
-        }) {
-            WorkflowDispatchResult.REFUSED_STALE -> {
-                Log.i(TAG, "Send refused because Reset or another workflow transition won the dispatch race.")
-                return
-            }
-            WorkflowDispatchResult.DISPATCH_REJECTED -> {
-                markUnknown("Send action was rejected after durable dispatch intent; automatic retry is disabled.")
-                return
-            }
-            WorkflowDispatchResult.DISPATCHED -> {
-                saveState(state.copy(phase = WorkflowPhase.VERIFYING_SUBMISSION))
-            }
-        }
+        // A visible Send label and screen-coordinate ranking do not establish that
+        // the control belongs to this exact composer/conversation. Until a taught
+        // destination profile proves a unique structural ancestor/descendant binding,
+        // refuse the side effect rather than risk dispatching into another conversation.
+        markUnknown(
+            "Exact composer text is verified, but no destination profile proves that a Send control " +
+                "belongs to this composer; refusing dispatch."
+        )
+        return
     }
 
     private fun verifySubmission(state: WorkflowSnapshot, nodes: List<AccessibilityNodeInfo>) {
