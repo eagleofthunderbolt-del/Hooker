@@ -418,6 +418,20 @@ class WorkflowPhaseTest {
         }
     }
 
+
+    @Test fun accessibilityTraversalRejectsDepthBeyondConfiguredBound() {
+        assertTrue(AccessibilityTreeTraversalPolicy.mayVisit(0, 0))
+        assertTrue(AccessibilityTreeTraversalPolicy.mayVisit(80, 2999))
+        assertFalse(AccessibilityTreeTraversalPolicy.mayVisit(81, 0))
+        assertFalse(AccessibilityTreeTraversalPolicy.mayVisit(-1, 0))
+    }
+
+    @Test fun accessibilityTraversalRejectsNodeBeyondConfiguredBound() {
+        assertTrue(AccessibilityTreeTraversalPolicy.mayVisit(20, 2999))
+        assertFalse(AccessibilityTreeTraversalPolicy.mayVisit(20, 3000))
+        assertFalse(AccessibilityTreeTraversalPolicy.mayVisit(20, -1))
+    }
+
     @Test fun responseMemoryStorePreservesExactUnicodeAndWhitespace() {
         val directory = Files.createTempDirectory("hooker-workflow-memory").toFile()
         try {
