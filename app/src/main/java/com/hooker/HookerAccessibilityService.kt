@@ -24,7 +24,7 @@ object AccessibilityTreeTraversalPolicy {
  * only after all remaining handles have had a cleanup attempt.
  */
 internal object AccessibilityNodeCleanup {
-    fun <T> recycleAll(nodes: List<T>, recycle: (T) -> Unit) {
+    fun <T> recycleAll(nodes: List<T>, recycle: (T) -> Unit, primaryFailure: Throwable? = null) {
         var fatalFailure: Throwable? = null
         for (node in nodes.asReversed()) {
             try {
@@ -37,7 +37,11 @@ internal object AccessibilityNodeCleanup {
                 }
             }
         }
-        fatalFailure?.let { throw it }
+        fatalFailure?.let { cleanupFailure ->
+            val primary = primaryFailure
+            if (primary == null) throw cleanupFailure
+            if (primary !== cleanupFailure) primary.addSuppressed(cleanupFailure)
+        }
     }
 }
 
@@ -93,6 +97,7 @@ class HookerAccessibilityService : AccessibilityService() {
                 AccessibilityEvent.TYPE_VIEW_FOCUSED, AccessibilityEvent.TYPE_VIEW_TEXT_CHANGED)) return
 
         var root: AccessibilityNodeInfo? = null
+        var callbackFailure: Throwable? = null
         val nodes = mutableListOf<AccessibilityNodeInfo>()
         try {
             // Android may revoke the active window while the accessibility service is
@@ -133,14 +138,25 @@ class HookerAccessibilityService : AccessibilityService() {
                 WorkflowPhase.FINDING_DESTINATION_REPLY -> navigateAndCopy(state, nodes, "destination")
                 else -> Unit
             }
-        } catch (error: Exception) {
-            markUnknown("Accessibility workflow error: ${error.message ?: error.javaClass.simpleName}")
+        } catch (error: Throwable) {
+            if (error !is Exception) {
+                callbackFailure = error
+                throw error
+            }
+            try {
+                markUnknown("Accessibility workflow error: ${error.message ?: error.javaClass.simpleName}")
+            } catch (failure: Throwable) {
+                callbackFailure = failure
+                throw failure
+            }
         } finally {
             if (nodes.isNotEmpty()) {
-                AccessibilityNodeCleanup.recycleAll(nodes) { it.recycle() }
+                AccessibilityNodeCleanup.recycleAll(nodes, { it.recycle() }, callbackFailure)
             } else {
                 // Early exits before tree traversal still own the active-window root.
-                root?.let { AccessibilityNodeCleanup.recycleAll(listOf(it)) { node -> node.recycle() } }
+                root?.let {
+                    AccessibilityNodeCleanup.recycleAll(listOf(it), { node -> node.recycle() }, callbackFailure)
+                }
             }
         }
     }
