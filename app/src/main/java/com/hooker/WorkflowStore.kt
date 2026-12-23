@@ -84,8 +84,11 @@ object WorkflowSavePolicy {
             current.workflowId == expected.workflowId &&
             current.executionId == expected.executionId &&
             current.sourceResponseId == expected.sourceResponseId &&
+            current.sourcePackage == expected.sourcePackage &&
+            current.destinationPackage == expected.destinationPackage &&
             current.resetEpoch == expected.resetEpoch &&
-            current.resetDisposition == WorkflowResetDisposition.NONE
+            current.resetDisposition == WorkflowResetDisposition.NONE &&
+            expected.resetDisposition == WorkflowResetDisposition.NONE
 
     fun maySave(current: WorkflowSnapshot, incoming: WorkflowSnapshot): Boolean {
         if (incoming.workflowId != current.workflowId) {
@@ -99,6 +102,16 @@ object WorkflowSavePolicy {
         if (current.resetDisposition == WorkflowResetDisposition.PRESERVED_UNRESOLVED) {
             return incoming.resetEpoch == current.resetEpoch &&
                 incoming.phase == WorkflowPhase.UNKNOWN &&
+                incoming.workflowId == current.workflowId &&
+                incoming.executionId == current.executionId &&
+                incoming.sourceResponseId == current.sourceResponseId
+        }
+        if (current.resetDisposition in setOf(
+                WorkflowResetDisposition.ABANDONED_BEFORE_DISPATCH,
+                WorkflowResetDisposition.TERMINAL_STATE_RETAINED
+            )) {
+            return incoming.resetEpoch == current.resetEpoch &&
+                incoming.phase == current.phase &&
                 incoming.workflowId == current.workflowId &&
                 incoming.executionId == current.executionId &&
                 incoming.sourceResponseId == current.sourceResponseId
