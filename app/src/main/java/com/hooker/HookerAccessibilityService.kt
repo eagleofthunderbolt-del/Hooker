@@ -137,11 +137,21 @@ class HookerAccessibilityService : AccessibilityService() {
         if (ranked.size > 1 && ranked[0].second == ranked[1].second) {
             markUnknown("Send control is ambiguous."); return
         }
-        saveState(state.copy(phase = WorkflowPhase.SUBMITTING_DESTINATION))
-        if (!ranked.first().first.performAction(AccessibilityNodeInfo.ACTION_CLICK)) {
-            markUnknown("Send action was rejected; automatic retry is disabled."); return
+        when (WorkflowStore(this).dispatchIfCurrent(state) {
+            ranked.first().first.performAction(AccessibilityNodeInfo.ACTION_CLICK)
+        }) {
+            WorkflowDispatchResult.REFUSED_STALE -> {
+                Log.i(TAG, "Send refused because Reset or another workflow transition won the dispatch race.")
+                return
+            }
+            WorkflowDispatchResult.DISPATCH_REJECTED -> {
+                markUnknown("Send action was rejected after durable dispatch intent; automatic retry is disabled.")
+                return
+            }
+            WorkflowDispatchResult.DISPATCHED -> {
+                saveState(state.copy(phase = WorkflowPhase.VERIFYING_SUBMISSION))
+            }
         }
-        saveState(state.copy(phase = WorkflowPhase.VERIFYING_SUBMISSION))
     }
 
     private fun verifySubmission(state: WorkflowSnapshot, nodes: List<AccessibilityNodeInfo>) {
