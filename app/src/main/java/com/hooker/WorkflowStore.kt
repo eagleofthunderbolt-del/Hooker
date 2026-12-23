@@ -112,6 +112,16 @@ object WorkflowSavePolicy {
                 current.resetDisposition != WorkflowResetDisposition.PRESERVED_UNRESOLVED
         }
         if (incoming.resetEpoch < current.resetEpoch) return false
+        // UNKNOWN is a quarantine state even when it was reached without an explicit Reset.
+        // No same-execution callback may silently revive it into an actionable phase.
+        if (current.phase == WorkflowPhase.UNKNOWN) {
+            return incoming.resetEpoch == current.resetEpoch &&
+                incoming.phase == WorkflowPhase.UNKNOWN &&
+                incoming.workflowId == current.workflowId &&
+                incoming.executionId == current.executionId &&
+                incoming.sourceResponseId == current.sourceResponseId &&
+                incoming.resetDisposition == current.resetDisposition
+        }
         if (current.resetDisposition == WorkflowResetDisposition.PRESERVED_UNRESOLVED) {
             return incoming.resetEpoch == current.resetEpoch &&
                 incoming.phase == WorkflowPhase.UNKNOWN &&
