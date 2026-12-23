@@ -215,6 +215,9 @@ class MainActivity : Activity() {
         if (existing != null && existing.phase in setOf(
                 WorkflowPhase.SUBMITTING_DESTINATION,
                 WorkflowPhase.VERIFYING_SUBMISSION,
+                WorkflowPhase.FINDING_DESTINATION_REPLY,
+                WorkflowPhase.DESTINATION_COPY_REQUESTED,
+                WorkflowPhase.CAPTURING_DESTINATION,
                 WorkflowPhase.UNKNOWN
             )) {
             status.text = "Start blocked: an unresolved execution is retained. Resolve it before starting another transfer."
