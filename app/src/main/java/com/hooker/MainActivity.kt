@@ -212,14 +212,7 @@ class MainActivity : Activity() {
             status.text = "Enable Hooker's Accessibility Service first."; return
         }
         val existing = WorkflowStore(this).load()
-        if (existing != null && existing.phase in setOf(
-                WorkflowPhase.SUBMITTING_DESTINATION,
-                WorkflowPhase.VERIFYING_SUBMISSION,
-                WorkflowPhase.FINDING_DESTINATION_REPLY,
-                WorkflowPhase.DESTINATION_COPY_REQUESTED,
-                WorkflowPhase.CAPTURING_DESTINATION,
-                WorkflowPhase.UNKNOWN
-            )) {
+        if (existing != null && existing.phase.isPostDispatchUnresolved) {
             status.text = "Start blocked: an unresolved execution is retained. Resolve it before starting another transfer."
             return
         }
@@ -323,9 +316,7 @@ class MainActivity : Activity() {
         val persistence = runCatching {
             val store = WorkflowStore(this)
             store.load()?.let { state ->
-                val uncertain = state.phase == WorkflowPhase.SUBMITTING_DESTINATION ||
-                    state.phase == WorkflowPhase.VERIFYING_SUBMISSION ||
-                    state.phase == WorkflowPhase.UNKNOWN
+                val uncertain = state.phase.isPostDispatchUnresolved
                 if (state.sourceResponseId.isNotBlank()) {
                     runCatching {
                         val memory = ResponseMemoryStore(File(filesDir, "response-memory"))
