@@ -21,6 +21,25 @@ enum class TransferStatus { PENDING, SENT, FAILED, UNKNOWN }
 val TransferStatus.permitsWorkflowUse: Boolean
     get() = this == TransferStatus.PENDING || this == TransferStatus.SENT
 
+/**
+ * Source-response eligibility is phase-aware. PENDING is safe only before dispatch;
+ * after dispatch intent, only durable SENT evidence can authorize later workflow use.
+ */
+fun TransferStatus.permitsSourceUseIn(phase: WorkflowPhase): Boolean = when (this) {
+    TransferStatus.PENDING -> phase in setOf(
+        WorkflowPhase.WAITING_DESTINATION_COMPOSER,
+        WorkflowPhase.VERIFYING_DESTINATION_ENTRY
+    )
+    TransferStatus.SENT -> phase in setOf(
+        WorkflowPhase.SUBMITTING_DESTINATION,
+        WorkflowPhase.VERIFYING_SUBMISSION,
+        WorkflowPhase.FINDING_DESTINATION_REPLY,
+        WorkflowPhase.DESTINATION_COPY_REQUESTED,
+        WorkflowPhase.CAPTURING_DESTINATION
+    )
+    TransferStatus.FAILED, TransferStatus.UNKNOWN -> false
+}
+
 data class StoredResponse(
     val id: String,
     val workflowId: String,
