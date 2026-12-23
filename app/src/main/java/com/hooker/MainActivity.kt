@@ -294,7 +294,8 @@ class MainActivity : Activity() {
                     sourceResponseId = saved.id
                 ))
                 val committed = store.load()
-                if (committed?.workflowId != state.workflowId ||
+                if (committed == null ||
+                    committed.workflowId != state.workflowId ||
                     committed.executionId != state.executionId ||
                     committed.phase != WorkflowPhase.WAITING_DESTINATION_COMPOSER ||
                     committed.sourceResponseId != saved.id) {
