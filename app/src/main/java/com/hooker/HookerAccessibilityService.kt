@@ -75,8 +75,10 @@ class HookerAccessibilityService : AccessibilityService() {
             // Android may revoke the active window while the accessibility service is
             // transitioning. Keep the getter inside the guarded callback.
             root = rootInActiveWindow
-            // Diagnostics run independently of an active transfer workflow.
-            AccessibilityDiagnostics(this).record(event, root)
+            // Diagnostics are observational: a recorder/storage failure must not poison
+            // an otherwise valid workflow by reaching the service-wide fail-closed catch.
+            runCatching { AccessibilityDiagnostics(this).record(event, root) }
+                .onFailure { Log.w(TAG, "Accessibility diagnostics failed; continuing workflow evaluation", it) }
             val state = WorkflowStore(this).load() ?: return
             if (state.phase in setOf(WorkflowPhase.IDLE, WorkflowPhase.COMPLETED, WorkflowPhase.FAILED,
                     WorkflowPhase.UNKNOWN, WorkflowPhase.CAPTURING_SOURCE, WorkflowPhase.CAPTURING_DESTINATION,
