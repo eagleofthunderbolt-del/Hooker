@@ -271,6 +271,28 @@ class WorkflowPhaseTest {
         assertTrue(WorkflowSavePolicy.maySave(terminal, next))
     }
 
+    @Test fun postDispatchUncertaintyClassificationCoversAllSixPhasesOnly() {
+        val unresolved = listOf(
+            WorkflowPhase.SUBMITTING_DESTINATION,
+            WorkflowPhase.VERIFYING_SUBMISSION,
+            WorkflowPhase.FINDING_DESTINATION_REPLY,
+            WorkflowPhase.DESTINATION_COPY_REQUESTED,
+            WorkflowPhase.CAPTURING_DESTINATION,
+            WorkflowPhase.UNKNOWN
+        )
+        unresolved.forEach { assertTrue("phase=$it", it.isPostDispatchUnresolved) }
+        listOf(
+            WorkflowPhase.IDLE,
+            WorkflowPhase.FINDING_SOURCE_LATEST,
+            WorkflowPhase.SOURCE_COPY_REQUESTED,
+            WorkflowPhase.CAPTURING_SOURCE,
+            WorkflowPhase.WAITING_DESTINATION_COMPOSER,
+            WorkflowPhase.VERIFYING_DESTINATION_ENTRY,
+            WorkflowPhase.COMPLETED,
+            WorkflowPhase.FAILED
+        ).forEach { assertFalse("phase=$it", it.isPostDispatchUnresolved) }
+    }
+
     @Test fun newExecutionCannotReplaceAnyPostDispatchPhase() {
         val postDispatchPhases = listOf(
             WorkflowPhase.SUBMITTING_DESTINATION,
