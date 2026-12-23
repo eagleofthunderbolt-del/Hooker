@@ -47,7 +47,7 @@ class ResponseMemoryStore(private val directory: File) {
         sourceApp: String,
         exactText: String,
         capturedAtEpochMillis: Long = System.currentTimeMillis()
-    ): StoredResponse {
+    ): StoredResponse = synchronized(LOCK) {
         require(workflowId.isNotBlank()) { "workflowId must not be blank" }
         require(executionId.isNotBlank()) { "executionId must not be blank" }
         require(sourceApp.isNotBlank()) { "sourceApp must not be blank" }
@@ -66,9 +66,8 @@ class ResponseMemoryStore(private val directory: File) {
         )
         writeAtomically(record)
         return record
-    }
-
-    /**
+    
+    }    /**
      * Idempotent capture boundary: one response record per workflow/execution/source app.
      * A callback retry with identical bytes reuses the durable record; conflicting bytes
      * for the same capture identity are refused rather than silently creating a second record.
@@ -101,31 +100,28 @@ class ResponseMemoryStore(private val directory: File) {
     }
 
     /** Returns null only when the requested record does not exist. */
-    fun get(id: String): StoredResponse? {
+    fun get(id: String): StoredResponse? = synchronized(LOCK) {
         requireValidId(id)
         val file = recordFile(id)
         if (!file.exists()) return null
         return readRecord(file)
-    }
-
-    fun updateTransferStatus(id: String, status: TransferStatus): StoredResponse {
+    
+    }    fun updateTransferStatus(id: String, status: TransferStatus): StoredResponse = synchronized(LOCK) {
         val current = get(id) ?: throw IOException("Response record not found")
         val updated = current.copy(transferStatus = status)
         writeAtomically(updated)
         return updated
-    }
-
-    /** Oldest first, so a caller can recover pending transfers after process death. */
-    fun list(): List<StoredResponse> {
+    
+    }    /** Oldest first, so a caller can recover pending transfers after process death. */
+    fun list(): List<StoredResponse> = synchronized(LOCK) {
         if (!directory.exists()) return emptyList()
         return directory.listFiles()
             ?.filter { it.isFile && it.name.endsWith(EXTENSION) }
             ?.map { readRecord(it) }
             ?.sortedWith(compareBy<StoredResponse> { it.capturedAtEpochMillis }.thenBy { it.id })
             ?: emptyList()
-    }
-
-    private fun writeAtomically(record: StoredResponse) {
+    
+    }    private fun writeAtomically(record: StoredResponse) {
         if (!directory.exists() && !directory.mkdirs()) {
             throw IOException("Could not create response memory directory")
         }
