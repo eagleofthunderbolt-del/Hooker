@@ -105,4 +105,67 @@ class TraversalBoundsTest {
         assertFalse(dump.contains("private conversation detail"))
         assertFalse(dump.contains("contentDescriptionLength"))
     }
+
+    private class WorkflowFakeNode(
+        val children: List<WorkflowFakeNode> = emptyList(),
+        private val reportedCount: Int = children.size,
+        private val throwOnCount: Boolean = false,
+        private val throwOnChild: Boolean = false
+    ) {
+        var recycleCount: Int = 0
+        val childCount: Int
+            get() {
+                if (throwOnCount) error("childCount revoked")
+                return reportedCount
+            }
+        fun childAt(index: Int): WorkflowFakeNode? {
+            if (throwOnChild) error("getChild revoked")
+            return children.getOrNull(index)
+        }
+        fun recycle() { recycleCount++ }
+    }
+
+    @Test fun activeWorkflowCollectorReportsUnavailableChildAndLeavesAdmittedNodesToCaller() {
+        val sibling = WorkflowFakeNode()
+        val root = WorkflowFakeNode(children = listOf(sibling), reportedCount = 2)
+        val admitted = mutableListOf<WorkflowFakeNode>()
+        val failure = AccessibilityWorkflowTraversal.collect(
+            root, admitted, 0, { it.childCount }, { node, index -> node.childAt(index) }, { it.recycle() }
+        )
+        assertEquals("child unavailable at parent depth 0, index 1 (reported childCount=2)", failure)
+        assertEquals(2, admitted.size)
+        admitted.asReversed().forEach { it.recycle() }
+        assertEquals(1, root.recycleCount)
+        assertEquals(1, sibling.recycleCount)
+    }
+
+    @Test fun activeWorkflowCollectorLeavesNodeOwnedForCleanupWhenChildCountThrows() {
+        val root = WorkflowFakeNode(throwOnCount = true)
+        val admitted = mutableListOf<WorkflowFakeNode>()
+        try {
+            AccessibilityWorkflowTraversal.collect(
+                root, admitted, 0, { it.childCount }, { node, index -> node.childAt(index) }, { it.recycle() }
+            )
+        } catch (_: IllegalStateException) {
+            // Mirrors the event callback catch; its finally block owns admitted nodes.
+        } finally {
+            admitted.asReversed().forEach { it.recycle() }
+        }
+        assertEquals(1, root.recycleCount)
+    }
+
+    @Test fun activeWorkflowCollectorLeavesParentOwnedForCleanupWhenChildRetrievalThrows() {
+        val root = WorkflowFakeNode(reportedCount = 1, throwOnChild = true)
+        val admitted = mutableListOf<WorkflowFakeNode>()
+        try {
+            AccessibilityWorkflowTraversal.collect(
+                root, admitted, 0, { it.childCount }, { node, index -> node.childAt(index) }, { it.recycle() }
+            )
+        } catch (_: IllegalStateException) {
+            // Mirrors the event callback catch; its finally block owns admitted nodes.
+        } finally {
+            admitted.asReversed().forEach { it.recycle() }
+        }
+        assertEquals(1, root.recycleCount)
+    }
 }
