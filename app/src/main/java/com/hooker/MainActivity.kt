@@ -293,6 +293,14 @@ class MainActivity : Activity() {
                     failureReason = "",
                     sourceResponseId = saved.id
                 ))
+                val committed = store.load()
+                if (committed?.workflowId != state.workflowId ||
+                    committed.executionId != state.executionId ||
+                    committed.phase != WorkflowPhase.WAITING_DESTINATION_COMPOSER ||
+                    committed.sourceResponseId != saved.id) {
+                    status.text = "Source response was saved, but workflow state changed before destination launch. Transfer remains stopped."
+                    return
+                }
                 status.text = "Source response persisted and integrity-verified. Launching destination…"
                 launchEndpoint(state.destinationPackage)
             } else {
@@ -301,6 +309,14 @@ class MainActivity : Activity() {
                     failureReason = "",
                     destinationResponseId = saved.id
                 ))
+                val committed = store.load()
+                if (committed?.workflowId != state.workflowId ||
+                    committed.executionId != state.executionId ||
+                    committed.phase != WorkflowPhase.COMPLETED ||
+                    committed.destinationResponseId != saved.id) {
+                    status.text = "Destination response was saved, but completion could not be committed. Workflow remains unresolved."
+                    return
+                }
                 status.text = "Destination response persisted and integrity-verified."
             }
         } catch (error: Exception) {
