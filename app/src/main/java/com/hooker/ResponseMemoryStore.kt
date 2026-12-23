@@ -34,6 +34,7 @@ data class StoredResponse(
  */
 class ResponseMemoryStore(private val directory: File) {
     companion object {
+        private val LOCK = Any()
         private const val MAGIC = 0x484B5253 // HKRS
         private const val VERSION = 1
         private const val MAX_FIELD_BYTES = 64 * 1024 * 1024
@@ -65,6 +66,34 @@ class ResponseMemoryStore(private val directory: File) {
         )
         writeAtomically(record)
         return record
+    }
+
+    /**
+     * Idempotent capture boundary: one response record per workflow/execution/source app.
+     * A callback retry with identical bytes reuses the durable record; conflicting bytes
+     * for the same capture identity are refused rather than silently creating a second record.
+     */
+    fun saveOrGet(
+        workflowId: String,
+        executionId: String,
+        sourceApp: String,
+        exactText: String,
+        capturedAtEpochMillis: Long = System.currentTimeMillis()
+    ): StoredResponse = synchronized(LOCK) {
+        require(workflowId.isNotBlank()) { "workflowId must not be blank" }
+        require(executionId.isNotBlank()) { "executionId must not be blank" }
+        require(sourceApp.isNotBlank()) { "sourceApp must not be blank" }
+        val digest = sha256(exactText.toByteArray(Charsets.UTF_8))
+        val existing = list().singleOrNull {
+            it.workflowId == workflowId && it.executionId == executionId && it.sourceApp == sourceApp
+        }
+        if (existing != null) {
+            if (existing.sha256 != digest || existing.exactText != exactText) {
+                throw IOException("Conflicting response already exists for this workflow capture identity")
+            }
+            return@synchronized existing
+        }
+        save(workflowId, executionId, sourceApp, exactText, capturedAtEpochMillis)
     }
 
     /** Returns null only when the requested record does not exist. */
