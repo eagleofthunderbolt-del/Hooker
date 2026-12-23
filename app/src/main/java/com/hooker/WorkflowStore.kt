@@ -196,6 +196,25 @@ class WorkflowStore(context: Context) {
     }
 
     /**
+     * Runs a follow-on side effect only while the exact expected workflow state still owns
+     * the journal. Reset and other saves use the same lock, so they cannot slip between
+     * the identity/phase check and the side effect.
+     */
+    fun runIfCurrent(expected: WorkflowSnapshot, action: () -> Unit): Boolean =
+        synchronized(LOCK) {
+            val current = load() ?: return@synchronized false
+            val matches = current.workflowId == expected.workflowId &&
+                current.executionId == expected.executionId &&
+                current.sourceResponseId == expected.sourceResponseId &&
+                current.phase == expected.phase &&
+                current.resetEpoch == expected.resetEpoch &&
+                current.resetDisposition == expected.resetDisposition
+            if (!matches) return@synchronized false
+            action()
+            true
+        }
+
+    /**
      * Linearizes the durable dispatch intent, actual Send action, and Reset against one lock.
      * If Reset wins first, the expected pre-dispatch snapshot no longer matches and Send is refused.
      * If dispatch wins, Reset can only observe SUBMITTING_DESTINATION and must quarantine it.
