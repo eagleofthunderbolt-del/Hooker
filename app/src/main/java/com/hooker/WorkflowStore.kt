@@ -74,6 +74,28 @@ object WorkflowResetPolicy {
     }
 }
 
+/** Pure guard shared by store saves and regression tests. */
+object WorkflowSavePolicy {
+    fun maySave(current: WorkflowSnapshot, incoming: WorkflowSnapshot): Boolean {
+        if (incoming.workflowId != current.workflowId) {
+            return current.phase !in setOf(
+                WorkflowPhase.SUBMITTING_DESTINATION,
+                WorkflowPhase.VERIFYING_SUBMISSION,
+                WorkflowPhase.UNKNOWN
+            ) && current.resetDisposition != WorkflowResetDisposition.PRESERVED_UNRESOLVED
+        }
+        if (incoming.resetEpoch < current.resetEpoch) return false
+        if (current.resetDisposition == WorkflowResetDisposition.PRESERVED_UNRESOLVED) {
+            return incoming.resetEpoch == current.resetEpoch &&
+                incoming.phase == WorkflowPhase.UNKNOWN &&
+                incoming.workflowId == current.workflowId &&
+                incoming.executionId == current.executionId &&
+                incoming.sourceResponseId == current.sourceResponseId
+        }
+        return true
+    }
+}
+
 /**
  * Small durable journal. Reset is a phase-aware disposition transaction, not a destructive clear.
  * SUBMITTING is persisted before dispatch to prevent blind resubmission.
@@ -119,32 +141,13 @@ class WorkflowStore(context: Context) {
             return@synchronized
         }
 
-        // A new execution may replace only a non-unresolved prior workflow. Carry the
-        // monotonic reset epoch forward rather than allowing a fresh snapshot to rewind it.
+        if (!WorkflowSavePolicy.maySave(current, snapshot)) return@synchronized
         if (snapshot.workflowId != current.workflowId) {
-            if (current.phase in UNRESOLVED_PHASES ||
-                current.resetDisposition == WorkflowResetDisposition.PRESERVED_UNRESOLVED) {
-                return@synchronized
-            }
             persist(snapshot.copy(
                 resetEpoch = current.resetEpoch,
                 resetDisposition = WorkflowResetDisposition.NONE,
                 resetRequestedAtEpochMs = 0L
             ))
-            return@synchronized
-        }
-
-        // Reject callbacks that loaded state before Reset's linearization commit.
-        if (snapshot.resetEpoch < current.resetEpoch) return@synchronized
-
-        // Once Reset preserves a possibly-dispatched operation, ordinary workflow
-        // callbacks cannot clear that quarantine or replace its execution identity.
-        if (current.resetDisposition == WorkflowResetDisposition.PRESERVED_UNRESOLVED &&
-            (snapshot.resetEpoch != current.resetEpoch ||
-                snapshot.phase != WorkflowPhase.UNKNOWN ||
-                snapshot.workflowId != current.workflowId ||
-                snapshot.executionId != current.executionId ||
-                snapshot.sourceResponseId != current.sourceResponseId)) {
             return@synchronized
         }
         persist(snapshot)
