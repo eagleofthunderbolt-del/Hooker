@@ -238,4 +238,42 @@ class TraversalBoundsTest {
         admitted.asReversed().forEach { it.recycle() }
         assertTrue(admitted.all { it.recycleCount == 1 })
     }
+
+    @Test fun callbackCleanupRethrowsFirstFatalAndSuppressesLaterFatalFailures() {
+        val attempted = mutableListOf<String>()
+        val firstFatal = AssertionError("first fatal recycle failure")
+        val laterFatal = LinkageError("later fatal recycle failure")
+        var observed: Throwable? = null
+        try {
+            AccessibilityNodeCleanup.recycleAll(listOf("first", "fatal-one", "fatal-two", "last")) { node ->
+                attempted += node
+                when (node) {
+                    "fatal-one" -> throw firstFatal
+                    "fatal-two" -> throw laterFatal
+                }
+            }
+        } catch (error: Throwable) {
+            observed = error
+        }
+        assertTrue(observed === firstFatal)
+        assertEquals(listOf(laterFatal), firstFatal.suppressed.toList())
+        assertEquals(listOf("last", "fatal-two", "fatal-one", "first"), attempted)
+    }
+
+    @Test fun callbackCleanupDoesNotSelfSuppressRepeatedFatalInstance() {
+        val attempted = mutableListOf<String>()
+        val fatal = AssertionError("repeated fatal recycle failure")
+        var observed: Throwable? = null
+        try {
+            AccessibilityNodeCleanup.recycleAll(listOf("first", "fatal-one", "fatal-two", "last")) { node ->
+                attempted += node
+                if (node == "fatal-one" || node == "fatal-two") throw fatal
+            }
+        } catch (error: Throwable) {
+            observed = error
+        }
+        assertTrue(observed === fatal)
+        assertTrue(fatal.suppressed.isEmpty())
+        assertEquals(listOf("last", "fatal-two", "fatal-one", "first"), attempted)
+    }
 }
