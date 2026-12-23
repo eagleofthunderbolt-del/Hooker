@@ -322,4 +322,21 @@ class TraversalBoundsTest {
             throw IllegalStateException("ordinary recycle exception")
         }
     }
+
+    @Test fun diagnosticsFatalRecycleOutranksOrdinaryTraversalException() {
+        val traversalException = IllegalStateException("ordinary child traversal failure")
+        val cleanupFatal = LinkageError("fatal child recycle")
+        var observed: Throwable? = null
+        try {
+            DiagnosticsNodeCleanup.withRecycled("child", {
+                throw traversalException
+            }) {
+                throw cleanupFatal
+            }
+        } catch (error: Throwable) {
+            observed = error
+        }
+        assertTrue(observed === cleanupFatal)
+        assertEquals(listOf(traversalException), cleanupFatal.suppressed.toList())
+    }
 }
