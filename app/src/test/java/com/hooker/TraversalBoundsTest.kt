@@ -174,15 +174,10 @@ class TraversalBoundsTest {
     @Test fun activeWorkflowCollectorAcceptsDepth80AndRecyclesRejectedDepth81Node() {
         val admitted = mutableListOf<WorkflowFakeNode>()
         var rejectedRecycles = 0
-        var node = WorkflowFakeNode()
-        repeat(AccessibilityTreeTraversalPolicy.MAX_DEPTH) {
-            node = WorkflowFakeNode(children = listOf(node))
-        }
         val rejected = WorkflowFakeNode(onRecycle = { rejectedRecycles++ })
-        val deepestAdmitted = WorkflowFakeNode(children = listOf(rejected))
-        // Build an exact depth-80 chain whose depth-81 child is rejected.
-        var root = deepestAdmitted
-        repeat(AccessibilityTreeTraversalPolicy.MAX_DEPTH - 1) {
+        var root = WorkflowFakeNode(children = listOf(rejected))
+        // Place the rejected child at depth 81, with the deepest admitted node at depth 80.
+        repeat(AccessibilityTreeTraversalPolicy.MAX_DEPTH) {
             root = WorkflowFakeNode(children = listOf(root))
         }
 
