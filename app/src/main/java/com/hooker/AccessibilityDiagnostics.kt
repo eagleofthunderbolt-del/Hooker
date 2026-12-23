@@ -21,7 +21,19 @@ import java.io.File
  * being attached to an existing primary failure when one is already in flight.
  */
 internal object DiagnosticsNodeCleanup {
-    fun <T> recycle(node: T, primaryFailure: Throwable? = null, recycle: (T) -> Unit) {
+    fun <T, R> withRecycled(node: T, block: () -> R, recycle: (T) -> Unit): R {
+        var primaryFailure: Throwable? = null
+        try {
+            return block()
+        } catch (error: Throwable) {
+            primaryFailure = error
+            throw error
+        } finally {
+            recycle(node, primaryFailure, recycle)
+        }
+    }
+
+    private fun <T> recycle(node: T, primaryFailure: Throwable?, recycle: (T) -> Unit) {
         try {
             recycle(node)
         } catch (error: Throwable) {
@@ -232,8 +244,7 @@ class AccessibilityDiagnostics(context: Context) {
                 status.errors += "CHILD_NODE_UNAVAILABLE(parentIndex=$index, childIndex=$childIndex)"
                 continue
             }
-            var childFailure: Throwable? = null
-            try {
+            DiagnosticsNodeCleanup.withRecycled(child, {
                 try {
                     if (DiagnosticRecordPolicy.depthLimitReached(depth, MAX_DEPTH)) {
                         status.depthTruncated = true
@@ -245,12 +256,7 @@ class AccessibilityDiagnostics(context: Context) {
                     status.incomplete = true
                     status.errors += "NODE_TRAVERSAL_ERROR(${error.javaClass.simpleName})"
                 }
-            } catch (error: Throwable) {
-                childFailure = error
-                throw error
-            } finally {
-                DiagnosticsNodeCleanup.recycle(child, childFailure) { it.recycle() }
-            }
+            }) { it.recycle() }
         }
     }
 
