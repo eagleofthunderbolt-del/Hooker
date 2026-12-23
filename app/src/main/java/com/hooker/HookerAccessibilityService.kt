@@ -59,10 +59,10 @@ class HookerAccessibilityService : AccessibilityService() {
                 else -> return
             }
             if (packageName != expected || root == null) return
-            if (!collect(root, nodes, 0)) {
+            val traversalFailure = collect(root, nodes, 0)
+            if (traversalFailure != null) {
                 markUnknown(
-                    "Accessibility tree was incomplete (depth limit ${AccessibilityTreeTraversalPolicy.MAX_DEPTH} " +
-                        "or node limit ${AccessibilityTreeTraversalPolicy.MAX_NODES}); refusing workflow actions."
+                    "Accessibility tree traversal failed: $traversalFailure; refusing workflow actions."
                 )
                 return
             }
@@ -88,22 +88,33 @@ class HookerAccessibilityService : AccessibilityService() {
     }
 
     /**
-     * Returns false if any subtree was omitted. A rejected child is recycled here;
-     * admitted nodes remain in [out] and are recycled by the event callback's finally block.
+     * Returns a precise failure reason if any subtree was omitted. A rejected child is
+     * recycled here; admitted nodes remain in [out] and are recycled by the callback's finally block.
      */
-    private fun collect(node: AccessibilityNodeInfo, out: MutableList<AccessibilityNodeInfo>, depth: Int): Boolean {
+    private fun collect(
+        node: AccessibilityNodeInfo,
+        out: MutableList<AccessibilityNodeInfo>,
+        depth: Int
+    ): String? {
         if (!AccessibilityTreeTraversalPolicy.mayVisit(depth, out.size)) {
             node.recycle()
-            return false
+            return if (depth > AccessibilityTreeTraversalPolicy.MAX_DEPTH) {
+                "maximum depth ${AccessibilityTreeTraversalPolicy.MAX_DEPTH} exceeded"
+            } else {
+                "maximum node count ${AccessibilityTreeTraversalPolicy.MAX_NODES} reached"
+            }
         }
         out += node
-        for (i in 0 until node.childCount) {
+        val childCount = node.childCount
+        for (i in 0 until childCount) {
             // childCount says this child exists. If Android cannot provide its node,
             // the subtree is not inspectable; do not silently treat the remaining tree as complete.
-            val child = node.getChild(i) ?: return false
-            if (!collect(child, out, depth + 1)) return false
+            val child = node.getChild(i)
+                ?: return "child unavailable at parent depth $depth, index $i (reported childCount=$childCount)"
+            val childFailure = collect(child, out, depth + 1)
+            if (childFailure != null) return childFailure
         }
-        return true
+        return null
     }
 
     private fun navigateAndCopy(state: WorkflowSnapshot, nodes: List<AccessibilityNodeInfo>, slot: String) {
