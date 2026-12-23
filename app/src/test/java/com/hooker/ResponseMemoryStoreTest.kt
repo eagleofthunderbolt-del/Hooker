@@ -114,6 +114,59 @@ class ResponseMemoryStoreTest {
         }
     }
 
+    @Test fun terminalSentStatusCannotBeDowngradedByDelayedCallback() {
+        val directory = Files.createTempDirectory("hooker-memory").toFile()
+        try {
+            val store = ResponseMemoryStore(directory)
+            val saved = store.save("w", "e", "source.app", "payload")
+            val sent = store.updateTransferStatus(saved.id, TransferStatus.SENT)
+            assertEquals(TransferStatus.SENT, sent.transferStatus)
+            try {
+                store.updateTransferStatus(saved.id, TransferStatus.UNKNOWN)
+                fail("Expected SENT status to remain terminal")
+            } catch (_: java.io.IOException) { }
+            try {
+                store.updateTransferStatus(saved.id, TransferStatus.FAILED)
+                fail("Expected delayed failure callback to be rejected")
+            } catch (_: java.io.IOException) { }
+            assertEquals(TransferStatus.SENT, store.get(saved.id)!!.transferStatus)
+        } finally {
+            directory.deleteRecursively()
+        }
+    }
+
+    @Test fun unknownStatusCannotBeOverwrittenByDelayedCallbackOrImplicitResolution() {
+        val directory = Files.createTempDirectory("hooker-memory").toFile()
+        try {
+            val store = ResponseMemoryStore(directory)
+            val saved = store.save("w", "e", "source.app", "payload")
+            val unknown = store.updateTransferStatus(saved.id, TransferStatus.UNKNOWN)
+            assertEquals(TransferStatus.UNKNOWN, unknown.transferStatus)
+            for (lateStatus in listOf(TransferStatus.FAILED, TransferStatus.SENT, TransferStatus.PENDING)) {
+                try {
+                    store.updateTransferStatus(saved.id, lateStatus)
+                    fail("Expected UNKNOWN -> $lateStatus to be rejected")
+                } catch (_: java.io.IOException) { }
+            }
+            assertEquals(TransferStatus.UNKNOWN, store.get(saved.id)!!.transferStatus)
+        } finally {
+            directory.deleteRecursively()
+        }
+    }
+
+    @Test fun terminalStatusRewriteIsIdempotent() {
+        val directory = Files.createTempDirectory("hooker-memory").toFile()
+        try {
+            val store = ResponseMemoryStore(directory)
+            val saved = store.save("w", "e", "source.app", "payload")
+            val failed = store.updateTransferStatus(saved.id, TransferStatus.FAILED)
+            val retry = store.updateTransferStatus(saved.id, TransferStatus.FAILED)
+            assertEquals(failed, retry)
+        } finally {
+            directory.deleteRecursively()
+        }
+    }
+
     @Test fun listsPendingResponsesForRecoveryInCaptureOrder() {
         val directory = Files.createTempDirectory("hooker-memory").toFile()
         try {
