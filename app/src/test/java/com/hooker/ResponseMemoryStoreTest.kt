@@ -46,6 +46,33 @@ class ResponseMemoryStoreTest {
         }
     }
 
+    @Test fun concurrentIdenticalCaptureRetriesCreateExactlyOneRecord() {
+        val directory = Files.createTempDirectory("hooker-memory").toFile()
+        try {
+            val workers = 12
+            val start = java.util.concurrent.CountDownLatch(1)
+            val pool = java.util.concurrent.Executors.newFixedThreadPool(workers)
+            try {
+                val futures = (0 until workers).map {
+                    pool.submit<StoredResponse> {
+                        start.await()
+                        ResponseMemoryStore(directory).saveOrGet(
+                            "workflow-concurrent", "execution-concurrent", "source.app", "same exact payload"
+                        )
+                    }
+                }
+                start.countDown()
+                val records = futures.map { it.get() }
+                assertEquals(1, records.map { it.id }.distinct().size)
+                assertEquals(1, ResponseMemoryStore(directory).list().size)
+            } finally {
+                pool.shutdownNow()
+            }
+        } finally {
+            directory.deleteRecursively()
+        }
+    }
+
     @Test fun saveOrGetRejectsConflictingCaptureForSameExecutionAndEndpoint() {
         val directory = Files.createTempDirectory("hooker-memory").toFile()
         try {
