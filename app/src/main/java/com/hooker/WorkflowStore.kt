@@ -35,6 +35,8 @@ data class WorkflowResetResult(
     val snapshot: WorkflowSnapshot
 )
 
+enum class WorkflowDispatchResult { REFUSED_STALE, DISPATCH_REJECTED, DISPATCHED }
+
 /** Pure phase classification; uncertain dispatch is never converted to NOT_SENT by Reset. */
 object WorkflowResetPolicy {
     fun apply(snapshot: WorkflowSnapshot, nowEpochMs: Long): WorkflowResetResult {
@@ -76,6 +78,15 @@ object WorkflowResetPolicy {
 
 /** Pure guard shared by store saves and regression tests. */
 object WorkflowSavePolicy {
+    fun mayDispatch(current: WorkflowSnapshot, expected: WorkflowSnapshot): Boolean =
+        current.phase == WorkflowPhase.VERIFYING_DESTINATION_ENTRY &&
+            expected.phase == WorkflowPhase.VERIFYING_DESTINATION_ENTRY &&
+            current.workflowId == expected.workflowId &&
+            current.executionId == expected.executionId &&
+            current.sourceResponseId == expected.sourceResponseId &&
+            current.resetEpoch == expected.resetEpoch &&
+            current.resetDisposition == WorkflowResetDisposition.NONE
+
     fun maySave(current: WorkflowSnapshot, incoming: WorkflowSnapshot): Boolean {
         if (incoming.workflowId != current.workflowId) {
             return current.phase !in setOf(
@@ -147,6 +158,22 @@ class WorkflowStore(context: Context) {
         }
         persist(snapshot)
     }
+
+    /**
+     * Linearizes the durable dispatch intent, actual Send action, and Reset against one lock.
+     * If Reset wins first, the expected pre-dispatch snapshot no longer matches and Send is refused.
+     * If dispatch wins, Reset can only observe SUBMITTING_DESTINATION and must quarantine it.
+     */
+    fun dispatchIfCurrent(expected: WorkflowSnapshot, dispatch: () -> Boolean): WorkflowDispatchResult =
+        synchronized(LOCK) {
+            val current = load() ?: return@synchronized WorkflowDispatchResult.REFUSED_STALE
+            if (!WorkflowSavePolicy.mayDispatch(current, expected)) {
+                return@synchronized WorkflowDispatchResult.REFUSED_STALE
+            }
+            persist(current.copy(phase = WorkflowPhase.SUBMITTING_DESTINATION))
+            if (dispatch()) WorkflowDispatchResult.DISPATCHED
+            else WorkflowDispatchResult.DISPATCH_REJECTED
+        }
 
     /** One SharedPreferences commit atomically records disposition and preserves execution IDs. */
     fun reset(nowEpochMs: Long = System.currentTimeMillis()): WorkflowResetResult = synchronized(LOCK) {
