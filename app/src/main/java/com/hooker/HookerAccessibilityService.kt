@@ -10,6 +10,14 @@ import android.view.accessibility.AccessibilityNodeInfo
 import java.io.File
 import java.security.MessageDigest
 
+object AccessibilityTreeTraversalPolicy {
+    const val MAX_DEPTH = 80
+    const val MAX_NODES = 3000
+
+    fun mayVisit(depth: Int, visitedNodes: Int): Boolean =
+        depth >= 0 && depth <= MAX_DEPTH && visitedNodes >= 0 && visitedNodes < MAX_NODES
+}
+
 class HookerAccessibilityService : AccessibilityService() {
     companion object {
         private const val TAG = "HookerMvp"
@@ -51,7 +59,13 @@ class HookerAccessibilityService : AccessibilityService() {
                 else -> return
             }
             if (packageName != expected || root == null) return
-            collect(root, nodes, 0)
+            if (!collect(root, nodes, 0)) {
+                markUnknown(
+                    "Accessibility tree was incomplete (depth limit ${AccessibilityTreeTraversalPolicy.MAX_DEPTH} " +
+                        "or node limit ${AccessibilityTreeTraversalPolicy.MAX_NODES}); refusing workflow actions."
+                )
+                return
+            }
             when (state.phase) {
                 WorkflowPhase.FINDING_SOURCE_LATEST -> navigateAndCopy(state, nodes, "source")
                 WorkflowPhase.WAITING_DESTINATION_COMPOSER -> insertSourceResponse(state, nodes)
@@ -73,13 +87,23 @@ class HookerAccessibilityService : AccessibilityService() {
         }
     }
 
-    private fun collect(node: AccessibilityNodeInfo, out: MutableList<AccessibilityNodeInfo>, depth: Int) {
-        if (depth > 80 || out.size >= 3000) return
+    /**
+     * Returns false if any subtree was omitted. A rejected child is recycled here;
+     * admitted nodes remain in [out] and are recycled by the event callback's finally block.
+     */
+    private fun collect(node: AccessibilityNodeInfo, out: MutableList<AccessibilityNodeInfo>, depth: Int): Boolean {
+        if (!AccessibilityTreeTraversalPolicy.mayVisit(depth, out.size)) {
+            node.recycle()
+            return false
+        }
         out += node
         for (i in 0 until node.childCount) {
-            val child = node.getChild(i) ?: continue
-            collect(child, out, depth + 1)
+            // childCount says this child exists. If Android cannot provide its node,
+            // the subtree is not inspectable; do not silently treat the remaining tree as complete.
+            val child = node.getChild(i) ?: return false
+            if (!collect(child, out, depth + 1)) return false
         }
+        return true
     }
 
     private fun navigateAndCopy(state: WorkflowSnapshot, nodes: List<AccessibilityNodeInfo>, slot: String) {
@@ -127,21 +151,15 @@ class HookerAccessibilityService : AccessibilityService() {
             ?: return markUnknown("Source response disappeared before submission.")
         val matching = nodes.filter { it.isVisibleToUser && it.isEditable && it.text?.toString() == response.exactText }
         if (matching.size != 1) { markUnknown("Exact composer read-back is not uniquely verified."); return }
-        val sends = nodes.filter { it.isVisibleToUser && it.isEnabled && hasExactLabel(it, Labels.SEND_LABELS) &&
-            (it.isClickable || it.actionList.any { action -> action.id == AccessibilityNodeInfo.ACTION_CLICK }) }
-        if (sends.isEmpty()) { markUnknown("No enabled Send control was recognized."); return }
-        val ranked = sends.map { node ->
-            val rect = Rect().also(node::getBoundsInScreen)
-            node to rect.bottom
-        }.sortedByDescending { it.second }
-        if (ranked.size > 1 && ranked[0].second == ranked[1].second) {
-            markUnknown("Send control is ambiguous."); return
-        }
-        saveState(state.copy(phase = WorkflowPhase.SUBMITTING_DESTINATION))
-        if (!ranked.first().first.performAction(AccessibilityNodeInfo.ACTION_CLICK)) {
-            markUnknown("Send action was rejected; automatic retry is disabled."); return
-        }
-        saveState(state.copy(phase = WorkflowPhase.VERIFYING_SUBMISSION))
+        // A visible Send label and screen-coordinate ranking do not establish that
+        // the control belongs to this exact composer/conversation. Until a taught
+        // destination profile proves a unique structural ancestor/descendant binding,
+        // refuse the side effect rather than risk dispatching into another conversation.
+        markUnknown(
+            "Exact composer text is verified, but no destination profile proves that a Send control " +
+                "belongs to this composer; refusing dispatch."
+        )
+        return
     }
 
     private fun verifySubmission(state: WorkflowSnapshot, nodes: List<AccessibilityNodeInfo>) {
@@ -164,6 +182,7 @@ class HookerAccessibilityService : AccessibilityService() {
             ?: return null
         if (record.workflowId != state.workflowId || record.executionId != state.executionId ||
             record.sourceApp != state.sourcePackage ||
+            !record.transferStatus.permitsSourceUseIn(state.phase) ||
             !ResponseMemoryIntegrity.verify(record, record.exactText)) return null
         return record
     }
@@ -171,10 +190,10 @@ class HookerAccessibilityService : AccessibilityService() {
     private fun updateSourceTransferStatus(state: WorkflowSnapshot, status: TransferStatus) {
         if (state.sourceResponseId.isBlank()) return
         val memory = ResponseMemoryStore(File(filesDir, "response-memory"))
-        val current = memory.get(state.sourceResponseId) ?: return
-        if (current.transferStatus == TransferStatus.PENDING) {
-            memory.updateTransferStatus(state.sourceResponseId, status)
-        }
+        if (memory.get(state.sourceResponseId) == null) return
+        // Let the store's locked transition policy decide: in particular, UNKNOWN
+        // must be allowed to conservatively promote an earlier FAILED result.
+        memory.updateTransferStatus(state.sourceResponseId, status)
     }
 
     /** Recovery inspects the destination but never clicks Send or blindly retries. */
