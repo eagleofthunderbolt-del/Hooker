@@ -101,6 +101,21 @@ class ResponseMemoryStoreTest {
         }
     }
 
+    @Test fun idempotentRetryDoesNotUnquarantineExistingResponse() {
+        val directory = Files.createTempDirectory("hooker-memory").toFile()
+        try {
+            val store = ResponseMemoryStore(directory)
+            val first = store.saveOrGet("workflow", "execution", "source.app", "payload")
+            store.updateTransferStatus(first.id, TransferStatus.FAILED)
+            val retry = store.saveOrGet("workflow", "execution", "source.app", "payload")
+            assertEquals(first.id, retry.id)
+            assertEquals(TransferStatus.FAILED, retry.transferStatus)
+            assertFalse(retry.transferStatus.permitsWorkflowUse)
+        } finally {
+            directory.deleteRecursively()
+        }
+    }
+
     @Test fun onlyPendingOrSentResponsesMayBeUsedByAnActiveWorkflow() {
         assertTrue(TransferStatus.PENDING.permitsWorkflowUse)
         assertTrue(TransferStatus.SENT.permitsWorkflowUse)
