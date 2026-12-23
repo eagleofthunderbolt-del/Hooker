@@ -110,7 +110,8 @@ class TraversalBoundsTest {
         val children: List<WorkflowFakeNode> = emptyList(),
         private val reportedCount: Int = children.size,
         private val throwOnCount: Boolean = false,
-        private val throwOnChild: Boolean = false
+        private val throwOnChild: Boolean = false,
+        private val onRecycle: () -> Unit = {}
     ) {
         var recycleCount: Int = 0
         val childCount: Int
@@ -122,7 +123,10 @@ class TraversalBoundsTest {
             if (throwOnChild) error("getChild revoked")
             return children.getOrNull(index)
         }
-        fun recycle() { recycleCount++ }
+        fun recycle() {
+            recycleCount++
+            onRecycle()
+        }
     }
 
     @Test fun activeWorkflowCollectorReportsUnavailableChildAndLeavesAdmittedNodesToCaller() {
