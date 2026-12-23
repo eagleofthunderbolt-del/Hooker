@@ -108,7 +108,15 @@ object WorkflowSavePolicy {
 
     fun maySave(current: WorkflowSnapshot, incoming: WorkflowSnapshot): Boolean {
         if (incoming.workflowId != current.workflowId) {
-            return !current.phase.isPostDispatchUnresolved &&
+            // A different workflow ID is only valid for a newly-created initial workflow.
+            // Never let a delayed callback from an older execution replace the current one.
+            val isNewWorkflow = incoming.phase == WorkflowPhase.FINDING_SOURCE_LATEST &&
+                incoming.executionId.isNotBlank() &&
+                incoming.executionId != current.executionId &&
+                incoming.sourceResponseId.isBlank() &&
+                incoming.destinationResponseId.isBlank()
+            return isNewWorkflow &&
+                !current.phase.isPostDispatchUnresolved &&
                 current.resetDisposition != WorkflowResetDisposition.PRESERVED_UNRESOLVED
         }
         if (incoming.resetEpoch < current.resetEpoch) return false
