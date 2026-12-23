@@ -140,6 +140,42 @@ class WorkflowPhaseTest {
         assertFalse(WorkflowSavePolicy.mayDispatch(reset, stalePreDispatch))
     }
 
+    @Test fun dispatchRequiresMatchingPackagesAndNoResetDisposition() {
+        val current = WorkflowSnapshot(
+            phase = WorkflowPhase.VERIFYING_DESTINATION_ENTRY,
+            sourcePackage = "source.app",
+            destinationPackage = "destination.app",
+            workflowId = "workflow-dispatch",
+            executionId = "execution-dispatch",
+            sourceResponseId = "response-dispatch",
+            resetEpoch = 4L
+        )
+        assertFalse(WorkflowSavePolicy.mayDispatch(
+            current, current.copy(destinationPackage = "other.destination")
+        ))
+        assertFalse(WorkflowSavePolicy.mayDispatch(
+            current.copy(resetDisposition = WorkflowResetDisposition.ABANDONED_BEFORE_DISPATCH),
+            current
+        ))
+    }
+
+    @Test fun abandonedPreDispatchWorkflowCannotBeRevivedBySameEpochSave() {
+        val abandoned = WorkflowSnapshot(
+            phase = WorkflowPhase.FAILED,
+            sourcePackage = "source.app",
+            destinationPackage = "destination.app",
+            workflowId = "workflow-abandoned",
+            executionId = "execution-abandoned",
+            sourceResponseId = "response-abandoned",
+            resetEpoch = 7L,
+            resetDisposition = WorkflowResetDisposition.ABANDONED_BEFORE_DISPATCH
+        )
+        assertFalse(WorkflowSavePolicy.maySave(
+            abandoned,
+            abandoned.copy(phase = WorkflowPhase.VERIFYING_DESTINATION_ENTRY)
+        ))
+    }
+
     @Test fun staleCallbackCannotOverwriteResetEpoch() {
         val reset = WorkflowSnapshot(
             phase = WorkflowPhase.UNKNOWN,
