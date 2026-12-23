@@ -99,6 +99,76 @@ class WorkflowPhaseTest {
         assertEquals("execution-5", result.snapshot.executionId)
     }
 
+    @Test fun staleCallbackCannotOverwriteResetEpoch() {
+        val reset = WorkflowSnapshot(
+            phase = WorkflowPhase.UNKNOWN,
+            sourcePackage = "source.app",
+            destinationPackage = "destination.app",
+            workflowId = "workflow-reset",
+            executionId = "execution-reset",
+            sourceResponseId = "response-reset",
+            resetEpoch = 2L,
+            resetDisposition = WorkflowResetDisposition.PRESERVED_UNRESOLVED
+        )
+        val stale = reset.copy(phase = WorkflowPhase.VERIFYING_SUBMISSION, resetEpoch = 1L)
+        assertFalse(WorkflowSavePolicy.maySave(reset, stale))
+    }
+
+    @Test fun ordinaryCallbackCannotClearUnresolvedResetOrChangeIdentity() {
+        val reset = WorkflowSnapshot(
+            phase = WorkflowPhase.UNKNOWN,
+            sourcePackage = "source.app",
+            destinationPackage = "destination.app",
+            workflowId = "workflow-reset",
+            executionId = "execution-reset",
+            sourceResponseId = "response-reset",
+            resetEpoch = 2L,
+            resetDisposition = WorkflowResetDisposition.PRESERVED_UNRESOLVED
+        )
+        assertFalse(WorkflowSavePolicy.maySave(reset, reset.copy(phase = WorkflowPhase.FAILED)))
+        assertFalse(WorkflowSavePolicy.maySave(reset, reset.copy(executionId = "other-execution")))
+        assertTrue(WorkflowSavePolicy.maySave(reset, reset.copy(failureReason = "additional diagnostic")))
+    }
+
+    @Test fun newExecutionCannotReplaceUnresolvedReset() {
+        val reset = WorkflowSnapshot(
+            phase = WorkflowPhase.UNKNOWN,
+            sourcePackage = "source.app",
+            destinationPackage = "destination.app",
+            workflowId = "workflow-reset",
+            executionId = "execution-reset",
+            resetDisposition = WorkflowResetDisposition.PRESERVED_UNRESOLVED
+        )
+        val next = WorkflowSnapshot(
+            phase = WorkflowPhase.FINDING_SOURCE_LATEST,
+            sourcePackage = "source.app",
+            destinationPackage = "destination.app",
+            workflowId = "workflow-next",
+            executionId = "execution-next"
+        )
+        assertFalse(WorkflowSavePolicy.maySave(reset, next))
+    }
+
+    @Test fun newExecutionMayReplaceTerminalWorkflowWithoutRewindingResetEpoch() {
+        val terminal = WorkflowSnapshot(
+            phase = WorkflowPhase.FAILED,
+            sourcePackage = "source.app",
+            destinationPackage = "destination.app",
+            workflowId = "workflow-old",
+            executionId = "execution-old",
+            resetEpoch = 3L,
+            resetDisposition = WorkflowResetDisposition.ABANDONED_BEFORE_DISPATCH
+        )
+        val next = WorkflowSnapshot(
+            phase = WorkflowPhase.FINDING_SOURCE_LATEST,
+            sourcePackage = "source.app",
+            destinationPackage = "destination.app",
+            workflowId = "workflow-next",
+            executionId = "execution-next"
+        )
+        assertTrue(WorkflowSavePolicy.maySave(terminal, next))
+    }
+
     @Test fun responseMemoryStorePreservesExactUnicodeAndWhitespace() {
         val directory = Files.createTempDirectory("hooker-workflow-memory").toFile()
         try {
