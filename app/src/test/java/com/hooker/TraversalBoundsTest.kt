@@ -169,3 +169,49 @@ class TraversalBoundsTest {
         assertEquals(1, root.recycleCount)
     }
 }
+
+
+    @Test fun activeWorkflowCollectorAcceptsDepth80AndRecyclesRejectedDepth81Node() {
+        val admitted = mutableListOf<WorkflowFakeNode>()
+        var rejectedRecycles = 0
+        var node = WorkflowFakeNode()
+        repeat(AccessibilityTreeTraversalPolicy.MAX_DEPTH) {
+            node = WorkflowFakeNode(children = listOf(node))
+        }
+        val rejected = WorkflowFakeNode(onRecycle = { rejectedRecycles++ })
+        val deepestAdmitted = WorkflowFakeNode(children = listOf(rejected))
+        // Build an exact depth-80 chain whose depth-81 child is rejected.
+        var root = deepestAdmitted
+        repeat(AccessibilityTreeTraversalPolicy.MAX_DEPTH - 1) {
+            root = WorkflowFakeNode(children = listOf(root))
+        }
+
+        val failure = AccessibilityWorkflowTraversal.collect(
+            root, admitted, 0, { it.childCount }, { parent, index -> parent.childAt(index) },
+            { it.recycle() }
+        )
+        assertEquals("maximum depth 80 exceeded", failure)
+        assertEquals(AccessibilityTreeTraversalPolicy.MAX_DEPTH + 1, admitted.size)
+        assertEquals(1, rejectedRecycles)
+        admitted.asReversed().forEach { it.recycle() }
+        assertTrue(admitted.all { it.recycleCount == 1 })
+    }
+
+    @Test fun activeWorkflowCollectorAcceptsExactly3000AndRecyclesFirstRejectedNode() {
+        val admitted = mutableListOf<WorkflowFakeNode>()
+        var rejectedRecycles = 0
+        val children = MutableList(AccessibilityTreeTraversalPolicy.MAX_NODES) { WorkflowFakeNode() }
+        val rejected = WorkflowFakeNode(onRecycle = { rejectedRecycles++ })
+        children[AccessibilityTreeTraversalPolicy.MAX_NODES - 1] = rejected
+        val root = WorkflowFakeNode(children = children)
+
+        val failure = AccessibilityWorkflowTraversal.collect(
+            root, admitted, 0, { it.childCount }, { parent, index -> parent.childAt(index) },
+            { it.recycle() }
+        )
+        assertEquals("maximum node count 3000 reached", failure)
+        assertEquals(AccessibilityTreeTraversalPolicy.MAX_NODES, admitted.size)
+        assertEquals(1, rejectedRecycles)
+        admitted.asReversed().forEach { it.recycle() }
+        assertTrue(admitted.all { it.recycleCount == 1 })
+    }
