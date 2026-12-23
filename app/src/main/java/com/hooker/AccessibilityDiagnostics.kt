@@ -204,11 +204,13 @@ class AccessibilityDiagnostics(context: Context) {
         val textEvidence = DiagnosticRecordPolicy.textEvidence(text)
         val descriptionEvidence = DiagnosticRecordPolicy.textEvidence(description)
         val actions = JSONArray().apply { node.actionList.forEach { put(it.id) } }
+        // Keep serialized metadata and the traversal range on the same node snapshot.
+        val childCount = node.childCount
         output.put(JSONObject()
             .put("index", index)
             .put("parentIndex", parentIndex)
             .put("depth", depth)
-            .put("childCount", node.childCount)
+            .put("childCount", childCount)
             .put("className", node.className?.toString().orEmpty())
             .put("viewIdResourceName", node.viewIdResourceName.orEmpty())
             .put("bounds", JSONObject()
@@ -233,7 +235,7 @@ class AccessibilityDiagnostics(context: Context) {
             .put("contentDescriptionSha256", descriptionEvidence.sha256)
             .put("actions", actions))
 
-        for (childIndex in 0 until node.childCount) {
+        for (childIndex in 0 until childCount) {
             if (DiagnosticRecordPolicy.nodesLimitReached(output.length(), MAX_NODES)) {
                 status.nodesTruncated = true
                 status.incomplete = true
