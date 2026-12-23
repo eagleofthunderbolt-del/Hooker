@@ -206,6 +206,8 @@ class WorkflowStore(context: Context) {
             val matches = current.workflowId == expected.workflowId &&
                 current.executionId == expected.executionId &&
                 current.sourceResponseId == expected.sourceResponseId &&
+                current.sourcePackage == expected.sourcePackage &&
+                current.destinationPackage == expected.destinationPackage &&
                 current.phase == expected.phase &&
                 current.resetEpoch == expected.resetEpoch &&
                 current.resetDisposition == expected.resetDisposition
