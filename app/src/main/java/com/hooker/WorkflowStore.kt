@@ -13,6 +13,17 @@ enum class WorkflowResetDisposition {
     NONE, ABANDONED_BEFORE_DISPATCH, PRESERVED_UNRESOLVED, TERMINAL_STATE_RETAINED
 }
 
+/** Every state reachable after destination dispatch intent and before terminal evidence. */
+val WorkflowPhase.isPostDispatchUnresolved: Boolean
+    get() = this in setOf(
+        WorkflowPhase.SUBMITTING_DESTINATION,
+        WorkflowPhase.VERIFYING_SUBMISSION,
+        WorkflowPhase.FINDING_DESTINATION_REPLY,
+        WorkflowPhase.DESTINATION_COPY_REQUESTED,
+        WorkflowPhase.CAPTURING_DESTINATION,
+        WorkflowPhase.UNKNOWN
+    )
+
 data class WorkflowSnapshot(
     val phase: WorkflowPhase,
     val sourcePackage: String,
@@ -97,14 +108,8 @@ object WorkflowSavePolicy {
 
     fun maySave(current: WorkflowSnapshot, incoming: WorkflowSnapshot): Boolean {
         if (incoming.workflowId != current.workflowId) {
-            return current.phase !in setOf(
-                WorkflowPhase.SUBMITTING_DESTINATION,
-                WorkflowPhase.VERIFYING_SUBMISSION,
-                WorkflowPhase.FINDING_DESTINATION_REPLY,
-                WorkflowPhase.DESTINATION_COPY_REQUESTED,
-                WorkflowPhase.CAPTURING_DESTINATION,
-                WorkflowPhase.UNKNOWN
-            ) && current.resetDisposition != WorkflowResetDisposition.PRESERVED_UNRESOLVED
+            return !current.phase.isPostDispatchUnresolved &&
+                current.resetDisposition != WorkflowResetDisposition.PRESERVED_UNRESOLVED
         }
         if (incoming.resetEpoch < current.resetEpoch) return false
         if (current.resetDisposition == WorkflowResetDisposition.PRESERVED_UNRESOLVED) {
