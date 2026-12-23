@@ -94,6 +94,24 @@ object WorkflowResetPolicy {
 
 /** Pure guard shared by store saves and regression tests. */
 object WorkflowSavePolicy {
+    fun mayStartNewWorkflow(current: WorkflowSnapshot?, incoming: WorkflowSnapshot): Boolean {
+        if (incoming.phase != WorkflowPhase.FINDING_SOURCE_LATEST ||
+            incoming.workflowId.isBlank() || incoming.executionId.isBlank() ||
+            incoming.sourcePackage.isBlank() || incoming.destinationPackage.isBlank() ||
+            incoming.sourcePackage == incoming.destinationPackage ||
+            incoming.sourceResponseId.isNotBlank() || incoming.destinationResponseId.isNotBlank()) {
+            return false
+        }
+        if (current == null) return true
+        if (current.workflowId.isBlank() || current.executionId.isBlank() ||
+            current.sourcePackage.isBlank() || current.destinationPackage.isBlank() ||
+            current.sourcePackage == current.destinationPackage) return false
+        if (current.phase.isPostDispatchUnresolved ||
+            current.resetDisposition == WorkflowResetDisposition.PRESERVED_UNRESOLVED) return false
+        if (current.phase != WorkflowPhase.COMPLETED && current.phase != WorkflowPhase.FAILED) return false
+        return incoming.workflowId != current.workflowId && incoming.executionId != current.executionId
+    }
+
     fun mayDispatch(current: WorkflowSnapshot, expected: WorkflowSnapshot): Boolean =
         current.phase == WorkflowPhase.VERIFYING_DESTINATION_ENTRY &&
             expected.phase == WorkflowPhase.VERIFYING_DESTINATION_ENTRY &&
@@ -181,22 +199,8 @@ class WorkflowStore(context: Context) {
 
     /** Atomically creates a new execution; ordinary save() cannot change workflow identity. */
     fun startNewWorkflow(snapshot: WorkflowSnapshot): Boolean = synchronized(LOCK) {
-        if (snapshot.phase != WorkflowPhase.FINDING_SOURCE_LATEST ||
-            snapshot.workflowId.isBlank() || snapshot.executionId.isBlank() ||
-            snapshot.sourceResponseId.isNotBlank() || snapshot.destinationResponseId.isNotBlank()) {
-            return@synchronized false
-        }
         val current = load()
-        if (current != null &&
-            (current.phase.isPostDispatchUnresolved ||
-                current.resetDisposition == WorkflowResetDisposition.PRESERVED_UNRESOLVED ||
-                current.phase !in setOf(WorkflowPhase.COMPLETED, WorkflowPhase.FAILED))) {
-            return@synchronized false
-        }
-        if (current != null &&
-            (snapshot.workflowId == current.workflowId || snapshot.executionId == current.executionId)) {
-            return@synchronized false
-        }
+        if (!WorkflowSavePolicy.mayStartNewWorkflow(current, snapshot)) return@synchronized false
         persist(snapshot.copy(
             resetEpoch = current?.resetEpoch ?: 0L,
             resetDisposition = WorkflowResetDisposition.NONE,
