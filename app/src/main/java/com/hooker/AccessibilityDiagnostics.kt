@@ -15,6 +15,25 @@ import java.io.File
  * Local-only diagnostic recorder. Text is redacted by default: only lengths and
  * SHA-256 fingerprints are persisted. Fingerprints are not anonymization.
  */
+/**
+ * Releases a diagnostics-owned child without replacing an in-flight fatal traversal failure.
+ * Ordinary recycle Exceptions remain best-effort; fatal cleanup failures propagate after
+ * being attached to an existing primary failure when one is already in flight.
+ */
+internal object DiagnosticsNodeCleanup {
+    fun <T> recycle(node: T, primaryFailure: Throwable? = null, recycle: (T) -> Unit) {
+        try {
+            recycle(node)
+        } catch (error: Throwable) {
+            if (error !is Exception) {
+                val primary = primaryFailure
+                if (primary == null) throw error
+                if (primary !== error) primary.addSuppressed(error)
+            }
+        }
+    }
+}
+
 class AccessibilityDiagnostics(context: Context) {
     private val appContext = context.applicationContext
     private val file = File(appContext.filesDir, FILE_NAME)
@@ -213,22 +232,24 @@ class AccessibilityDiagnostics(context: Context) {
                 status.errors += "CHILD_NODE_UNAVAILABLE(parentIndex=$index, childIndex=$childIndex)"
                 continue
             }
+            var childFailure: Throwable? = null
             try {
-                if (DiagnosticRecordPolicy.depthLimitReached(depth, MAX_DEPTH)) {
-                    status.depthTruncated = true
-                    status.incomplete = true
-                } else {
-                    appendNodeTree(child, index, depth + 1, output, status)
-                }
-            } catch (error: Exception) {
-                status.incomplete = true
-                status.errors += "NODE_TRAVERSAL_ERROR(${error.javaClass.simpleName})"
-            } finally {
                 try {
-                    child.recycle()
-                } catch (_: Exception) {
-                    // Cleanup failure is best-effort; fatal VM errors still propagate.
+                    if (DiagnosticRecordPolicy.depthLimitReached(depth, MAX_DEPTH)) {
+                        status.depthTruncated = true
+                        status.incomplete = true
+                    } else {
+                        appendNodeTree(child, index, depth + 1, output, status)
+                    }
+                } catch (error: Exception) {
+                    status.incomplete = true
+                    status.errors += "NODE_TRAVERSAL_ERROR(${error.javaClass.simpleName})"
                 }
+            } catch (error: Throwable) {
+                childFailure = error
+                throw error
+            } finally {
+                DiagnosticsNodeCleanup.recycle(child, childFailure) { it.recycle() }
             }
         }
     }
