@@ -114,10 +114,20 @@ class HookerAccessibilityService : AccessibilityService() {
             markUnknown("Accessibility workflow error: ${error.message ?: error.javaClass.simpleName}")
         } finally {
             if (nodes.isNotEmpty()) {
-                nodes.asReversed().forEach { runCatching { it.recycle() } }
+                nodes.asReversed().forEach {
+                    try {
+                        it.recycle()
+                    } catch (_: Exception) {
+                        // Continue releasing remaining callback-owned nodes.
+                    }
+                }
             } else {
                 // Early exits before tree traversal still own the active-window root.
-                runCatching { root?.recycle() }
+                try {
+                    root?.recycle()
+                } catch (_: Exception) {
+                    // Early-exit cleanup is best-effort; fatal VM errors propagate.
+                }
             }
         }
     }
@@ -277,7 +287,11 @@ class HookerAccessibilityService : AccessibilityService() {
         val store = WorkflowStore(this)
         val state = store.load() ?: return
         store.save(state.copy(phase = WorkflowPhase.UNKNOWN, failureReason = reason))
-        runCatching { updateSourceTransferStatus(state, TransferStatus.UNKNOWN) }
+        try {
+            updateSourceTransferStatus(state, TransferStatus.UNKNOWN)
+        } catch (error: Exception) {
+            Log.w(TAG, "Could not update response transfer status while marking UNKNOWN", error)
+        }
         Log.w(TAG, reason)
         launchCaptureActivity("com.hooker.action.SHOW_STATUS")
     }
@@ -287,7 +301,11 @@ class HookerAccessibilityService : AccessibilityService() {
             this.action = action
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
         }
-        runCatching { startActivity(intent) }.onFailure { Log.e(TAG, "Could not open Hooker status UI", it) }
+        try {
+            startActivity(intent)
+        } catch (error: Exception) {
+            Log.e(TAG, "Could not open Hooker status UI", error)
+        }
     }
 
     override fun onInterrupt() { Log.w(TAG, "Accessibility service interrupted") }
