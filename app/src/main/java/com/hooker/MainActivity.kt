@@ -275,7 +275,7 @@ class MainActivity : Activity() {
             }
         }
         try {
-            val saved = memory.save(
+            val saved = memory.saveOrGet(
                 workflowId = state.workflowId,
                 executionId = state.executionId,
                 sourceApp = if (action == ACTION_CAPTURE_SOURCE) state.sourcePackage else state.destinationPackage,
