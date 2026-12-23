@@ -98,7 +98,9 @@ class HookerAccessibilityService : AccessibilityService() {
         }
         out += node
         for (i in 0 until node.childCount) {
-            val child = node.getChild(i) ?: continue
+            // childCount says this child exists. If Android cannot provide its node,
+            // the subtree is not inspectable; do not silently treat the remaining tree as complete.
+            val child = node.getChild(i) ?: return false
             if (!collect(child, out, depth + 1)) return false
         }
         return true
