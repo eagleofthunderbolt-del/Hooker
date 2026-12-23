@@ -13,6 +13,14 @@ import java.util.UUID
 
 enum class TransferStatus { PENDING, SENT, FAILED, UNKNOWN }
 
+/**
+ * PENDING is usable while a workflow is actively preparing/submitting the transfer;
+ * SENT is usable for later reply capture. FAILED and UNKNOWN are quarantined and must
+ * never be used to continue an old workflow after a cross-store crash.
+ */
+val TransferStatus.permitsWorkflowUse: Boolean
+    get() = this == TransferStatus.PENDING || this == TransferStatus.SENT
+
 data class StoredResponse(
     val id: String,
     val workflowId: String,
