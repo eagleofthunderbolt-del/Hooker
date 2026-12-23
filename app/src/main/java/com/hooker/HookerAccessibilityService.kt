@@ -181,10 +181,10 @@ class HookerAccessibilityService : AccessibilityService() {
     private fun updateSourceTransferStatus(state: WorkflowSnapshot, status: TransferStatus) {
         if (state.sourceResponseId.isBlank()) return
         val memory = ResponseMemoryStore(File(filesDir, "response-memory"))
-        val current = memory.get(state.sourceResponseId) ?: return
-        if (current.transferStatus == TransferStatus.PENDING) {
-            memory.updateTransferStatus(state.sourceResponseId, status)
-        }
+        if (memory.get(state.sourceResponseId) == null) return
+        // Let the store's locked transition policy decide: in particular, UNKNOWN
+        // must be allowed to conservatively promote an earlier FAILED result.
+        memory.updateTransferStatus(state.sourceResponseId, status)
     }
 
     /** Recovery inspects the destination but never clicks Send or blindly retries. */
