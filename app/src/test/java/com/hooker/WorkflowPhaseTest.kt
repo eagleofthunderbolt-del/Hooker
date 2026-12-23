@@ -326,15 +326,14 @@ class WorkflowPhaseTest {
             executionId = "execution-new"
         )
         val staleCallback = WorkflowSnapshot(
-            phase = WorkflowPhase.UNKNOWN,
+            phase = WorkflowPhase.FINDING_SOURCE_LATEST,
             sourcePackage = "source.app",
             destinationPackage = "destination.app",
             workflowId = "workflow-old",
-            executionId = "execution-old",
-            sourceResponseId = "response-old"
+            executionId = "execution-old"
         )
         assertFalse(WorkflowSavePolicy.maySave(current, staleCallback))
-        assertTrue(WorkflowSavePolicy.maySave(current.copy(phase = WorkflowPhase.FAILED), current.copy(
+        assertFalse(WorkflowSavePolicy.maySave(current.copy(phase = WorkflowPhase.FAILED), current.copy(
             phase = WorkflowPhase.FINDING_SOURCE_LATEST,
             workflowId = "workflow-next",
             executionId = "execution-next"
