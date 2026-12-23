@@ -251,6 +251,52 @@ class WorkflowPhaseTest {
         assertFalse(WorkflowSavePolicy.maySave(reset, next))
     }
 
+    @Test fun newWorkflowStartRequiresValidFreshIdentityAndEndpoints() {
+        val incoming = WorkflowSnapshot(
+            phase = WorkflowPhase.FINDING_SOURCE_LATEST,
+            sourcePackage = "source.app",
+            destinationPackage = "destination.app",
+            workflowId = "workflow-new",
+            executionId = "execution-new"
+        )
+        assertTrue(WorkflowSavePolicy.mayStartNewWorkflow(null, incoming))
+        assertFalse(WorkflowSavePolicy.mayStartNewWorkflow(null, incoming.copy(sourcePackage = "")))
+        assertFalse(WorkflowSavePolicy.mayStartNewWorkflow(null, incoming.copy(destinationPackage = "source.app")))
+        assertFalse(WorkflowSavePolicy.mayStartNewWorkflow(null, incoming.copy(sourceResponseId = "already-captured")))
+        val malformedTerminal = incoming.copy(
+            phase = WorkflowPhase.FAILED,
+            workflowId = "",
+            executionId = "old-execution"
+        )
+        assertFalse(WorkflowSavePolicy.mayStartNewWorkflow(malformedTerminal, incoming))
+    }
+
+    @Test fun newWorkflowStartOnlyReplacesValidTerminalWorkflow() {
+        val terminal = WorkflowSnapshot(
+            phase = WorkflowPhase.FAILED,
+            sourcePackage = "source.app",
+            destinationPackage = "destination.app",
+            workflowId = "workflow-old",
+            executionId = "execution-old",
+            resetEpoch = 3L,
+            resetDisposition = WorkflowResetDisposition.ABANDONED_BEFORE_DISPATCH
+        )
+        val next = WorkflowSnapshot(
+            phase = WorkflowPhase.FINDING_SOURCE_LATEST,
+            sourcePackage = "source.app",
+            destinationPackage = "destination.app",
+            workflowId = "workflow-next",
+            executionId = "execution-next"
+        )
+        assertTrue(WorkflowSavePolicy.mayStartNewWorkflow(terminal, next))
+        assertFalse(WorkflowSavePolicy.mayStartNewWorkflow(
+            terminal.copy(phase = WorkflowPhase.UNKNOWN), next
+        ))
+        assertFalse(WorkflowSavePolicy.mayStartNewWorkflow(
+            terminal.copy(phase = WorkflowPhase.FINDING_SOURCE_LATEST), next
+        ))
+    }
+
     @Test fun ordinarySaveCannotReplaceTerminalWorkflowIdentity() {
         val terminal = WorkflowSnapshot(
             phase = WorkflowPhase.FAILED,
