@@ -212,7 +212,7 @@ class MainActivity : Activity() {
             status.text = "Enable Hooker's Accessibility Service first."; return
         }
         val existing = WorkflowStore(this).load()
-        if (existing?.phase in setOf(
+        if (existing != null && existing.phase in setOf(
                 WorkflowPhase.SUBMITTING_DESTINATION,
                 WorkflowPhase.VERIFYING_SUBMISSION,
                 WorkflowPhase.UNKNOWN
