@@ -321,7 +321,8 @@ class MainActivity : Activity() {
             val store = WorkflowStore(this)
             store.load()?.let { state ->
                 val uncertain = state.phase == WorkflowPhase.SUBMITTING_DESTINATION ||
-                    state.phase == WorkflowPhase.VERIFYING_SUBMISSION
+                    state.phase == WorkflowPhase.VERIFYING_SUBMISSION ||
+                    state.phase == WorkflowPhase.UNKNOWN
                 if (state.sourceResponseId.isNotBlank()) {
                     runCatching {
                         val memory = ResponseMemoryStore(File(filesDir, "response-memory"))
