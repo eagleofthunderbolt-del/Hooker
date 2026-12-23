@@ -99,6 +99,47 @@ class WorkflowPhaseTest {
         assertEquals("execution-5", result.snapshot.executionId)
     }
 
+    @Test fun dispatchRequiresCurrentPreDispatchSnapshotAndMatchingEpoch() {
+        val current = WorkflowSnapshot(
+            phase = WorkflowPhase.VERIFYING_DESTINATION_ENTRY,
+            sourcePackage = "source.app",
+            destinationPackage = "destination.app",
+            workflowId = "workflow-dispatch",
+            executionId = "execution-dispatch",
+            sourceResponseId = "response-dispatch",
+            resetEpoch = 4L
+        )
+        assertTrue(WorkflowSavePolicy.mayDispatch(current, current))
+        assertFalse(WorkflowSavePolicy.mayDispatch(
+            current, current.copy(resetEpoch = 3L)
+        ))
+        assertFalse(WorkflowSavePolicy.mayDispatch(
+            current, current.copy(workflowId = "different-workflow")
+        ))
+        assertFalse(WorkflowSavePolicy.mayDispatch(
+            current.copy(phase = WorkflowPhase.FAILED), current
+        ))
+    }
+
+    @Test fun dispatchIsRefusedAfterResetQuarantinesExecution() {
+        val reset = WorkflowSnapshot(
+            phase = WorkflowPhase.UNKNOWN,
+            sourcePackage = "source.app",
+            destinationPackage = "destination.app",
+            workflowId = "workflow-dispatch",
+            executionId = "execution-dispatch",
+            sourceResponseId = "response-dispatch",
+            resetEpoch = 5L,
+            resetDisposition = WorkflowResetDisposition.PRESERVED_UNRESOLVED
+        )
+        val stalePreDispatch = reset.copy(
+            phase = WorkflowPhase.VERIFYING_DESTINATION_ENTRY,
+            resetEpoch = 4L,
+            resetDisposition = WorkflowResetDisposition.NONE
+        )
+        assertFalse(WorkflowSavePolicy.mayDispatch(reset, stalePreDispatch))
+    }
+
     @Test fun staleCallbackCannotOverwriteResetEpoch() {
         val reset = WorkflowSnapshot(
             phase = WorkflowPhase.UNKNOWN,
