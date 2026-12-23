@@ -317,6 +317,30 @@ class WorkflowPhaseTest {
         ).forEach { assertFalse("phase=$it", it.isPostDispatchUnresolved) }
     }
 
+    @Test fun stalePriorWorkflowCannotReplaceNewPreDispatchExecution() {
+        val current = WorkflowSnapshot(
+            phase = WorkflowPhase.FINDING_SOURCE_LATEST,
+            sourcePackage = "source.app",
+            destinationPackage = "destination.app",
+            workflowId = "workflow-new",
+            executionId = "execution-new"
+        )
+        val staleCallback = WorkflowSnapshot(
+            phase = WorkflowPhase.UNKNOWN,
+            sourcePackage = "source.app",
+            destinationPackage = "destination.app",
+            workflowId = "workflow-old",
+            executionId = "execution-old",
+            sourceResponseId = "response-old"
+        )
+        assertFalse(WorkflowSavePolicy.maySave(current, staleCallback))
+        assertTrue(WorkflowSavePolicy.maySave(current.copy(phase = WorkflowPhase.FAILED), current.copy(
+            phase = WorkflowPhase.FINDING_SOURCE_LATEST,
+            workflowId = "workflow-next",
+            executionId = "execution-next"
+        )))
+    }
+
     @Test fun newExecutionCannotReplaceAnyPostDispatchPhase() {
         val postDispatchPhases = listOf(
             WorkflowPhase.SUBMITTING_DESTINATION,
