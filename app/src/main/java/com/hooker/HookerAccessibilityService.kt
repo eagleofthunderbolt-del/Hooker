@@ -24,7 +24,7 @@ object AccessibilityTreeTraversalPolicy {
  * only after all remaining handles have had a cleanup attempt.
  */
 internal object AccessibilityNodeCleanup {
-    fun <T> recycleAll(nodes: List<T>, recycle: (T) -> Unit, primaryFailure: Throwable? = null) {
+    fun <T> recycleAll(nodes: List<T>, primaryFailure: Throwable? = null, recycle: (T) -> Unit) {
         var fatalFailure: Throwable? = null
         for (node in nodes.asReversed()) {
             try {
@@ -151,11 +151,11 @@ class HookerAccessibilityService : AccessibilityService() {
             }
         } finally {
             if (nodes.isNotEmpty()) {
-                AccessibilityNodeCleanup.recycleAll(nodes, { it.recycle() }, callbackFailure)
+                AccessibilityNodeCleanup.recycleAll(nodes, callbackFailure) { it.recycle() }
             } else {
                 // Early exits before tree traversal still own the active-window root.
                 root?.let {
-                    AccessibilityNodeCleanup.recycleAll(listOf(it), { node -> node.recycle() }, callbackFailure)
+                    AccessibilityNodeCleanup.recycleAll(listOf(it), callbackFailure) { node -> node.recycle() }
                 }
             }
         }
