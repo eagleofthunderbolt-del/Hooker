@@ -270,6 +270,21 @@ class TraversalBoundsTest {
         assertEquals(listOf(cleanupFatal), primary.suppressed.toList())
     }
 
+    @Test fun callbackCleanupFatalFailureOutranksOrdinaryPrimaryException() {
+        val primary = IllegalStateException("ordinary callback failure")
+        val cleanupFatal = LinkageError("fatal recycle failure")
+        var observed: Throwable? = null
+        try {
+            AccessibilityNodeCleanup.recycleAll(listOf("first", "fatal", "last"), primary) { node ->
+                if (node == "fatal") throw cleanupFatal
+            }
+        } catch (error: Throwable) {
+            observed = error
+        }
+        assertTrue(observed === cleanupFatal)
+        assertEquals(listOf(primary), cleanupFatal.suppressed.toList())
+    }
+
     @Test fun callbackCleanupDoesNotSelfSuppressRepeatedFatalInstance() {
         val attempted = mutableListOf<String>()
         val fatal = AssertionError("repeated fatal recycle failure")
