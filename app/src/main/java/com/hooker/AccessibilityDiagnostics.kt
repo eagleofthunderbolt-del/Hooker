@@ -39,8 +39,14 @@ internal object DiagnosticsNodeCleanup {
         } catch (error: Throwable) {
             if (error !is Exception) {
                 val primary = primaryFailure
-                if (primary == null) throw error
-                if (primary !== error) primary.addSuppressed(error)
+                when {
+                    primary == null -> throw error
+                    primary is Exception -> {
+                        if (primary !== error) error.addSuppressed(primary)
+                        throw error
+                    }
+                    primary !== error -> primary.addSuppressed(error)
+                }
             }
         }
     }
