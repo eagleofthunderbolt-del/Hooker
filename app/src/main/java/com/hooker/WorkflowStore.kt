@@ -79,6 +79,15 @@ object WorkflowResetPolicy {
  * SUBMITTING is persisted before dispatch to prevent blind resubmission.
  */
 class WorkflowStore(context: Context) {
+    companion object {
+        private val LOCK = Any()
+        private val UNRESOLVED_PHASES = setOf(
+            WorkflowPhase.SUBMITTING_DESTINATION,
+            WorkflowPhase.VERIFYING_SUBMISSION,
+            WorkflowPhase.UNKNOWN
+        )
+    }
+
     private val prefs = context.getSharedPreferences("workflow_journal", Context.MODE_PRIVATE)
 
     fun load(): WorkflowSnapshot? {
@@ -103,12 +112,46 @@ class WorkflowStore(context: Context) {
         )
     }
 
-    fun save(snapshot: WorkflowSnapshot) {
+    fun save(snapshot: WorkflowSnapshot) = synchronized(LOCK) {
+        val current = load()
+        if (current == null) {
+            persist(snapshot)
+            return@synchronized
+        }
+
+        // A new execution may replace only a non-unresolved prior workflow. Carry the
+        // monotonic reset epoch forward rather than allowing a fresh snapshot to rewind it.
+        if (snapshot.workflowId != current.workflowId) {
+            if (current.phase in UNRESOLVED_PHASES ||
+                current.resetDisposition == WorkflowResetDisposition.PRESERVED_UNRESOLVED) {
+                return@synchronized
+            }
+            persist(snapshot.copy(
+                resetEpoch = current.resetEpoch,
+                resetDisposition = WorkflowResetDisposition.NONE,
+                resetRequestedAtEpochMs = 0L
+            ))
+            return@synchronized
+        }
+
+        // Reject callbacks that loaded state before Reset's linearization commit.
+        if (snapshot.resetEpoch < current.resetEpoch) return@synchronized
+
+        // Once Reset preserves a possibly-dispatched operation, ordinary workflow
+        // callbacks cannot clear that quarantine or replace its execution identity.
+        if (current.resetDisposition == WorkflowResetDisposition.PRESERVED_UNRESOLVED &&
+            (snapshot.resetEpoch != current.resetEpoch ||
+                snapshot.phase != WorkflowPhase.UNKNOWN ||
+                snapshot.workflowId != current.workflowId ||
+                snapshot.executionId != current.executionId ||
+                snapshot.sourceResponseId != current.sourceResponseId)) {
+            return@synchronized
+        }
         persist(snapshot)
     }
 
     /** One SharedPreferences commit atomically records disposition and preserves execution IDs. */
-    fun reset(nowEpochMs: Long = System.currentTimeMillis()): WorkflowResetResult {
+    fun reset(nowEpochMs: Long = System.currentTimeMillis()): WorkflowResetResult = synchronized(LOCK) {
         val current = load()
         if (current == null) {
             val empty = WorkflowSnapshot(WorkflowPhase.FAILED, "", "",
@@ -117,11 +160,11 @@ class WorkflowStore(context: Context) {
                 resetDisposition = WorkflowResetDisposition.TERMINAL_STATE_RETAINED,
                 resetRequestedAtEpochMs = nowEpochMs)
             persist(empty)
-            return WorkflowResetResult(WorkflowResetDisposition.TERMINAL_STATE_RETAINED, empty)
+            return@synchronized WorkflowResetResult(WorkflowResetDisposition.TERMINAL_STATE_RETAINED, empty)
         }
         val result = WorkflowResetPolicy.apply(current, nowEpochMs)
         persist(result.snapshot)
-        return result
+        result
     }
 
     private fun persist(snapshot: WorkflowSnapshot) {
