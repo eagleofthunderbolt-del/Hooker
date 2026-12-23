@@ -107,8 +107,19 @@ class ResponseMemoryStore(private val directory: File) {
         if (file.exists()) readRecord(file) else null
     }
 
+    /**
+     * Transfer status is monotonic at this boundary. A status may be written repeatedly,
+     * but only PENDING can move to a different state. UNKNOWN remains sticky until a
+     * future explicit, evidence-bearing reconciliation API is introduced.
+     */
     fun updateTransferStatus(id: String, status: TransferStatus): StoredResponse = synchronized(LOCK) {
         val current = get(id) ?: throw IOException("Response record not found")
+        if (current.transferStatus == status) return@synchronized current
+        if (current.transferStatus != TransferStatus.PENDING) {
+            throw IOException(
+                "Refusing transfer status regression or implicit resolution: ${current.transferStatus} -> $status"
+            )
+        }
         val updated = current.copy(transferStatus = status)
         writeAtomically(updated)
         updated
