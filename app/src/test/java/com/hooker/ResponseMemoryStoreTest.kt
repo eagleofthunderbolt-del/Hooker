@@ -101,6 +101,13 @@ class ResponseMemoryStoreTest {
         }
     }
 
+    @Test fun onlyPendingOrSentResponsesMayBeUsedByAnActiveWorkflow() {
+        assertTrue(TransferStatus.PENDING.permitsWorkflowUse)
+        assertTrue(TransferStatus.SENT.permitsWorkflowUse)
+        assertFalse(TransferStatus.FAILED.permitsWorkflowUse)
+        assertFalse(TransferStatus.UNKNOWN.permitsWorkflowUse)
+    }
+
     @Test fun transferStatusCanBeUpdatedWithoutLosingResponse() {
         val directory = Files.createTempDirectory("hooker-memory").toFile()
         try {
