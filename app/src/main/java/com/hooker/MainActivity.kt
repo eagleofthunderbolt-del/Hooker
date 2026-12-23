@@ -236,7 +236,9 @@ class MainActivity : Activity() {
             status.text = "Start refused: workflow state changed or could not be persisted. Refresh status before retrying."
             return
         }
-        launchEndpoint(source.packageName)
+        if (!store.runIfCurrent(persisted) { launchEndpoint(source.packageName) }) {
+            status.text = "Start cancelled: workflow state changed before source launch."
+        }
     }
 
     private fun captureClipboard(action: String) {
@@ -303,7 +305,9 @@ class MainActivity : Activity() {
                     return
                 }
                 status.text = "Source response persisted and integrity-verified. Launching destination…"
-                launchEndpoint(state.destinationPackage)
+                if (!store.runIfCurrent(committed) { launchEndpoint(state.destinationPackage) }) {
+                    status.text = "Destination launch cancelled: workflow state changed after source capture."
+                }
             } else {
                 store.save(state.copy(
                     phase = WorkflowPhase.COMPLETED,
