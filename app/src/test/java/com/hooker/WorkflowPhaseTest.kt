@@ -251,7 +251,7 @@ class WorkflowPhaseTest {
         assertFalse(WorkflowSavePolicy.maySave(reset, next))
     }
 
-    @Test fun newExecutionMayReplaceTerminalWorkflowWithoutRewindingResetEpoch() {
+    @Test fun ordinarySaveCannotReplaceTerminalWorkflowIdentity() {
         val terminal = WorkflowSnapshot(
             phase = WorkflowPhase.FAILED,
             sourcePackage = "source.app",
@@ -268,7 +268,7 @@ class WorkflowPhaseTest {
             workflowId = "workflow-next",
             executionId = "execution-next"
         )
-        assertTrue(WorkflowSavePolicy.maySave(terminal, next))
+        assertFalse(WorkflowSavePolicy.maySave(terminal, next))
     }
 
     @Test fun unknownWorkflowCannotBeRevivedBySameExecutionCallback() {
