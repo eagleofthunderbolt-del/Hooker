@@ -271,6 +271,30 @@ class WorkflowPhaseTest {
         assertTrue(WorkflowSavePolicy.maySave(terminal, next))
     }
 
+    @Test fun unknownWorkflowCannotBeRevivedBySameExecutionCallback() {
+        val unknown = WorkflowSnapshot(
+            phase = WorkflowPhase.UNKNOWN,
+            sourcePackage = "source.app",
+            destinationPackage = "destination.app",
+            workflowId = "workflow-unknown",
+            executionId = "execution-unknown",
+            sourceResponseId = "response-unknown",
+            resetEpoch = 2L
+        )
+        assertFalse(WorkflowSavePolicy.maySave(
+            unknown,
+            unknown.copy(phase = WorkflowPhase.VERIFYING_SUBMISSION)
+        ))
+        assertFalse(WorkflowSavePolicy.maySave(
+            unknown,
+            unknown.copy(phase = WorkflowPhase.FAILED)
+        ))
+        assertTrue(WorkflowSavePolicy.maySave(
+            unknown,
+            unknown.copy(failureReason = "more diagnostic detail")
+        ))
+    }
+
     @Test fun postDispatchUncertaintyClassificationCoversAllSixPhasesOnly() {
         val unresolved = listOf(
             WorkflowPhase.SUBMITTING_DESTINATION,
