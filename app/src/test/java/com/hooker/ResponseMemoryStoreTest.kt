@@ -116,6 +116,20 @@ class ResponseMemoryStoreTest {
         }
     }
 
+    @Test fun sourceResponseEligibilityIsPhaseSpecific() {
+        assertTrue(TransferStatus.PENDING.permitsSourceUseIn(WorkflowPhase.WAITING_DESTINATION_COMPOSER))
+        assertTrue(TransferStatus.PENDING.permitsSourceUseIn(WorkflowPhase.VERIFYING_DESTINATION_ENTRY))
+        assertFalse(TransferStatus.PENDING.permitsSourceUseIn(WorkflowPhase.SUBMITTING_DESTINATION))
+        assertFalse(TransferStatus.PENDING.permitsSourceUseIn(WorkflowPhase.VERIFYING_SUBMISSION))
+        assertFalse(TransferStatus.PENDING.permitsSourceUseIn(WorkflowPhase.FINDING_DESTINATION_REPLY))
+
+        assertFalse(TransferStatus.SENT.permitsSourceUseIn(WorkflowPhase.VERIFYING_DESTINATION_ENTRY))
+        assertTrue(TransferStatus.SENT.permitsSourceUseIn(WorkflowPhase.SUBMITTING_DESTINATION))
+        assertTrue(TransferStatus.SENT.permitsSourceUseIn(WorkflowPhase.FINDING_DESTINATION_REPLY))
+        assertFalse(TransferStatus.FAILED.permitsSourceUseIn(WorkflowPhase.WAITING_DESTINATION_COMPOSER))
+        assertFalse(TransferStatus.UNKNOWN.permitsSourceUseIn(WorkflowPhase.FINDING_DESTINATION_REPLY))
+    }
+
     @Test fun onlyPendingOrSentResponsesMayBeUsedByAnActiveWorkflow() {
         assertTrue(TransferStatus.PENDING.permitsWorkflowUse)
         assertTrue(TransferStatus.SENT.permitsWorkflowUse)
