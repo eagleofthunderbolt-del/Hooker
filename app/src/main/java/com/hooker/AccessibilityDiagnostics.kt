@@ -12,6 +12,43 @@ import org.json.JSONObject
 import java.io.File
 
 /**
+ * Releases a diagnostics-owned child without replacing an in-flight fatal traversal failure.
+ * Ordinary recycle Exceptions remain best-effort; fatal cleanup failures propagate after
+ * being attached to an existing primary failure when one is already in flight.
+ */
+internal object DiagnosticsNodeCleanup {
+    fun <T, R> withRecycled(node: T, block: () -> R, recycle: (T) -> Unit): R {
+        var primaryFailure: Throwable? = null
+        try {
+            return block()
+        } catch (error: Throwable) {
+            primaryFailure = error
+            throw error
+        } finally {
+            recycle(node, primaryFailure, recycle)
+        }
+    }
+
+    private fun <T> recycle(node: T, primaryFailure: Throwable?, recycle: (T) -> Unit) {
+        try {
+            recycle(node)
+        } catch (error: Throwable) {
+            if (error !is Exception) {
+                val primary = primaryFailure
+                when {
+                    primary == null -> throw error
+                    primary is Exception -> {
+                        if (primary !== error) error.addSuppressed(primary)
+                        throw error
+                    }
+                    primary !== error -> primary.addSuppressed(error)
+                }
+            }
+        }
+    }
+}
+
+/**
  * Local-only diagnostic recorder. Text is redacted by default: only lengths and
  * SHA-256 fingerprints are persisted. Fingerprints are not anonymization.
  */
@@ -34,11 +71,12 @@ class AccessibilityDiagnostics(context: Context) {
         val traversal = TraversalStatus()
         val nodes = JSONArray()
         root?.let {
-            runCatching { appendNodeTree(it, -1, 0, nodes, traversal) }
-                .onFailure { error ->
-                    traversal.incomplete = true
-                    traversal.errors += "ROOT_TRAVERSAL_ERROR(${error.javaClass.simpleName})"
-                }
+            try {
+                appendNodeTree(it, -1, 0, nodes, traversal)
+            } catch (error: Exception) {
+                traversal.incomplete = true
+                traversal.errors += "ROOT_TRAVERSAL_ERROR(${error.javaClass.simpleName})"
+            }
         }
         val eventTexts = JSONArray().apply {
             event.text?.forEach { item ->
@@ -53,9 +91,11 @@ class AccessibilityDiagnostics(context: Context) {
             .put("capturedAtEpochMs", System.currentTimeMillis())
             .put("capturedAtElapsedRealtimeMs", now)
             .put("androidSdk", Build.VERSION.SDK_INT)
-            .put("targetAppVersion", runCatching {
+            .put("targetAppVersion", try {
                 appContext.packageManager.getPackageInfo(packageName, 0).versionName.orEmpty()
-            }.getOrDefault("unknown"))
+            } catch (_: Exception) {
+                "unknown"
+            })
             .put("packageName", packageName)
             .put("windowId", event.windowId)
             .put("eventType", event.eventType)
@@ -69,7 +109,9 @@ class AccessibilityDiagnostics(context: Context) {
             .put("textItemCount", event.text?.size ?: 0)
             .put("eventTextEvidence", eventTexts)
             .put("rootAvailable", root != null)
-            .put("device", runCatching { deviceMetadata() }.getOrElse { error ->
+            .put("device", try {
+                deviceMetadata()
+            } catch (error: Exception) {
                 JSONObject()
                     .put("status", "ERROR")
                     .put("errorType", error.javaClass.simpleName)
@@ -162,11 +204,13 @@ class AccessibilityDiagnostics(context: Context) {
         val textEvidence = DiagnosticRecordPolicy.textEvidence(text)
         val descriptionEvidence = DiagnosticRecordPolicy.textEvidence(description)
         val actions = JSONArray().apply { node.actionList.forEach { put(it.id) } }
+        // Keep serialized metadata and the traversal range on the same node snapshot.
+        val childCount = node.childCount
         output.put(JSONObject()
             .put("index", index)
             .put("parentIndex", parentIndex)
             .put("depth", depth)
-            .put("childCount", node.childCount)
+            .put("childCount", childCount)
             .put("className", node.className?.toString().orEmpty())
             .put("viewIdResourceName", node.viewIdResourceName.orEmpty())
             .put("bounds", JSONObject()
@@ -191,32 +235,36 @@ class AccessibilityDiagnostics(context: Context) {
             .put("contentDescriptionSha256", descriptionEvidence.sha256)
             .put("actions", actions))
 
-        for (childIndex in 0 until node.childCount) {
+        for (childIndex in 0 until childCount) {
             if (DiagnosticRecordPolicy.nodesLimitReached(output.length(), MAX_NODES)) {
                 status.nodesTruncated = true
                 status.incomplete = true
                 break
             }
-            val child = runCatching { node.getChild(childIndex) }.getOrNull()
+            val child = try {
+                node.getChild(childIndex)
+            } catch (_: Exception) {
+                null
+            }
             if (child == null) {
                 status.inaccessibleChildCount++
                 status.incomplete = true
                 status.errors += "CHILD_NODE_UNAVAILABLE(parentIndex=$index, childIndex=$childIndex)"
                 continue
             }
-            try {
-                if (DiagnosticRecordPolicy.depthLimitReached(depth, MAX_DEPTH)) {
-                    status.depthTruncated = true
+            DiagnosticsNodeCleanup.withRecycled(child, {
+                try {
+                    if (DiagnosticRecordPolicy.depthLimitReached(depth, MAX_DEPTH)) {
+                        status.depthTruncated = true
+                        status.incomplete = true
+                    } else {
+                        appendNodeTree(child, index, depth + 1, output, status)
+                    }
+                } catch (error: Exception) {
                     status.incomplete = true
-                } else {
-                    appendNodeTree(child, index, depth + 1, output, status)
+                    status.errors += "NODE_TRAVERSAL_ERROR(${error.javaClass.simpleName})"
                 }
-            } catch (error: Exception) {
-                status.incomplete = true
-                status.errors += "NODE_TRAVERSAL_ERROR(${error.javaClass.simpleName})"
-            } finally {
-                runCatching { child.recycle() }
-            }
+            }) { it.recycle() }
         }
     }
 

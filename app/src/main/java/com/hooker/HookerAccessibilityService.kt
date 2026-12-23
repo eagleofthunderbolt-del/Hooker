@@ -18,6 +18,69 @@ object AccessibilityTreeTraversalPolicy {
         depth >= 0 && depth <= MAX_DEPTH && visitedNodes >= 0 && visitedNodes < MAX_NODES
 }
 
+/**
+ * Releases every callback-owned handle even if one recycle operation fails.
+ * Ordinary cleanup exceptions are best-effort; fatal Throwables are rethrown
+ * only after all remaining handles have had a cleanup attempt.
+ */
+internal object AccessibilityNodeCleanup {
+    fun <T> recycleAll(nodes: List<T>, primaryFailure: Throwable? = null, recycle: (T) -> Unit) {
+        var fatalFailure: Throwable? = null
+        for (node in nodes.asReversed()) {
+            try {
+                recycle(node)
+            } catch (error: Throwable) {
+                if (error !is Exception) {
+                    val first = fatalFailure
+                    if (first == null) fatalFailure = error
+                    else if (first !== error) first.addSuppressed(error)
+                }
+            }
+        }
+        fatalFailure?.let { cleanupFailure ->
+            val primary = primaryFailure
+            when {
+                primary == null -> throw cleanupFailure
+                primary is Exception -> {
+                    if (primary !== cleanupFailure) cleanupFailure.addSuppressed(primary)
+                    throw cleanupFailure
+                }
+                primary !== cleanupFailure -> primary.addSuppressed(cleanupFailure)
+            }
+        }
+    }
+}
+
+/** Fail-closed collector shared with JVM tests; admitted nodes are caller-owned. */
+internal object AccessibilityWorkflowTraversal {
+    fun <T> collect(
+        node: T,
+        out: MutableList<T>,
+        depth: Int,
+        childCount: (T) -> Int,
+        childAt: (T, Int) -> T?,
+        recycle: (T) -> Unit
+    ): String? {
+        if (!AccessibilityTreeTraversalPolicy.mayVisit(depth, out.size)) {
+            recycle(node)
+            return if (depth > AccessibilityTreeTraversalPolicy.MAX_DEPTH) {
+                "maximum depth " + AccessibilityTreeTraversalPolicy.MAX_DEPTH + " exceeded"
+            } else {
+                "maximum node count " + AccessibilityTreeTraversalPolicy.MAX_NODES + " reached"
+            }
+        }
+        out += node
+        val count = childCount(node)
+        for (index in 0 until count) {
+            val child = childAt(node, index)
+                ?: return "child unavailable at parent depth $depth, index $index (reported childCount=$count)"
+            val failure = collect(child, out, depth + 1, childCount, childAt, recycle)
+            if (failure != null) return failure
+        }
+        return null
+    }
+}
+
 class HookerAccessibilityService : AccessibilityService() {
     companion object {
         private const val TAG = "HookerMvp"
@@ -40,13 +103,19 @@ class HookerAccessibilityService : AccessibilityService() {
                 AccessibilityEvent.TYPE_VIEW_FOCUSED, AccessibilityEvent.TYPE_VIEW_TEXT_CHANGED)) return
 
         var root: AccessibilityNodeInfo? = null
+        var callbackFailure: Throwable? = null
         val nodes = mutableListOf<AccessibilityNodeInfo>()
         try {
             // Android may revoke the active window while the accessibility service is
             // transitioning. Keep the getter inside the guarded callback.
             root = rootInActiveWindow
-            // Diagnostics run independently of an active transfer workflow.
-            AccessibilityDiagnostics(this).record(event, root)
+            // Diagnostics are observational: a recorder/storage failure must not poison
+            // an otherwise valid workflow by reaching the service-wide fail-closed catch.
+            try {
+                AccessibilityDiagnostics(this).record(event, root)
+            } catch (error: Exception) {
+                Log.w(TAG, "Accessibility diagnostics failed; continuing workflow evaluation", error)
+            }
             val state = WorkflowStore(this).load() ?: return
             if (state.phase in setOf(WorkflowPhase.IDLE, WorkflowPhase.COMPLETED, WorkflowPhase.FAILED,
                     WorkflowPhase.UNKNOWN, WorkflowPhase.CAPTURING_SOURCE, WorkflowPhase.CAPTURING_DESTINATION,
@@ -59,10 +128,10 @@ class HookerAccessibilityService : AccessibilityService() {
                 else -> return
             }
             if (packageName != expected || root == null) return
-            if (!collect(root, nodes, 0)) {
+            val traversalFailure = collect(root, nodes, 0)
+            if (traversalFailure != null) {
                 markUnknown(
-                    "Accessibility tree was incomplete (depth limit ${AccessibilityTreeTraversalPolicy.MAX_DEPTH} " +
-                        "or node limit ${AccessibilityTreeTraversalPolicy.MAX_NODES}); refusing workflow actions."
+                    "Accessibility tree traversal failed: $traversalFailure; refusing workflow actions."
                 )
                 return
             }
@@ -75,36 +144,45 @@ class HookerAccessibilityService : AccessibilityService() {
                 WorkflowPhase.FINDING_DESTINATION_REPLY -> navigateAndCopy(state, nodes, "destination")
                 else -> Unit
             }
-        } catch (error: Exception) {
-            markUnknown("Accessibility workflow error: ${error.message ?: error.javaClass.simpleName}")
+        } catch (error: Throwable) {
+            if (error !is Exception) {
+                callbackFailure = error
+                throw error
+            }
+            try {
+                markUnknown("Accessibility workflow error: ${error.message ?: error.javaClass.simpleName}")
+            } catch (failure: Throwable) {
+                callbackFailure = failure
+                throw failure
+            }
         } finally {
             if (nodes.isNotEmpty()) {
-                nodes.asReversed().forEach { runCatching { it.recycle() } }
+                AccessibilityNodeCleanup.recycleAll(nodes, callbackFailure) { it.recycle() }
             } else {
                 // Early exits before tree traversal still own the active-window root.
-                runCatching { root?.recycle() }
+                root?.let {
+                    AccessibilityNodeCleanup.recycleAll(listOf(it), callbackFailure) { node -> node.recycle() }
+                }
             }
         }
     }
 
     /**
-     * Returns false if any subtree was omitted. A rejected child is recycled here;
-     * admitted nodes remain in [out] and are recycled by the event callback's finally block.
+     * Returns a precise failure reason if any subtree was omitted. A rejected child is
+     * recycled here; admitted nodes remain in [out] and are recycled by the callback's finally block.
      */
-    private fun collect(node: AccessibilityNodeInfo, out: MutableList<AccessibilityNodeInfo>, depth: Int): Boolean {
-        if (!AccessibilityTreeTraversalPolicy.mayVisit(depth, out.size)) {
-            node.recycle()
-            return false
-        }
-        out += node
-        for (i in 0 until node.childCount) {
-            // childCount says this child exists. If Android cannot provide its node,
-            // the subtree is not inspectable; do not silently treat the remaining tree as complete.
-            val child = node.getChild(i) ?: return false
-            if (!collect(child, out, depth + 1)) return false
-        }
-        return true
-    }
+    private fun collect(
+        node: AccessibilityNodeInfo,
+        out: MutableList<AccessibilityNodeInfo>,
+        depth: Int
+    ): String? = AccessibilityWorkflowTraversal.collect(
+        node = node,
+        out = out,
+        depth = depth,
+        childCount = { it.childCount },
+        childAt = { parent, index -> parent.getChild(index) },
+        recycle = { it.recycle() }
+    )
 
     private fun navigateAndCopy(state: WorkflowSnapshot, nodes: List<AccessibilityNodeInfo>, slot: String) {
         // A scroll edge or visible Copy control is not proof of the latest complete response.
@@ -244,7 +322,11 @@ class HookerAccessibilityService : AccessibilityService() {
         val store = WorkflowStore(this)
         val state = store.load() ?: return
         store.save(state.copy(phase = WorkflowPhase.UNKNOWN, failureReason = reason))
-        runCatching { updateSourceTransferStatus(state, TransferStatus.UNKNOWN) }
+        try {
+            updateSourceTransferStatus(state, TransferStatus.UNKNOWN)
+        } catch (error: Exception) {
+            Log.w(TAG, "Could not update response transfer status while marking UNKNOWN", error)
+        }
         Log.w(TAG, reason)
         launchCaptureActivity("com.hooker.action.SHOW_STATUS")
     }
@@ -254,7 +336,11 @@ class HookerAccessibilityService : AccessibilityService() {
             this.action = action
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
         }
-        runCatching { startActivity(intent) }.onFailure { Log.e(TAG, "Could not open Hooker status UI", it) }
+        try {
+            startActivity(intent)
+        } catch (error: Exception) {
+            Log.e(TAG, "Could not open Hooker status UI", error)
+        }
     }
 
     override fun onInterrupt() { Log.w(TAG, "Accessibility service interrupted") }
