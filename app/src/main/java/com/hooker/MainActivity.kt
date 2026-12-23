@@ -212,8 +212,11 @@ class MainActivity : Activity() {
             status.text = "Enable Hooker's Accessibility Service first."; return
         }
         val existing = WorkflowStore(this).load()
-        if (existing?.resetDisposition == WorkflowResetDisposition.PRESERVED_UNRESOLVED ||
-            existing?.phase == WorkflowPhase.UNKNOWN) {
+        if (existing?.phase in setOf(
+                WorkflowPhase.SUBMITTING_DESTINATION,
+                WorkflowPhase.VERIFYING_SUBMISSION,
+                WorkflowPhase.UNKNOWN
+            )) {
             status.text = "Start blocked: an unresolved execution is retained. Resolve it before starting another transfer."
             return
         }
