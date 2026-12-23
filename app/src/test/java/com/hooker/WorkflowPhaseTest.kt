@@ -333,6 +333,9 @@ class WorkflowPhaseTest {
             executionId = "execution-old"
         )
         assertFalse(WorkflowSavePolicy.maySave(current, staleCallback))
+        assertFalse(WorkflowSavePolicy.maySave(current, current.copy(executionId = "other-execution")))
+        assertFalse(WorkflowSavePolicy.maySave(current, current.copy(sourcePackage = "other.source")))
+        assertFalse(WorkflowSavePolicy.maySave(current, current.copy(destinationPackage = "other.destination")))
         assertFalse(WorkflowSavePolicy.maySave(current.copy(phase = WorkflowPhase.FAILED), current.copy(
             phase = WorkflowPhase.FINDING_SOURCE_LATEST,
             workflowId = "workflow-next",
