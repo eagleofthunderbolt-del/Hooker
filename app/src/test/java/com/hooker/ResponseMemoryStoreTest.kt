@@ -135,6 +135,25 @@ class ResponseMemoryStoreTest {
         }
     }
 
+    @Test fun failedStatusCanOnlyBePromotedToUnknownWhenLaterEvidenceIsUncertain() {
+        val directory = Files.createTempDirectory("hooker-memory").toFile()
+        try {
+            val store = ResponseMemoryStore(directory)
+            val saved = store.save("w", "e", "source.app", "payload")
+            val failed = store.updateTransferStatus(saved.id, TransferStatus.FAILED)
+            assertEquals(TransferStatus.FAILED, failed.transferStatus)
+            val uncertain = store.updateTransferStatus(saved.id, TransferStatus.UNKNOWN)
+            assertEquals(TransferStatus.UNKNOWN, uncertain.transferStatus)
+            try {
+                store.updateTransferStatus(saved.id, TransferStatus.FAILED)
+                fail("Expected UNKNOWN not to be downgraded after conservative promotion")
+            } catch (_: java.io.IOException) { }
+            assertEquals(TransferStatus.UNKNOWN, store.get(saved.id)!!.transferStatus)
+        } finally {
+            directory.deleteRecursively()
+        }
+    }
+
     @Test fun unknownStatusCannotBeOverwrittenByDelayedCallbackOrImplicitResolution() {
         val directory = Files.createTempDirectory("hooker-memory").toFile()
         try {
