@@ -107,18 +107,8 @@ object WorkflowSavePolicy {
             expected.resetDisposition == WorkflowResetDisposition.NONE
 
     fun maySave(current: WorkflowSnapshot, incoming: WorkflowSnapshot): Boolean {
-        if (incoming.workflowId != current.workflowId) {
-            // A different workflow ID is only valid for a newly-created initial workflow.
-            // Never let a delayed callback from an older execution replace the current one.
-            val isNewWorkflow = incoming.phase == WorkflowPhase.FINDING_SOURCE_LATEST &&
-                incoming.executionId.isNotBlank() &&
-                incoming.executionId != current.executionId &&
-                incoming.sourceResponseId.isBlank() &&
-                incoming.destinationResponseId.isBlank()
-            return isNewWorkflow &&
-                !current.phase.isPostDispatchUnresolved &&
-                current.resetDisposition != WorkflowResetDisposition.PRESERVED_UNRESOLVED
-        }
+        // Workflow identity changes are accepted only by WorkflowStore.startNewWorkflow().
+        // Ordinary callbacks can never replace the journal's current execution.
         if (incoming.resetEpoch < current.resetEpoch) return false
         // UNKNOWN is a quarantine state even when it was reached without an explicit Reset.
         // No same-execution callback may silently revive it into an actionable phase.
@@ -184,6 +174,32 @@ class WorkflowStore(context: Context) {
         )
     }
 
+    /** Atomically creates a new execution; ordinary save() cannot change workflow identity. */
+    fun startNewWorkflow(snapshot: WorkflowSnapshot): Boolean = synchronized(LOCK) {
+        if (snapshot.phase != WorkflowPhase.FINDING_SOURCE_LATEST ||
+            snapshot.workflowId.isBlank() || snapshot.executionId.isBlank() ||
+            snapshot.sourceResponseId.isNotBlank() || snapshot.destinationResponseId.isNotBlank()) {
+            return@synchronized false
+        }
+        val current = load()
+        if (current != null &&
+            (current.phase.isPostDispatchUnresolved ||
+                current.resetDisposition == WorkflowResetDisposition.PRESERVED_UNRESOLVED ||
+                current.phase !in setOf(WorkflowPhase.COMPLETED, WorkflowPhase.FAILED))) {
+            return@synchronized false
+        }
+        if (current != null &&
+            (snapshot.workflowId == current.workflowId || snapshot.executionId == current.executionId)) {
+            return@synchronized false
+        }
+        persist(snapshot.copy(
+            resetEpoch = current?.resetEpoch ?: 0L,
+            resetDisposition = WorkflowResetDisposition.NONE,
+            resetRequestedAtEpochMs = 0L
+        ))
+        true
+    }
+
     fun save(snapshot: WorkflowSnapshot) = synchronized(LOCK) {
         val current = load()
         if (current == null) {
@@ -192,14 +208,7 @@ class WorkflowStore(context: Context) {
         }
 
         if (!WorkflowSavePolicy.maySave(current, snapshot)) return@synchronized
-        if (snapshot.workflowId != current.workflowId) {
-            persist(snapshot.copy(
-                resetEpoch = current.resetEpoch,
-                resetDisposition = WorkflowResetDisposition.NONE,
-                resetRequestedAtEpochMs = 0L
-            ))
-            return@synchronized
-        }
+        if (snapshot.workflowId != current.workflowId) return@synchronized
         persist(snapshot)
     }
 
