@@ -100,6 +100,9 @@ object WorkflowSavePolicy {
             return current.phase !in setOf(
                 WorkflowPhase.SUBMITTING_DESTINATION,
                 WorkflowPhase.VERIFYING_SUBMISSION,
+                WorkflowPhase.FINDING_DESTINATION_REPLY,
+                WorkflowPhase.DESTINATION_COPY_REQUESTED,
+                WorkflowPhase.CAPTURING_DESTINATION,
                 WorkflowPhase.UNKNOWN
             ) && current.resetDisposition != WorkflowResetDisposition.PRESERVED_UNRESOLVED
         }
