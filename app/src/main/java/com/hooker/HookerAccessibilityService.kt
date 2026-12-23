@@ -77,8 +77,11 @@ class HookerAccessibilityService : AccessibilityService() {
             root = rootInActiveWindow
             // Diagnostics are observational: a recorder/storage failure must not poison
             // an otherwise valid workflow by reaching the service-wide fail-closed catch.
-            runCatching { AccessibilityDiagnostics(this).record(event, root) }
-                .onFailure { Log.w(TAG, "Accessibility diagnostics failed; continuing workflow evaluation", it) }
+            try {
+                AccessibilityDiagnostics(this).record(event, root)
+            } catch (error: Exception) {
+                Log.w(TAG, "Accessibility diagnostics failed; continuing workflow evaluation", error)
+            }
             val state = WorkflowStore(this).load() ?: return
             if (state.phase in setOf(WorkflowPhase.IDLE, WorkflowPhase.COMPLETED, WorkflowPhase.FAILED,
                     WorkflowPhase.UNKNOWN, WorkflowPhase.CAPTURING_SOURCE, WorkflowPhase.CAPTURING_DESTINATION,
