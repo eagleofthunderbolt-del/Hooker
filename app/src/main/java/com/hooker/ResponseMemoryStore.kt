@@ -84,9 +84,13 @@ class ResponseMemoryStore(private val directory: File) {
         require(executionId.isNotBlank()) { "executionId must not be blank" }
         require(sourceApp.isNotBlank()) { "sourceApp must not be blank" }
         val digest = sha256(exactText.toByteArray(Charsets.UTF_8))
-        val existing = list().singleOrNull {
+        val matches = list().filter {
             it.workflowId == workflowId && it.executionId == executionId && it.sourceApp == sourceApp
         }
+        if (matches.size > 1) {
+            throw IOException("Multiple response records already exist for this workflow capture identity")
+        }
+        val existing = matches.singleOrNull()
         if (existing != null) {
             if (existing.sha256 != digest || existing.exactText != exactText) {
                 throw IOException("Conflicting response already exists for this workflow capture identity")
