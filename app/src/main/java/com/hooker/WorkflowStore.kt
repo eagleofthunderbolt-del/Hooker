@@ -103,11 +103,6 @@ object WorkflowSavePolicy {
 class WorkflowStore(context: Context) {
     companion object {
         private val LOCK = Any()
-        private val UNRESOLVED_PHASES = setOf(
-            WorkflowPhase.SUBMITTING_DESTINATION,
-            WorkflowPhase.VERIFYING_SUBMISSION,
-            WorkflowPhase.UNKNOWN
-        )
     }
 
     private val prefs = context.getSharedPreferences("workflow_journal", Context.MODE_PRIVATE)
