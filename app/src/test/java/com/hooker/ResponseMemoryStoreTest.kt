@@ -32,6 +32,48 @@ class ResponseMemoryStoreTest {
         }
     }
 
+    @Test fun saveOrGetReusesIdenticalCaptureForSameExecutionAndEndpoint() {
+        val directory = Files.createTempDirectory("hooker-memory").toFile()
+        try {
+            val store = ResponseMemoryStore(directory)
+            val first = store.saveOrGet("workflow", "execution", "source.app", "exact payload", 10L)
+            val retry = store.saveOrGet("workflow", "execution", "source.app", "exact payload", 20L)
+            assertEquals(first.id, retry.id)
+            assertEquals(1, store.list().size)
+            assertEquals(10L, retry.capturedAtEpochMillis)
+        } finally {
+            directory.deleteRecursively()
+        }
+    }
+
+    @Test fun saveOrGetRejectsConflictingCaptureForSameExecutionAndEndpoint() {
+        val directory = Files.createTempDirectory("hooker-memory").toFile()
+        try {
+            val store = ResponseMemoryStore(directory)
+            store.saveOrGet("workflow", "execution", "source.app", "first payload")
+            try {
+                store.saveOrGet("workflow", "execution", "source.app", "different payload")
+                fail("Expected conflicting capture to be rejected")
+            } catch (_: java.io.IOException) { }
+            assertEquals(1, store.list().size)
+        } finally {
+            directory.deleteRecursively()
+        }
+    }
+
+    @Test fun samePayloadFromDifferentEndpointRemainsDistinct() {
+        val directory = Files.createTempDirectory("hooker-memory").toFile()
+        try {
+            val store = ResponseMemoryStore(directory)
+            val source = store.saveOrGet("workflow", "execution", "source.app", "same")
+            val destination = store.saveOrGet("workflow", "execution", "destination.app", "same")
+            assertNotEquals(source.id, destination.id)
+            assertEquals(2, store.list().size)
+        } finally {
+            directory.deleteRecursively()
+        }
+    }
+
     @Test fun transferStatusCanBeUpdatedWithoutLosingResponse() {
         val directory = Files.createTempDirectory("hooker-memory").toFile()
         try {
