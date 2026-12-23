@@ -241,22 +241,23 @@ class TraversalBoundsTest {
 
     @Test fun callbackCleanupRethrowsFirstFatalAndSuppressesLaterFatalFailures() {
         val attempted = mutableListOf<String>()
-        val firstFatal = AssertionError("first fatal recycle failure")
-        val laterFatal = LinkageError("later fatal recycle failure")
+        val fatalEncounteredFirst = AssertionError("first fatal during reverse cleanup")
+        val fatalEncounteredLater = LinkageError("later fatal during reverse cleanup")
         var observed: Throwable? = null
         try {
             AccessibilityNodeCleanup.recycleAll(listOf("first", "fatal-one", "fatal-two", "last")) { node ->
                 attempted += node
                 when (node) {
-                    "fatal-one" -> throw firstFatal
-                    "fatal-two" -> throw laterFatal
+                    // recycleAll walks in reverse order: fatal-two is encountered first.
+                    "fatal-one" -> throw fatalEncounteredLater
+                    "fatal-two" -> throw fatalEncounteredFirst
                 }
             }
         } catch (error: Throwable) {
             observed = error
         }
-        assertTrue(observed === firstFatal)
-        assertEquals(listOf(laterFatal), firstFatal.suppressed.toList())
+        assertTrue(observed === fatalEncounteredFirst)
+        assertEquals(listOf(fatalEncounteredLater), fatalEncounteredFirst.suppressed.toList())
         assertEquals(listOf("last", "fatal-two", "fatal-one", "first"), attempted)
     }
 
